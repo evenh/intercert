@@ -1,0 +1,79 @@
+package client
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	api "github.com/evenh/intercert/pkg/api/v1alpha1"
+	"google.golang.org/grpc"
+)
+
+func TestWorkerContinuesAfterExhaustingRetries(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		jobs := make(chan certReq, 1)
+		jobs <- NewCertReq("first.example.com", false)
+		calls := make(chan issueCall)
+		go runCertWorker(ctx, jobs, &failingIssuer{calls: calls}, nil, slog.New(slog.DiscardHandler))
+
+		first := <-calls
+		jobs <- NewCertReq("next.example.com", false)
+		previous := first.at
+		for delay := issueRetryDelay; delay < issueRetryDelay<<(maxAttempts-1); delay *= 2 {
+			call := <-calls
+			if call.name != first.name || call.at.Sub(previous) != delay {
+				t.Fatalf("expected retry for %s after %s, got %+v", first.name, delay, call)
+			}
+			previous = call.at
+		}
+		if next := <-calls; next.name != "next.example.com" {
+			t.Fatalf("worker failed to advance to the next job: %+v", next)
+		}
+	})
+}
+
+func TestWorkerCancelsDuringRetryBackoff(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		jobs := make(chan certReq, 1)
+		jobs <- NewCertReq("example.com", false)
+		calls := make(chan issueCall)
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			runCertWorker(ctx, jobs, &failingIssuer{calls: calls}, nil, slog.New(slog.DiscardHandler))
+		}()
+		first := <-calls
+		synctest.Wait()
+		cancel()
+		<-done
+		if time.Since(first.at) != 0 {
+			t.Fatal("worker waited for the backoff before shutting down")
+		}
+	})
+}
+
+type issueCall struct {
+	name string
+	at   time.Time
+}
+
+type failingIssuer struct {
+	api.CertificateIssuerServiceClient
+	calls chan<- issueCall
+}
+
+func (f *failingIssuer) IssueCert(ctx context.Context, req *api.IssueCertRequest, _ ...grpc.CallOption) (*api.IssueCertResponse, error) {
+	select {
+	case f.calls <- issueCall{name: req.GetDnsName(), at: time.Now()}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return nil, errors.New("issuer unavailable")
+}
