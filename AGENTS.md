@@ -23,7 +23,7 @@ TLS-ALPN-01 challenges.
 | `pkg/api/v1alpha1/` | Generated code. Do not edit it by hand. |
 | `pkg/server/` | Issuer service (CertMagic), domain allowlist, distribution of renewal events. |
 | `pkg/client/` | Client run loop, worker queue, renewal stream, reconcile, certificate storage. |
-| `pkg/store/` | Postgres: `Open` (pgx, embedded migrations under an advisory lock) and the CertMagic storage (AES-256-GCM values, lease locks). |
+| `pkg/store/` | Postgres: `Open` (pgx, embedded migrations under an advisory lock) and `PostgresStorage`, the CertMagic storage (AES-256-GCM values, lease locks, `LISTEN`/`NOTIFY` on unlock). |
 | `pkg/dnsprovider/` | DNS providers for libdns (DigitalOcean). To add a provider, add a `case` in `New` and a constructor file. |
 | `pkg/logging/` | `NewLogger(w, debug)` and the bridge from CertMagic (zap) to slog. |
 | `.github/workflows/ci.yml` | CI: vet, race tests, golangci-lint, the Kubernetes check, cross-builds. |

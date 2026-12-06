@@ -30,7 +30,7 @@ func Run(ctx context.Context, config *config.ServerConfig, userAgent string, log
 		return err
 	}
 	defer func() { _ = db.Close() }()
-	storage, err := store.NewCertMagicStorage(db, encryptionKey, logger.With("component", "store"))
+	storage, err := store.NewPostgresStorage(db, encryptionKey, logger.With("component", "store"))
 	if err != nil {
 		return err
 	}

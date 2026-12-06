@@ -19,13 +19,21 @@ import (
 	"time"
 
 	"github.com/caddyserver/certmagic"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/stdlib"
 )
 
 const (
 	// leaseDuration is the time that a lock stays valid without a refresh.
 	leaseDuration = time.Minute
-	// lockPollInterval is the time between two attempts of Lock to get a held lock.
-	lockPollInterval = time.Second
+	// unlockChannel is the Postgres notification channel for released locks. The payload is the
+	// lock name.
+	unlockChannel = "certmagic_unlock"
+	// lockRetryInterval is the longest time that Lock waits for a notification before it tries
+	// again. A lease that expires sends no notification.
+	lockRetryInterval = 5 * time.Second
+	// unlistenTimeout is the time limit for UNLISTEN before Lock returns its connection to the pool.
+	unlistenTimeout = 5 * time.Second
 	// encryptionKeySize is the size of an AES-256 key in bytes.
 	encryptionKeySize = 32
 	// ownerIDSize is the number of random bytes in the lock owner ID of a storage.
@@ -36,15 +44,15 @@ const (
 
 // Interface checks: CertMagic uses these optional interfaces when a storage implements them.
 var (
-	_ certmagic.Storage          = (*CertMagicStorage)(nil)
-	_ certmagic.TryLocker        = (*CertMagicStorage)(nil)
-	_ certmagic.LockLeaseRenewer = (*CertMagicStorage)(nil)
+	_ certmagic.Storage          = (*PostgresStorage)(nil)
+	_ certmagic.TryLocker        = (*PostgresStorage)(nil)
+	_ certmagic.LockLeaseRenewer = (*PostgresStorage)(nil)
 )
 
-// CertMagicStorage is a certmagic.Storage in Postgres. It encrypts each value with AES-256-GCM.
+// PostgresStorage is a certmagic.Storage in Postgres. It encrypts each value with AES-256-GCM.
 // The storage key is the associated data, so a value that moves to a different key does not
 // decrypt. Locks are leases that a goroutine refreshes until Unlock.
-type CertMagicStorage struct {
+type PostgresStorage struct {
 	db     *sql.DB
 	aead   cipher.AEAD
 	owner  string // unique for each storage value, so each replica has its own locks
@@ -55,8 +63,8 @@ type CertMagicStorage struct {
 	leases map[string]context.CancelFunc // lock name → stops the refresh goroutine
 }
 
-// NewCertMagicStorage returns a CertMagicStorage for db. encryptionKey must be 32 bytes.
-func NewCertMagicStorage(db *sql.DB, encryptionKey []byte, logger *slog.Logger) (*CertMagicStorage, error) {
+// NewPostgresStorage returns a PostgresStorage for db. encryptionKey must be 32 bytes.
+func NewPostgresStorage(db *sql.DB, encryptionKey []byte, logger *slog.Logger) (*PostgresStorage, error) {
 	if len(encryptionKey) != encryptionKeySize {
 		return nil, fmt.Errorf(
 			"the encryption key has %d bytes, it must have %d",
@@ -76,7 +84,7 @@ func NewCertMagicStorage(db *sql.DB, encryptionKey []byte, logger *slog.Logger) 
 	if _, err = rand.Read(owner); err != nil {
 		return nil, err
 	}
-	return &CertMagicStorage{
+	return &PostgresStorage{
 		db:     db,
 		aead:   aead,
 		owner:  hex.EncodeToString(owner),
@@ -109,7 +117,7 @@ func ReadEncryptionKey(path string) ([]byte, error) {
 }
 
 // Store encrypts value and puts it at key.
-func (s *CertMagicStorage) Store(ctx context.Context, key string, value []byte) error {
+func (s *PostgresStorage) Store(ctx context.Context, key string, value []byte) error {
 	nonce := make([]byte, s.aead.NonceSize())
 	if _, err := rand.Read(nonce); err != nil {
 		return err
@@ -126,7 +134,7 @@ func (s *CertMagicStorage) Store(ctx context.Context, key string, value []byte) 
 }
 
 // Load decrypts and returns the value at key. If key does not exist, the error wraps [fs.ErrNotExist].
-func (s *CertMagicStorage) Load(ctx context.Context, key string) ([]byte, error) {
+func (s *PostgresStorage) Load(ctx context.Context, key string) ([]byte, error) {
 	var sealed []byte
 	err := s.db.QueryRowContext(ctx, "SELECT value FROM certmagic_data WHERE key = $1", key).Scan(&sealed)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -147,7 +155,7 @@ func (s *CertMagicStorage) Load(ctx context.Context, key string) ([]byte, error)
 }
 
 // Delete removes key and all keys below it. A key that does not exist is not an error.
-func (s *CertMagicStorage) Delete(ctx context.Context, key string) error {
+func (s *PostgresStorage) Delete(ctx context.Context, key string) error {
 	_, err := s.db.ExecContext(ctx,
 		"DELETE FROM certmagic_data WHERE key = $1 OR starts_with(key, $1 || '/')", key)
 	if err != nil {
@@ -157,7 +165,7 @@ func (s *CertMagicStorage) Delete(ctx context.Context, key string) error {
 }
 
 // Exists reports whether key is a value or a directory (a prefix of other keys).
-func (s *CertMagicStorage) Exists(ctx context.Context, key string) bool {
+func (s *PostgresStorage) Exists(ctx context.Context, key string) bool {
 	var exists bool
 	err := s.db.QueryRowContext(ctx,
 		"SELECT EXISTS (SELECT 1 FROM certmagic_data WHERE key = $1 OR starts_with(key, $1 || '/'))",
@@ -168,7 +176,7 @@ func (s *CertMagicStorage) Exists(ctx context.Context, key string) bool {
 // List returns the keys below dir. If recursive is false, it returns only the direct children.
 // Like certmagic.FileStorage, a recursive list includes the directories.
 // If dir has no keys, the error wraps [fs.ErrNotExist].
-func (s *CertMagicStorage) List(ctx context.Context, dir string, recursive bool) ([]string, error) {
+func (s *PostgresStorage) List(ctx context.Context, dir string, recursive bool) ([]string, error) {
 	prefix := ""
 	if dir != "" {
 		prefix = strings.TrimSuffix(dir, "/") + "/"
@@ -209,7 +217,7 @@ func (s *CertMagicStorage) List(ctx context.Context, dir string, recursive bool)
 
 // Stat returns information about key. A directory has IsTerminal false and the latest Modified
 // time below it. If key does not exist, the error wraps [fs.ErrNotExist].
-func (s *CertMagicStorage) Stat(ctx context.Context, key string) (certmagic.KeyInfo, error) {
+func (s *PostgresStorage) Stat(ctx context.Context, key string) (certmagic.KeyInfo, error) {
 	info := certmagic.KeyInfo{Key: key, IsTerminal: true}
 	err := s.db.QueryRowContext(ctx, "SELECT modified, size FROM certmagic_data WHERE key = $1", key).
 		Scan(&info.Modified, &info.Size)
@@ -233,25 +241,66 @@ func (s *CertMagicStorage) Stat(ctx context.Context, key string) (certmagic.KeyI
 }
 
 // Lock gets the lock for name. It waits until the lock is free or ctx is canceled.
-func (s *CertMagicStorage) Lock(ctx context.Context, name string) error {
-	ticker := time.NewTicker(lockPollInterval)
-	defer ticker.Stop()
-	for {
-		ok, err := s.TryLock(ctx, name)
-		if err != nil || ok {
-			return err
+// While it waits, it holds one database connection that listens for unlock notifications.
+func (s *PostgresStorage) Lock(ctx context.Context, name string) error {
+	conn, connErr := s.db.Conn(ctx)
+	if connErr != nil {
+		return fmt.Errorf("lock %s: %w", name, connErr)
+	}
+	defer func() { _ = conn.Close() }()
+
+	return conn.Raw(func(driverConn any) error {
+		stdlibConn, ok := driverConn.(*stdlib.Conn)
+		if !ok {
+			return fmt.Errorf("lock %s: the database driver is not pgx", name)
 		}
-		select {
-		case <-ctx.Done():
+		pg := stdlibConn.Conn()
+		// Listen before TryLock, so that an Unlock between the two is not lost.
+		if _, err := pg.Exec(ctx, "LISTEN "+unlockChannel); err != nil {
+			return fmt.Errorf("lock %s: %w", name, err)
+		}
+		defer func() {
+			// The connection goes back to the pool. It must not keep the subscription.
+			unlistenCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), unlistenTimeout)
+			defer cancel()
+			_, _ = pg.Exec(unlistenCtx, "UNLISTEN *")
+		}()
+
+		for {
+			locked, err := s.TryLock(ctx, name)
+			if err != nil || locked {
+				return err
+			}
+			if err = waitForUnlock(ctx, pg, name); err != nil {
+				return err
+			}
+		}
+	})
+}
+
+// waitForUnlock returns when the lock name is released, after lockRetryInterval, or when ctx
+// is canceled. Only a canceled ctx or a connection error gives an error.
+func waitForUnlock(ctx context.Context, pg *pgx.Conn, name string) error {
+	waitCtx, cancel := context.WithTimeout(ctx, lockRetryInterval)
+	defer cancel()
+	for {
+		notification, err := pg.WaitForNotification(waitCtx)
+		switch {
+		case ctx.Err() != nil:
 			return ctx.Err()
-		case <-ticker.C:
+		case waitCtx.Err() != nil:
+			return nil // The time limit: try again, because a lease can expire without a notification.
+		case err != nil:
+			return fmt.Errorf("wait for the lock %s: %w", name, err)
+		case notification.Payload == name:
+			return nil
 		}
 	}
 }
 
 // TryLock gets the lock for name if it is free or its lease expired. It does not wait.
 // When it gets the lock, a goroutine refreshes the lease until Unlock.
-func (s *CertMagicStorage) TryLock(ctx context.Context, name string) (bool, error) {
+func (s *PostgresStorage) TryLock(ctx context.Context, name string) (bool, error) {
 	// The database clock decides the lease, so the clocks of the replicas do not matter.
 	result, err := s.db.ExecContext(ctx, `
 		INSERT INTO certmagic_locks (name, owner, expires_at)
@@ -272,9 +321,16 @@ func (s *CertMagicStorage) TryLock(ctx context.Context, name string) (bool, erro
 
 // keepLease refreshes the lease of name at a third of the lease time, until Unlock.
 // The goroutine does not stop when ctx is canceled: the lock lives until Unlock.
-func (s *CertMagicStorage) keepLease(ctx context.Context, name string) {
+// If this replica gets name again after its lease expired, the old refresh stops.
+// ponytail: the owner is the replica. CertMagic gives Unlock no token, so if a lease expires and
+// another goroutine of the same replica gets the lock, the Unlock of the first releases it.
+// The refresh makes an expiry rare. Fencing tokens need a change in CertMagic (certmagic#205).
+func (s *PostgresStorage) keepLease(ctx context.Context, name string) {
 	refreshCtx, stop := context.WithCancel(context.WithoutCancel(ctx))
 	s.mu.Lock()
+	if old, ok := s.leases[name]; ok {
+		old()
+	}
 	s.leases[name] = stop
 	s.mu.Unlock()
 
@@ -296,7 +352,7 @@ func (s *CertMagicStorage) keepLease(ctx context.Context, name string) {
 
 // RenewLockLease sets the lease of the lock name to end after duration.
 // It returns an error if this storage does not hold the lock.
-func (s *CertMagicStorage) RenewLockLease(ctx context.Context, name string, duration time.Duration) error {
+func (s *PostgresStorage) RenewLockLease(ctx context.Context, name string, duration time.Duration) error {
 	result, err := s.db.ExecContext(ctx, `
 		UPDATE certmagic_locks SET expires_at = now() + make_interval(secs => $3)
 		WHERE name = $1 AND owner = $2`,
@@ -312,7 +368,7 @@ func (s *CertMagicStorage) RenewLockLease(ctx context.Context, name string, dura
 }
 
 // Unlock stops the lease refresh and releases the lock name.
-func (s *CertMagicStorage) Unlock(ctx context.Context, name string) error {
+func (s *PostgresStorage) Unlock(ctx context.Context, name string) error {
 	s.mu.Lock()
 	if stop, ok := s.leases[name]; ok {
 		stop()
@@ -320,7 +376,10 @@ func (s *CertMagicStorage) Unlock(ctx context.Context, name string) error {
 	}
 	s.mu.Unlock()
 
-	_, err := s.db.ExecContext(ctx, "DELETE FROM certmagic_locks WHERE name = $1 AND owner = $2", name, s.owner)
+	// The notification wakes the Lock calls that wait for name, on all replicas.
+	_, err := s.db.ExecContext(ctx, `
+		WITH released AS (DELETE FROM certmagic_locks WHERE name = $1 AND owner = $2 RETURNING name)
+		SELECT pg_notify('`+unlockChannel+`', name) FROM released`, name, s.owner)
 	if err != nil {
 		return fmt.Errorf("unlock %s: %w", name, err)
 	}
