@@ -5,8 +5,11 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"net/netip"
 	"os"
 	"os/signal"
+	"path"
+	"slices"
 	"strings"
 	"syscall"
 	"time"
@@ -57,12 +60,14 @@ func init() {
 	flags.Duration("identity-lifetime", defaultIdentityLifetime,
 		"Lifetime of a machine identity certificate, from 1h to 8760h. The client renews it at 2/3 of the lifetime")
 	flags.DurationP("expiry", "x", defaultExpiryCheck, "Interval between two checks for certificates to renew")
+	flags.Duration("dns-propagation-delay", 0,
+		"Time to wait after the server writes a DNS-01 record and before it checks propagation")
 
 	// The configuration file can also set each flag, under the "server" key.
 	bindPrefixedFlags(serveCmd, "server",
 		"port", "agree", "directory", "dns-provider", "domains", "email", "expiry",
 		"database-url", "encryption-key-file", "hostname", "tls-cert-file", "tls-key-file",
-		"identity-ca-cert-file", "identity-ca-key-file", "identity-lifetime")
+		"identity-ca-cert-file", "identity-ca-key-file", "identity-lifetime", "dns-propagation-delay")
 }
 
 var serveCmd = &cobra.Command{
@@ -90,12 +95,14 @@ var serveCmd = &cobra.Command{
 			IdentityCACertFile: viper.GetString("server.identity-ca-cert-file"),
 			IdentityCAKeyFile:  viper.GetString("server.identity-ca-key-file"),
 			IdentityLifetime:   viper.GetDuration("server.identity-lifetime"),
+
+			DNSPropagationDelay: viper.GetDuration("server.dns-propagation-delay"),
 		}
-		keys, err := enrollmentKeys()
+		policy, err := serverPolicy()
 		if err != nil {
 			return err
 		}
-		c.EnrollmentKeys = keys
+		c.Policy = policy
 		if err = validateServerConfig(&c); err != nil {
 			return err
 		}
@@ -111,6 +118,10 @@ func validateServerConfig(c *config.ServerConfig) error {
 		return errors.New("set --database-url and --encryption-key-file")
 	case !c.Agree:
 		return errors.New("accept the ACME Terms of Service with --agree")
+	case c.Email == "":
+		// CertMagic #420: concurrent requests without an email can make an ACME account with
+		// the email "default".
+		return errors.New("set --email, the contact email for the ACME account")
 	case (c.TLSCertFile == "") != (c.TLSKeyFile == ""):
 		return errors.New("set both --tls-cert-file and --tls-key-file, or neither")
 	case (c.IdentityCACertFile == "") != (c.IdentityCAKeyFile == ""):
@@ -163,4 +174,123 @@ func enrollmentKeys() ([]config.EnrollmentKey, error) {
 		keys = append(keys, key)
 	}
 	return keys, nil
+}
+
+// rawRule is one entry of server.policy.rules in the configuration file.
+type rawRule struct {
+	Match struct {
+		Names     []string `mapstructure:"names"`
+		Hostnames []string `mapstructure:"hostnames"`
+		CIDRs     []string `mapstructure:"cidrs"`
+		Keys      []string `mapstructure:"keys"`
+	} `mapstructure:"match"`
+	Action string `mapstructure:"action"`
+}
+
+// serverPolicy reads server.policy from the configuration file.
+func serverPolicy() (config.Policy, error) {
+	keys, err := enrollmentKeys()
+	if err != nil {
+		return config.Policy{}, err
+	}
+	p := config.Policy{Keys: keys}
+	if p.DefaultWithKey, err = action(
+		viper.GetString("server.policy.default-with-key"),
+		config.ActionManual,
+	); err != nil {
+		return config.Policy{}, fmt.Errorf("server.policy.default-with-key: %w", err)
+	}
+	if p.DefaultWithoutKey, err = action(
+		viper.GetString("server.policy.default-without-key"), config.ActionManual); err != nil {
+		return config.Policy{}, fmt.Errorf("server.policy.default-without-key: %w", err)
+	}
+	var raw []rawRule
+	if err = viper.UnmarshalKey("server.policy.rules", &raw); err != nil {
+		return config.Policy{}, fmt.Errorf("read server.policy.rules: %w", err)
+	}
+	for i, r := range raw {
+		rule, ruleErr := policyRule(r, keys)
+		if ruleErr != nil {
+			return config.Policy{}, fmt.Errorf("server.policy.rules[%d]: %w", i, ruleErr)
+		}
+		p.Rules = append(p.Rules, rule)
+	}
+	return p, nil
+}
+
+func policyRule(r rawRule, keys []config.EnrollmentKey) (config.Rule, error) {
+	a, err := action(r.Action, "")
+	if err != nil {
+		return config.Rule{}, err
+	}
+	rule := config.Rule{Action: a, Keys: r.Match.Keys}
+	if rule.Names, err = namePatterns(r.Match.Names); err != nil {
+		return config.Rule{}, err
+	}
+	if rule.Hostnames, err = globs(r.Match.Hostnames); err != nil {
+		return config.Rule{}, err
+	}
+	for _, c := range r.Match.CIDRs {
+		prefix, parseErr := netip.ParsePrefix(c)
+		if parseErr != nil {
+			return config.Rule{}, parseErr
+		}
+		rule.CIDRs = append(rule.CIDRs, prefix.Masked())
+	}
+	for _, k := range rule.Keys {
+		if !slices.ContainsFunc(keys, func(e config.EnrollmentKey) bool { return e.Name == k }) {
+			return config.Rule{}, fmt.Errorf("the enrollment key %q is not in server.policy.keys", k)
+		}
+	}
+	return rule, nil
+}
+
+// action returns s as an action, or def if s is empty.
+func action(s string, def config.Action) (config.Action, error) {
+	switch a := config.Action(strings.ToLower(s)); a {
+	case "":
+		if def == "" {
+			return "", errors.New("the action is missing, use allow, manual or deny")
+		}
+		return def, nil
+	case config.ActionAllow, config.ActionManual, config.ActionDeny:
+		return a, nil
+	default:
+		return "", fmt.Errorf("the action %q is not allow, manual or deny", s)
+	}
+}
+
+// namePatterns returns the DNS name patterns in lowercase. Each label is a glob for one label.
+// Only the first label can be "**", which matches one or more labels.
+func namePatterns(patterns []string) ([]string, error) {
+	out, err := globs(patterns)
+	if err != nil {
+		return nil, err
+	}
+	for _, p := range out {
+		for i, label := range strings.Split(p, ".") {
+			switch {
+			case label == "":
+				return nil, fmt.Errorf("the pattern %q has an empty label", p)
+			case strings.Contains(label, "**") && (label != "**" || i > 0):
+				return nil, fmt.Errorf("the pattern %q can have \"**\" only as its first label", p)
+			case strings.Contains(label, "/"):
+				return nil, fmt.Errorf("the pattern %q has a \"/\"", p)
+			}
+		}
+	}
+	return out, nil
+}
+
+// globs returns the patterns in lowercase. It returns an error for a pattern that is not valid.
+func globs(patterns []string) ([]string, error) {
+	out := make([]string, 0, len(patterns))
+	for _, p := range patterns {
+		p = strings.ToLower(p)
+		if _, err := path.Match(p, ""); err != nil {
+			return nil, fmt.Errorf("the pattern %q is not valid: %w", p, err)
+		}
+		out = append(out, p)
+	}
+	return out, nil
 }

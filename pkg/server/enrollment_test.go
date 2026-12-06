@@ -9,6 +9,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"database/sql"
 	"log/slog"
 	"net"
 	"testing"
@@ -29,10 +30,17 @@ import (
 
 const testEnrollmentKey = "test-enrollment-key"
 
-func testEnrollmentKeys() []config.EnrollmentKey {
-	return []config.EnrollmentKey{
-		{Name: "ansible", SHA256: identity.HashEnrollmentKey(testEnrollmentKey)},
-		{Name: "old", SHA256: identity.HashEnrollmentKey("old-key"), Expires: time.Now().Add(-time.Hour)},
+// testPolicy returns a policy without rules: a key approves a machine, and a machine without a
+// key waits for an administrator.
+func testPolicy(db *sql.DB) *policy {
+	return &policy{
+		Keys: []config.EnrollmentKey{
+			{Name: "ansible", SHA256: identity.HashEnrollmentKey(testEnrollmentKey)},
+			{Name: "old", SHA256: identity.HashEnrollmentKey("old-key"), Expires: time.Now().Add(-time.Hour)},
+		},
+		DefaultWithKey: config.ActionAllow,
+		allowlist:      newAllowlist(nil, slog.New(slog.DiscardHandler)),
+		db:             db,
 	}
 }
 
@@ -61,7 +69,7 @@ func newKey(t *testing.T) *ecdsa.PrivateKey {
 
 func TestEnrollmentKey(t *testing.T) {
 	t.Parallel()
-	s := &EnrollmentService{keys: testEnrollmentKeys()}
+	s := &EnrollmentService{policy: testPolicy(nil)}
 	tests := []struct {
 		name    string
 		ctx     context.Context //nolint:containedctx // Each case has its own metadata.
@@ -87,7 +95,8 @@ func TestEnroll(t *testing.T) {
 	t.Parallel()
 	ca := testCA(t)
 	const lifetime = 24 * time.Hour
-	s := NewEnrollmentService(storetest.OpenDB(t), ca, testEnrollmentKeys(), lifetime, slog.New(slog.DiscardHandler))
+	db := storetest.OpenDB(t)
+	s := NewEnrollmentService(db, ca, testPolicy(db), lifetime, slog.New(slog.DiscardHandler))
 	ctx := t.Context()
 	key := newKey(t)
 	req := &api.EnrollRequest{Csr: newCSR(t, key), Hostname: "web1.example.com"}
@@ -145,8 +154,8 @@ func TestEnroll(t *testing.T) {
 
 func TestEnrollRefusesBadRequests(t *testing.T) {
 	t.Parallel()
-	s := NewEnrollmentService(storetest.OpenDB(t), testCA(t), testEnrollmentKeys(), time.Hour,
-		slog.New(slog.DiscardHandler))
+	db := storetest.OpenDB(t)
+	s := NewEnrollmentService(db, testCA(t), testPolicy(db), time.Hour, slog.New(slog.DiscardHandler))
 	ctx := t.Context()
 	csr := newCSR(t, newKey(t))
 	broken := append([]byte{}, csr...)
@@ -161,6 +170,11 @@ func TestEnrollRefusesBadRequests(t *testing.T) {
 		{"not a CSR", ctx, &api.EnrollRequest{Csr: []byte("x"), Hostname: "h"}, codes.InvalidArgument},
 		{"bad signature", ctx, &api.EnrollRequest{Csr: broken, Hostname: "h"}, codes.InvalidArgument},
 		{"no hostname", ctx, &api.EnrollRequest{Csr: csr}, codes.InvalidArgument},
+		{"empty DNS name", ctx, &api.EnrollRequest{Csr: csr, Hostname: "h", DnsNames: []string{""}},
+			codes.InvalidArgument},
+		{"too many DNS names", ctx, &api.EnrollRequest{
+			Csr: csr, Hostname: "h", DnsNames: make([]string, maxEnrollNames+1),
+		}, codes.InvalidArgument},
 		{"unknown key", withEnrollmentKey(ctx, "wrong"), &api.EnrollRequest{Csr: csr, Hostname: "h"},
 			codes.Unauthenticated},
 	}
@@ -201,8 +215,8 @@ func TestEnrollOverTLS(t *testing.T) {
 	}, logger)
 	getCert := func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &serverCert, nil }
 	s := newGRPCServer(serverTLSConfig(getCert, ca), auth,
-		&IssuerService{renewals: &renewalSubscriptions{}, logger: logger},
-		NewEnrollmentService(db, ca, testEnrollmentKeys(), time.Hour, logger))
+		&IssuerService{renewals: &renewalSubscriptions{}, logger: logger, policy: testPolicy(db)},
+		NewEnrollmentService(db, ca, testPolicy(db), time.Hour, logger))
 	var lc net.ListenConfig
 	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {
@@ -250,5 +264,64 @@ func TestEnrollOverTLS(t *testing.T) {
 	}
 	if m.Hostname != "web1" || m.LastIP != "127.0.0.1" || time.Since(m.LastSeen) > time.Minute {
 		t.Fatalf("machine = %+v, want hostname web1, IP 127.0.0.1 and a recent LastSeen", m)
+	}
+}
+
+// TestEnrollAppliesPolicy makes sure that Enroll refuses a machine that the policy denies, and
+// records the names that wait for an administrator.
+func TestEnrollAppliesPolicy(t *testing.T) {
+	t.Parallel()
+	db := storetest.OpenDB(t)
+	p := testPolicy(db)
+	p.Rules = []config.Rule{
+		{Hostnames: []string{"lab-*"}, Action: config.ActionDeny},
+		{Names: []string{"*.pci.example.com"}, Action: config.ActionManual},
+	}
+	s := NewEnrollmentService(db, testCA(t), p, time.Hour, slog.New(slog.DiscardHandler))
+	ctx := withEnrollmentKey(t.Context(), testEnrollmentKey)
+
+	_, err := s.Enroll(ctx, &api.EnrollRequest{Csr: newCSR(t, newKey(t)), Hostname: "lab-1"})
+	if status.Code(err) != codes.PermissionDenied {
+		t.Fatalf("Enroll of a denied hostname = %v, want PermissionDenied", err)
+	}
+	res, err := s.Enroll(ctx, &api.EnrollRequest{
+		Csr: newCSR(t, newKey(t)), Hostname: "web1",
+		DnsNames: []string{"web.example.com", "a.pci.example.com"},
+	})
+	if err != nil || res.GetState() != api.EnrollmentState_ENROLLMENT_STATE_APPROVED {
+		t.Fatalf("Enroll = %v, %v, want approved", res, err)
+	}
+	names, err := store.ListNames(t.Context(), db)
+	if err != nil || len(names) != 1 || names[0].DNSName != "a.pci.example.com" ||
+		names[0].State != store.NamePending {
+		t.Fatalf("names = %+v, %v, want only a.pci.example.com pending", names, err)
+	}
+	m, err := store.LookupMachine(t.Context(), db, res.GetMachineId())
+	if err != nil || m.EnrollmentKey != "ansible" {
+		t.Fatalf("machine = %+v, %v, want the enrollment key ansible", m, err)
+	}
+}
+
+// TestEnrollPendingLimit makes sure that a new machine cannot enroll when too many machines are
+// pending, and that a known machine and a machine with a key still can.
+func TestEnrollPendingLimit(t *testing.T) {
+	t.Parallel()
+	db := storetest.OpenDB(t)
+	s := NewEnrollmentService(db, testCA(t), testPolicy(db), time.Hour, slog.New(slog.DiscardHandler))
+	s.maxPending = 1
+	ctx := t.Context()
+	first := &api.EnrollRequest{Csr: newCSR(t, newKey(t)), Hostname: "web1"}
+	if _, err := s.Enroll(ctx, first); err != nil {
+		t.Fatalf("Enroll of the first machine = %v", err)
+	}
+	second := &api.EnrollRequest{Csr: newCSR(t, newKey(t)), Hostname: "web2"}
+	if _, err := s.Enroll(ctx, second); status.Code(err) != codes.ResourceExhausted {
+		t.Fatalf("Enroll at the limit = %v, want ResourceExhausted", err)
+	}
+	if _, err := s.Enroll(ctx, first); err != nil {
+		t.Fatalf("Enroll of the known machine = %v", err)
+	}
+	if _, err := s.Enroll(withEnrollmentKey(ctx, testEnrollmentKey), second); err != nil {
+		t.Fatalf("Enroll with a key at the limit = %v", err)
 	}
 }

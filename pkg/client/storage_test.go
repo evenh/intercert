@@ -71,6 +71,31 @@ func TestCertificateReconciliationRejectsIncompletePairs(t *testing.T) {
 	}
 }
 
+// TestStoreWildcardCertificate makes sure that a wildcard certificate gets a file name that is
+// valid on Windows, and that the client finds it again.
+func TestStoreWildcardCertificate(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	storage := newTestStorage(t, dir)
+	now := time.Now()
+	const domain = "*.example.com"
+	if err := storage.Store(domain, testCertificate(t, now, now.Add(48*time.Hour))); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "wildcard_.example.com.cer")); err != nil {
+		t.Fatalf("the wildcard certificate file: %v", err)
+	}
+	if domains, err := storage.LocallyStoredDomains(); err != nil || !slices.Equal(domains, []string{domain}) {
+		t.Fatalf("stored domains = %v, err = %v, want [%s]", domains, err, domain)
+	}
+	if storage.certificateNeedsRefresh(domain, now) {
+		t.Fatal("the client does not find the wildcard certificate")
+	}
+	if _, _, err := storage.paths("a.*.example.com"); err == nil {
+		t.Fatal("paths accepted a \"*\" that is not the first label")
+	}
+}
+
 func TestStoreKeepsInstalledCertificateOnFailure(t *testing.T) {
 	t.Parallel()
 	directory := t.TempDir()
@@ -132,7 +157,7 @@ func testCertificate(t *testing.T, now, expires time.Time) *api.IssueCertRespons
 		t.Fatal(err)
 	}
 	cert := &x509.Certificate{
-		SerialNumber: big.NewInt(1), DNSNames: []string{"example.com"},
+		SerialNumber: big.NewInt(1), DNSNames: []string{"example.com", "*.example.com"},
 		NotBefore: now.Add(-time.Hour), NotAfter: expires,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, cert, cert, &key.PublicKey, key)

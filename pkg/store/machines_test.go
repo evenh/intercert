@@ -23,8 +23,13 @@ func TestEnrollMachine(t *testing.T) {
 		{"new machine", pending, MachinePending},
 		{"pending stays pending", pending, MachinePending},
 		{
-			"pending becomes approved",
+			"another hostname does not approve",
 			Machine{ID: "a", Hostname: "other", State: MachineApproved, PublicKey: []byte{9}},
+			MachinePending,
+		},
+		{
+			"pending becomes approved",
+			Machine{ID: "a", Hostname: "web1", State: MachineApproved, PublicKey: []byte{9}},
 			MachineApproved,
 		},
 		{"approved does not go back to pending", pending, MachineApproved},
@@ -34,9 +39,9 @@ func TestEnrollMachine(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", tt.name, err)
 		}
-		if got.State != tt.want || got.Hostname != tt.in.Hostname || !slices.Equal(got.PublicKey, []byte{1}) {
+		if got.State != tt.want || got.Hostname != "web1" || !slices.Equal(got.PublicKey, []byte{1}) {
 			t.Fatalf(
-				"%s: EnrollMachine = %+v, want state %s, the new hostname and the first key",
+				"%s: EnrollMachine = %+v, want state %s, the first hostname and the first key",
 				tt.name,
 				got,
 				tt.want,
@@ -72,14 +77,9 @@ func TestMachineHostnameAndAddress(t *testing.T) {
 		t.Fatalf("EnrollMachine = %+v, %v, want IP 10.0.0.1 and LastSeen", got, err)
 	}
 
-	// A second enrollment records the current hostname.
+	// A second enrollment records the current address, but keeps the first hostname.
 	m.Hostname, m.LastIP = "web1-renamed", "2001:db8::1"
-	if got, err = EnrollMachine(
-		ctx,
-		db,
-		m,
-	); err != nil || got.Hostname != "web1-renamed" ||
-		got.LastIP != "2001:db8::1" {
+	if got, err = EnrollMachine(ctx, db, m); err != nil || got.Hostname != "web1" || got.LastIP != "2001:db8::1" {
 		t.Fatalf("second EnrollMachine = %+v, %v", got, err)
 	}
 
@@ -92,5 +92,92 @@ func TestMachineHostnameAndAddress(t *testing.T) {
 	}
 	if _, err = SeenMachine(ctx, db, "a", "not an address"); err == nil {
 		t.Fatal("SeenMachine accepted an address that is not valid")
+	}
+}
+
+func TestMachineNamesAndAdministration(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	ctx := t.Context()
+	m := Machine{ID: "a", Hostname: "web1", State: MachinePending, PublicKey: []byte{1}, EnrollmentKey: "ansible"}
+	if _, err := EnrollMachine(ctx, db, m); err != nil {
+		t.Fatal(err)
+	}
+	// An enrollment without a key keeps the name of the last key.
+	m.EnrollmentKey = ""
+	if got, err := EnrollMachine(ctx, db, m); err != nil || got.EnrollmentKey != "ansible" {
+		t.Fatalf("EnrollMachine without a key = %+v, %v, want the key ansible", got, err)
+	}
+
+	for range 2 {
+		if state, err := RequestName(ctx, db, "a", "web.example.com", 2); err != nil || state != NamePending {
+			t.Fatalf("RequestName = %s, %v, want pending", state, err)
+		}
+	}
+	if err := DecideNames(ctx, db, "a", NameAllowed, []string{"web.example.com", "new.example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	if state, err := RequestName(ctx, db, "a", "web.example.com", 2); err != nil || state != NameAllowed {
+		t.Fatalf("RequestName after approval = %s, %v, want allowed", state, err)
+	}
+	if _, err := RequestName(ctx, db, "a", "other.example.com", 2); err != nil {
+		t.Fatal(err)
+	}
+	if err := DecideNames(ctx, db, "a", NameDenied, nil); err != nil { // all pending names
+		t.Fatal(err)
+	}
+	names, err := ListNames(ctx, db)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []MachineName{
+		{"a", "new.example.com", NameAllowed},
+		{"a", "other.example.com", NameDenied},
+		{"a", "web.example.com", NameAllowed},
+	}
+	if !slices.Equal(names, want) {
+		t.Fatalf("ListNames = %+v, want %+v", names, want)
+	}
+
+	if err = SetMachineState(ctx, db, "a", MachineRevoked); err != nil {
+		t.Fatal(err)
+	}
+	if err = SetMachineState(ctx, db, "missing", MachineApproved); !errors.Is(err, ErrMachineNotFound) {
+		t.Fatalf("SetMachineState(missing) = %v, want ErrMachineNotFound", err)
+	}
+	machines, err := ListMachines(ctx, db)
+	if err != nil || len(machines) != 1 || machines[0].State != MachineRevoked {
+		t.Fatalf("ListMachines = %+v, %v, want one revoked machine", machines, err)
+	}
+}
+
+// TestRequestNameLimit makes sure that a machine cannot have more than maxPending pending names,
+// and that a name with a state still gives its state.
+func TestRequestNameLimit(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	ctx := t.Context()
+	for i, id := range []string{"m", "other"} {
+		if _, err := EnrollMachine(
+			ctx,
+			db,
+			Machine{ID: id, State: MachineApproved, PublicKey: []byte{byte(i)}},
+		); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"a.example.com", "b.example.com"} {
+		if _, err := RequestName(ctx, db, "m", name, 2); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := RequestName(ctx, db, "m", "c.example.com", 2); !errors.Is(err, ErrTooManyPending) {
+		t.Fatalf("RequestName over the limit = %v, want ErrTooManyPending", err)
+	}
+	if state, err := RequestName(ctx, db, "m", "a.example.com", 2); err != nil || state != NamePending {
+		t.Fatalf("RequestName of a known name = %s, %v, want pending", state, err)
+	}
+	if _, err := RequestName(ctx, db, "other", "c.example.com", 2); err != nil {
+		t.Fatalf("the limit applies to each machine: %v", err)
 	}
 }

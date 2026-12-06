@@ -376,7 +376,10 @@ type EnrollRequest struct {
 	// DER-encoded PKCS #10 request. Its signature proves that the machine has the private key.
 	Csr []byte `protobuf:"bytes,1,opt,name=csr,proto3" json:"csr,omitempty"`
 	// The host name that the machine claims. The identity certificate has it as CommonName.
-	Hostname      string `protobuf:"bytes,2,opt,name=hostname,proto3" json:"hostname,omitempty"`
+	Hostname string `protobuf:"bytes,2,opt,name=hostname,proto3" json:"hostname,omitempty"`
+	// The DNS names that the machine will request. If the policy gives "manual" for a name, the
+	// name waits for an administrator from now on.
+	DnsNames      []string `protobuf:"bytes,3,rep,name=dns_names,json=dnsNames,proto3" json:"dns_names,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -423,6 +426,13 @@ func (x *EnrollRequest) GetHostname() string {
 		return x.Hostname
 	}
 	return ""
+}
+
+func (x *EnrollRequest) GetDnsNames() []string {
+	if x != nil {
+		return x.DnsNames
+	}
+	return nil
 }
 
 // The enrollment of a machine.
@@ -633,10 +643,11 @@ const file_api_v1alpha1_api_proto_rawDesc = "" +
 	"\x1bOnCertificateRenewalRequest\x12\x1b\n" +
 	"\tdns_names\x18\x01 \x03(\tR\bdnsNames\"9\n" +
 	"\x1cOnCertificateRenewalResponse\x12\x19\n" +
-	"\bdns_name\x18\x01 \x01(\tR\adnsName\"=\n" +
+	"\bdns_name\x18\x01 \x01(\tR\adnsName\"Z\n" +
 	"\rEnrollRequest\x12\x10\n" +
 	"\x03csr\x18\x01 \x01(\fR\x03csr\x12\x1a\n" +
-	"\bhostname\x18\x02 \x01(\tR\bhostname\"\x97\x01\n" +
+	"\bhostname\x18\x02 \x01(\tR\bhostname\x12\x1b\n" +
+	"\tdns_names\x18\x03 \x03(\tR\bdnsNames\"\x97\x01\n" +
 	"\x0eEnrollResponse\x12\x1d\n" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\x123\n" +

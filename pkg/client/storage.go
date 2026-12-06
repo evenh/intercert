@@ -42,6 +42,9 @@ func (c *CertStorage) LocallyStoredDomains() ([]string, error) {
 	var domains []string
 	for _, file := range files {
 		if name, ok := strings.CutSuffix(file.Name(), ".cer"); ok && !file.IsDir() {
+			if rest, wildcard := strings.CutPrefix(name, wildcardFilePrefix); wildcard {
+				name = "*." + rest
+			}
 			if _, loadErr := c.loadCertificate(name); loadErr == nil {
 				domains = append(domains, name)
 			}
@@ -155,9 +158,16 @@ func (c *CertStorage) stageFile(contents string) (string, error) {
 	return file.Name(), nil
 }
 
+// wildcardFilePrefix replaces "*." in the file name of a wildcard certificate, because Windows
+// does not allow "*" in file names. The prefix is the same as in CertMagic.
+const wildcardFilePrefix = "wildcard_."
+
 func (c *CertStorage) paths(domain string) (string, string, error) {
 	name := strings.ToLower(domain)
-	if name == "" || strings.ContainsAny(name, "/\\:\x00") || !filepath.IsLocal(name+".cer") {
+	if rest, wildcard := strings.CutPrefix(name, "*."); wildcard {
+		name = wildcardFilePrefix + rest
+	}
+	if name == "" || strings.ContainsAny(name, "*/\\:\x00") || !filepath.IsLocal(name+".cer") {
 		return "", "", fmt.Errorf("invalid certificate file name %q", domain)
 	}
 	return filepath.Join(c.storageDirectory, name+".cer"), filepath.Join(c.storageDirectory, name+".key"), nil

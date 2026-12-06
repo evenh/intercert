@@ -30,15 +30,18 @@ type Machine struct {
 	PublicKey []byte    // DER SPKI.
 	LastIP    string    // The source address of the last enrollment or call. Empty if not known.
 	LastSeen  time.Time // The time of the last enrollment or call. Zero if not known.
+	// EnrollmentKey is the name of the enrollment key of the last enrollment that had a key.
+	// Empty if the machine never enrolled with a key.
+	EnrollmentKey string
 }
 
 // machineColumns are the columns that scanMachine reads, in order.
-const machineColumns = "hostname, state, public_key, coalesce(host(last_ip), ''), last_seen"
+const machineColumns = "id, hostname, state, public_key, coalesce(host(last_ip), ''), last_seen, enrollment_key"
 
-func scanMachine(row *sql.Row, id string) (Machine, error) {
-	m := Machine{ID: id}
+func scanMachine(row interface{ Scan(dest ...any) error }) (Machine, error) {
+	var m Machine
 	var lastSeen sql.NullTime
-	if err := row.Scan(&m.Hostname, &m.State, &m.PublicKey, &m.LastIP, &lastSeen); err != nil {
+	if err := row.Scan(&m.ID, &m.Hostname, &m.State, &m.PublicKey, &m.LastIP, &lastSeen, &m.EnrollmentKey); err != nil {
 		return Machine{}, err
 	}
 	m.LastSeen = lastSeen.Time
@@ -48,7 +51,7 @@ func scanMachine(row *sql.Row, id string) (Machine, error) {
 // LookupMachine returns the machine with the ID id. If there is no such machine, the error
 // wraps ErrMachineNotFound.
 func LookupMachine(ctx context.Context, db *sql.DB, id string) (Machine, error) {
-	m, err := scanMachine(db.QueryRowContext(ctx, "SELECT "+machineColumns+" FROM machines WHERE id = $1", id), id)
+	m, err := scanMachine(db.QueryRowContext(ctx, "SELECT "+machineColumns+" FROM machines WHERE id = $1", id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Machine{}, fmt.Errorf("look up machine %s: %w", id, ErrMachineNotFound)
 	}
@@ -58,13 +61,22 @@ func LookupMachine(ctx context.Context, db *sql.DB, id string) (Machine, error) 
 	return m, nil
 }
 
+// CountMachines returns the number of machines in the state.
+func CountMachines(ctx context.Context, db *sql.DB, state MachineState) (int, error) {
+	var n int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM machines WHERE state = $1", state).Scan(&n); err != nil {
+		return 0, fmt.Errorf("count the %s machines: %w", state, err)
+	}
+	return n, nil
+}
+
 // SeenMachine records that the machine with the ID id called from ip now, and returns the
 // machine. If ip is empty, the last address stays. If there is no such machine, the error wraps
 // ErrMachineNotFound.
 func SeenMachine(ctx context.Context, db *sql.DB, id, ip string) (Machine, error) {
 	m, err := scanMachine(db.QueryRowContext(ctx, `
 		UPDATE machines SET last_seen = now(), last_ip = coalesce(nullif($2, '')::inet, last_ip)
-		WHERE id = $1 RETURNING `+machineColumns, id, ip), id)
+		WHERE id = $1 RETURNING `+machineColumns, id, ip))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Machine{}, fmt.Errorf("record machine %s: %w", id, ErrMachineNotFound)
 	}
@@ -75,25 +87,61 @@ func SeenMachine(ctx context.Context, db *sql.DB, id, ip string) (Machine, error
 }
 
 // EnrollMachine adds m if no machine has its ID, and returns the stored machine. It records
-// m.Hostname and m.LastIP as the current values.
-// If the machine exists, its state stays the same, with one exception: a pending machine becomes
-// approved if m.State is approved. Thus a second enrollment cannot change a denied or revoked
-// machine.
+// m.LastIP as the current value, and m.EnrollmentKey if it is not empty.
+// If the machine exists, its hostname and its state stay the same, with one exception: a pending
+// machine becomes approved if m.State is approved and m.Hostname is the stored hostname. Thus a
+// second enrollment cannot change a denied or revoked machine, and a machine cannot change the
+// hostname that the policy and the administrator see.
 func EnrollMachine(ctx context.Context, db *sql.DB, m Machine) (Machine, error) {
 	stored, err := scanMachine(db.QueryRowContext(ctx, `
-		INSERT INTO machines (id, hostname, state, public_key, last_seen, last_ip)
-		VALUES ($1, $2, $3, $4, now(), nullif($5, '')::inet)
+		INSERT INTO machines (id, hostname, state, public_key, last_seen, last_ip, enrollment_key)
+		VALUES ($1, $2, $3, $4, now(), nullif($5, '')::inet, $6)
 		ON CONFLICT (id) DO UPDATE SET
-			hostname = excluded.hostname,
+			enrollment_key = coalesce(nullif(excluded.enrollment_key, ''), machines.enrollment_key),
 			last_seen = excluded.last_seen,
 			last_ip = coalesce(excluded.last_ip, machines.last_ip),
 			state = CASE
-				WHEN machines.state = 'pending' AND excluded.state = 'approved' THEN 'approved'
+				WHEN machines.state = 'pending' AND excluded.state = 'approved'
+					AND machines.hostname = excluded.hostname THEN 'approved'
 				ELSE machines.state END
 		RETURNING `+machineColumns,
-		m.ID, m.Hostname, m.State, m.PublicKey, m.LastIP), m.ID)
+		m.ID, m.Hostname, m.State, m.PublicKey, m.LastIP, m.EnrollmentKey))
 	if err != nil {
 		return Machine{}, fmt.Errorf("enroll machine %s: %w", m.ID, err)
 	}
 	return stored, nil
+}
+
+// ListMachines returns all machines, the most recently seen first.
+func ListMachines(ctx context.Context, db *sql.DB) ([]Machine, error) {
+	rows, err := db.QueryContext(ctx, "SELECT "+machineColumns+" FROM machines ORDER BY last_seen DESC NULLS LAST, id")
+	if err != nil {
+		return nil, fmt.Errorf("list machines: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var machines []Machine
+	for rows.Next() {
+		m, scanErr := scanMachine(rows)
+		if scanErr != nil {
+			return nil, fmt.Errorf("list machines: %w", scanErr)
+		}
+		machines = append(machines, m)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("list machines: %w", err)
+	}
+	return machines, nil
+}
+
+// SetMachineState sets the state of the machine with the ID id. This is the decision of an
+// administrator. If there is no such machine, the error wraps ErrMachineNotFound.
+func SetMachineState(ctx context.Context, db *sql.DB, id string, state MachineState) error {
+	res, err := db.ExecContext(ctx, "UPDATE machines SET state = $2 WHERE id = $1", id, state)
+	if err != nil {
+		return fmt.Errorf("set the state of machine %s: %w", id, err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("set the state of machine %s: %w", id, ErrMachineNotFound)
+	}
+	return nil
 }

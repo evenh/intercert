@@ -10,13 +10,18 @@ import (
 	"google.golang.org/grpc/metadata"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
+	"github.com/evenh/intercert/pkg/store"
 )
 
 func TestRenewalsReachAllMatchingSubscribers(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		s := &IssuerService{renewals: &renewalSubscriptions{}, logger: slog.New(slog.DiscardHandler)}
-		ctx, cancel := context.WithCancel(t.Context())
+		s := &IssuerService{
+			renewals: &renewalSubscriptions{},
+			logger:   slog.New(slog.DiscardHandler),
+			policy:   allowAll(),
+		}
+		ctx, cancel := context.WithCancel(withMachine(t.Context(), store.Machine{ID: "m1"}))
 		defer cancel()
 		first, second, unrelated := make(chan string, 1), make(chan string, 1), make(chan string, 1)
 		for name, sent := range map[string]chan string{

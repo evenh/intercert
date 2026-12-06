@@ -7,6 +7,7 @@ import (
 	"database/sql"
 	"errors"
 	"log/slog"
+	"net/netip"
 	"strings"
 	"time"
 
@@ -20,8 +21,19 @@ import (
 	"github.com/evenh/intercert/pkg/store"
 )
 
-// maxHostnameLength is the longest DNS name.
-const maxHostnameLength = 253
+const (
+	// maxHostnameLength is the longest DNS name.
+	maxHostnameLength = 253
+	// maxLabelLength is the longest label of a DNS name.
+	maxLabelLength = 63
+	// maxEnrollNames is the largest number of DNS names in one enrollment.
+	maxEnrollNames = 100
+	// maxPendingMachines is the largest number of machines that wait for an administrator.
+	// Enroll is public, so without a limit a caller can fill the database and the queue.
+	// ponytail: one limit for all sources. If one source must not block the others, add a
+	// limit for each source address.
+	maxPendingMachines = 1000
+)
 
 // EnrollmentService gives machines their identity certificates.
 type EnrollmentService struct {
@@ -29,22 +41,49 @@ type EnrollmentService struct {
 
 	db       *sql.DB
 	ca       *identity.CA
-	keys     []config.EnrollmentKey
+	policy   *policy
 	lifetime time.Duration // of an identity certificate
 	logger   *slog.Logger
+
+	maxPending int // The largest number of pending machines.
 }
 
-// NewEnrollmentService returns an EnrollmentService. A machine that presents one of keys is
-// approved at once. Other machines stay pending until an administrator approves them. Identity
-// certificates are valid for lifetime.
+// NewEnrollmentService returns an EnrollmentService. The policy decides if a new machine is
+// approved at once, pending until an administrator decides, or refused. Identity certificates
+// are valid for lifetime.
 func NewEnrollmentService(
 	db *sql.DB,
 	ca *identity.CA,
-	keys []config.EnrollmentKey,
+	p *policy,
 	lifetime time.Duration,
 	logger *slog.Logger,
 ) *EnrollmentService {
-	return &EnrollmentService{db: db, ca: ca, keys: keys, lifetime: lifetime, logger: logger}
+	return &EnrollmentService{
+		db: db, ca: ca, policy: p, lifetime: lifetime, logger: logger, maxPending: maxPendingMachines,
+	}
+}
+
+// validateEnrollRequest returns an InvalidArgument error if the hostname or a DNS name of req is
+// not valid.
+func validateEnrollRequest(req *api.EnrollRequest) error {
+	hostname := req.GetHostname()
+	if hostname == "" || len(hostname) > maxHostnameLength ||
+		strings.ContainsFunc(hostname, func(r rune) bool { return r != '.' && notLabelRune(r) }) {
+		return status.Error(codes.InvalidArgument, "the hostname must have 1 to 253 letters, digits, '.', '-' or '_'")
+	}
+	if len(req.GetDnsNames()) > maxEnrollNames {
+		return status.Errorf(codes.InvalidArgument, "an enrollment can have at most %d DNS names", maxEnrollNames)
+	}
+	for _, name := range req.GetDnsNames() {
+		if !validDNSName(name) {
+			return status.Errorf(
+				codes.InvalidArgument,
+				"%q is not a valid DNS name. Only the first label can be \"*\"",
+				name,
+			)
+		}
+	}
+	return nil
 }
 
 // Enroll adds the machine of the CSR, or returns its current enrollment. It is idempotent.
@@ -56,10 +95,10 @@ func (s *EnrollmentService) Enroll(ctx context.Context, req *api.EnrollRequest) 
 	if err = csr.CheckSignature(); err != nil {
 		return nil, status.Error(codes.InvalidArgument, "the signature of the CSR is not valid")
 	}
-	hostname := req.GetHostname()
-	if hostname == "" || len(hostname) > maxHostnameLength {
-		return nil, status.Error(codes.InvalidArgument, "the hostname must have 1 to 253 characters")
+	if err = validateEnrollRequest(req); err != nil {
+		return nil, err
 	}
+	hostname := req.GetHostname()
 	id, err := identity.MachineID(csr.PublicKey)
 	if err != nil {
 		return nil, status.Error(codes.InvalidArgument, "the public key of the CSR is not supported")
@@ -73,18 +112,58 @@ func (s *EnrollmentService) Enroll(ctx context.Context, req *api.EnrollRequest) 
 	if err != nil {
 		s.logger.WarnContext(ctx, "refused an enrollment key",
 			"machine_id", id, "hostname", hostname, "ip", peerIP(ctx), "error", err)
-		return nil, status.Error(codes.Unauthenticated, err.Error())
+		// The caller has no identity yet, so it gets the same error for each refused key.
+		return nil, status.Error(codes.Unauthenticated, "the enrollment key is not valid")
 	}
+	ip := peerIP(ctx)
+	addr, _ := netip.ParseAddr(ip)
 	state := store.MachinePending
-	if keyName != "" {
+	switch s.policy.decide(subject{hostname: hostname, ip: addr, key: keyName}) {
+	case config.ActionAllow:
 		state = store.MachineApproved
+	case config.ActionDeny:
+		s.logger.WarnContext(ctx, "the policy refused an enrollment",
+			"machine_id", id, "hostname", hostname, "ip", ip, "enrollment_key", keyName)
+		return nil, status.Error(codes.PermissionDenied, "the policy refuses this machine")
+	case config.ActionManual:
+	}
+	if state == store.MachinePending {
+		if err = s.roomForPending(ctx, id); err != nil {
+			return nil, err
+		}
 	}
 	m, err := store.EnrollMachine(ctx, s.db, store.Machine{
-		ID: id, Hostname: hostname, State: state, PublicKey: publicKey, LastIP: peerIP(ctx),
+		ID: id, Hostname: hostname, State: state, PublicKey: publicKey, LastIP: ip, EnrollmentKey: keyName,
 	})
 	if err != nil {
 		s.logger.ErrorContext(ctx, "cannot store the machine", "machine_id", id, "error", err)
 		return nil, status.Error(codes.Unavailable, "cannot store the machine")
+	}
+	if m.Hostname != hostname {
+		s.logger.WarnContext(ctx, "the machine sent another hostname, the server keeps the first",
+			"machine_id", id, "hostname", m.Hostname, "sent_hostname", hostname, "ip", ip)
+	}
+	// Record the names that wait for an administrator, so that the administrator can decide
+	// them together with the machine.
+	for _, name := range req.GetDnsNames() {
+		_, err = s.policy.authorize(ctx, m, name, ip)
+		if errors.Is(err, store.ErrTooManyPending) {
+			s.logger.WarnContext(ctx, "the machine has too many pending names", "machine_id", id)
+			break
+		}
+		if err != nil {
+			s.logger.ErrorContext(
+				ctx,
+				"cannot authorize the DNS name",
+				"machine_id",
+				id,
+				"dns_name",
+				name,
+				"error",
+				err,
+			)
+			return nil, status.Error(codes.Unavailable, "cannot authorize the DNS names")
+		}
 	}
 	s.logger.InfoContext(ctx, "enrollment", "machine_id", id, "hostname", m.Hostname,
 		"ip", m.LastIP, "state", m.State, "enrollment_key", keyName)
@@ -152,6 +231,30 @@ func (s *EnrollmentService) sign(m store.Machine) ([]byte, error) {
 	return der, nil
 }
 
+// roomForPending returns an error if the machine id is new and the number of pending machines
+// is at the limit.
+func (s *EnrollmentService) roomForPending(ctx context.Context, id string) error {
+	_, err := store.LookupMachine(ctx, s.db, id)
+	if err == nil {
+		return nil
+	}
+	if !errors.Is(err, store.ErrMachineNotFound) {
+		s.logger.ErrorContext(ctx, "cannot look up the machine", "machine_id", id, "error", err)
+		return status.Error(codes.Unavailable, "cannot store the machine")
+	}
+	n, err := store.CountMachines(ctx, s.db, store.MachinePending)
+	if err != nil {
+		s.logger.ErrorContext(ctx, "cannot count the pending machines", "error", err)
+		return status.Error(codes.Unavailable, "cannot store the machine")
+	}
+	if n >= s.maxPending {
+		s.logger.WarnContext(ctx, "refused an enrollment, too many machines are pending",
+			"machine_id", id, "ip", peerIP(ctx), "pending", n)
+		return status.Error(codes.ResourceExhausted, "too many machines wait for an administrator")
+	}
+	return nil
+}
+
 // enrollmentKey returns the name of the enrollment key in the metadata of ctx, or "" if the
 // call has no key. A key that does not match or that expired gives an error.
 func (s *EnrollmentService) enrollmentKey(ctx context.Context, now time.Time) (string, error) {
@@ -165,7 +268,7 @@ func (s *EnrollmentService) enrollmentKey(ctx context.Context, now time.Time) (s
 		return "", errors.New("the authorization metadata must be \"Bearer <enrollment key>\"")
 	}
 	hash := identity.HashEnrollmentKey(key)
-	for _, k := range s.keys {
+	for _, k := range s.policy.Keys {
 		if subtle.ConstantTimeCompare([]byte(hash), []byte(k.SHA256)) != 1 {
 			continue
 		}
@@ -175,6 +278,30 @@ func (s *EnrollmentService) enrollmentKey(ctx context.Context, now time.Time) (s
 		return k.Name, nil
 	}
 	return "", errors.New("the enrollment key is not known")
+}
+
+// validDNSName reports whether name is a DNS name that the server can get a certificate for: at
+// least two labels of 1 to 63 letters, digits, hyphens or underscores. Only the first label of
+// a wildcard name is "*", as ACME requires. A wildcard covers one label only.
+func validDNSName(name string) bool {
+	labels := strings.Split(name, ".")
+	if len(name) > maxHostnameLength || len(labels) < 2 {
+		return false
+	}
+	for i, label := range labels {
+		if label == "*" && i == 0 {
+			continue
+		}
+		if label == "" || len(label) > maxLabelLength || strings.ContainsFunc(label, notLabelRune) {
+			return false
+		}
+	}
+	return true
+}
+
+// notLabelRune reports whether r cannot be in a DNS label.
+func notLabelRune(r rune) bool {
+	return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '-' && r != '_'
 }
 
 func enrollmentState(s store.MachineState) api.EnrollmentState {

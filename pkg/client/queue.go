@@ -5,6 +5,9 @@ import (
 	"log/slog"
 	"time"
 
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 )
 
@@ -59,6 +62,11 @@ func processCertRequest(
 			return
 		}
 		if ctx.Err() != nil {
+			return
+		}
+		// A retry cannot change a decision of the policy. The hourly reconcile asks again.
+		if code := status.Code(err); code == codes.FailedPrecondition || code == codes.PermissionDenied {
+			log.WarnContext(ctx, "the server does not allow the certificate now", "error", err)
 			return
 		}
 		if attempt == maxAttempts {
