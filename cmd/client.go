@@ -1,6 +1,10 @@
 package cmd
 
 import (
+	"os"
+	"os/signal"
+	"syscall"
+
 	"github.com/evenh/intercert/pkg/client"
 	"github.com/evenh/intercert/pkg/config"
 	"github.com/spf13/cobra"
@@ -24,7 +28,9 @@ var clientCmd = &cobra.Command{
 	Use:   "client",
 	Short: "Start a client instance",
 	Long:  `Start a client instance, connecting to a running server instance`,
-	Run: func(cmd *cobra.Command, args []string) {
+	RunE: func(cmd *cobra.Command, args []string) error {
+		ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
 
 		c := config.ClientConfig{
 			Hostname: viper.GetString("client.host"),
@@ -33,6 +39,6 @@ var clientCmd = &cobra.Command{
 			Domains:  viper.GetStringSlice("client.domains"),
 		}
 
-		client.StartClient(&c, UserAgent(), logger.With("component", "client"))
+		return client.StartClient(ctx, &c, UserAgent(), logger.With("component", "client"))
 	},
 }

@@ -15,19 +15,11 @@ const (
 	refreshBefore         = 24 * time.Hour
 )
 
-func pingServer(client api.CertificateIssuerServiceClient) func() {
-	return func() {
-		_, err := client.Ping(context.Background(), &api.PingRequest{Msg: "ping"})
-		if err != nil {
-			logger.Warn("could not ping intercert host", "error", err)
-		}
-	}
-}
-
-func watchForEvents(domains []string, client api.CertificateIssuerServiceClient) func() {
-	return func() {
-		go watchRenewals(context.Background(), domains, client, jobQueue, logger)
-	}
+func pingServer(ctx context.Context, client api.CertificateIssuerServiceClient) error {
+	ctx, cancel := context.WithTimeout(ctx, pingTimeout)
+	defer cancel()
+	_, err := client.Ping(ctx, &api.PingRequest{Msg: "ping"})
+	return err
 }
 
 func watchRenewals(ctx context.Context, domains []string, client api.CertificateIssuerServiceClient, jobs chan<- certReq, log *slog.Logger) {
@@ -59,7 +51,7 @@ func receiveRenewals(ctx context.Context, domains []string, client api.Certifica
 			return err
 		}
 		select {
-		case jobs <- NewCertReq(event.GetDnsName(), true):
+		case jobs <- certReq{DNSName: event.GetDnsName(), Renewal: true}:
 		case <-ctx.Done():
 			return ctx.Err()
 		}
@@ -75,13 +67,17 @@ func waitForRetry(ctx context.Context, delay time.Duration) bool {
 	}
 }
 
-// Ensure each configured certificate is present and has time left before expiry.
-func ensureCertsFromConfig(storage *CertStorage, wantedDomains []string) func() {
-	return func() {
-		for _, domain := range wantedDomains {
-			if storage.certificateNeedsRefresh(domain, time.Now()) {
-				req := NewCertReq(domain, false)
-				req.Submit()
+func reconcileCertificates(ctx context.Context, storage *CertStorage, domains []string, jobs chan<- certReq) {
+	now := time.Now()
+	for _, domain := range domains {
+		if ctx.Err() != nil {
+			return
+		}
+		if storage.certificateNeedsRefresh(domain, now) {
+			select {
+			case jobs <- certReq{DNSName: domain}:
+			case <-ctx.Done():
+				return
 			}
 		}
 	}
