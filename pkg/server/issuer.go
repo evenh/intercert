@@ -9,10 +9,8 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
-	"fmt"
 	"log/slog"
 	"os"
-	"sort"
 	"strings"
 
 	"github.com/evenh/intercert/pkg/config"
@@ -25,18 +23,14 @@ import (
 	"google.golang.org/grpc/peer"
 )
 
-var (
-	renewalEvents = make(chan string)
-)
-
 // IssuerService issues certificates to clients
 type IssuerService struct {
 	api.UnimplementedCertificateIssuerServiceServer
-	client        *certmagic.Config
-	cache         *certmagic.Cache
-	renewalEvents *chan string
-	whitelist     *whitelist
-	logger        *slog.Logger
+	client    *certmagic.Config
+	cache     *certmagic.Cache
+	renewals  *renewalSubscriptions
+	whitelist *whitelist
+	logger    *slog.Logger
 }
 
 // NewIssuerService constructs a new instance with a predefined config
@@ -53,6 +47,7 @@ func NewIssuerService(config *config.ServerConfig, userAgent string, logger *slo
 		os.Exit(1)
 	}
 
+	renewals := &renewalSubscriptions{}
 	var magic *certmagic.Config
 	cache := certmagic.NewCache(certmagic.CacheOptions{
 		RenewCheckInterval: config.ExpiryCheckAt,
@@ -65,14 +60,7 @@ func NewIssuerService(config *config.ServerConfig, userAgent string, logger *slo
 		Logger:     cmLogger,
 		MustStaple: false,
 		Storage:    storage,
-		OnEvent: func(ctx context.Context, eventName string, data map[string]any) error {
-			// For now, we'll only care about certificates that are renewed
-			if eventName == "cert_obtaining" && data["renewal"] == true {
-				renewalEvents <- fmt.Sprintf("%s", data["name"])
-			}
-
-			return nil
-		},
+		OnEvent:    renewals.publish,
 	})
 
 	acmeIssuer := certmagic.NewACMEIssuer(magic, certmagic.ACMEIssuer{
@@ -97,11 +85,11 @@ func NewIssuerService(config *config.ServerConfig, userAgent string, logger *slo
 	magic.Issuers = []certmagic.Issuer{acmeIssuer}
 
 	issuer := &IssuerService{
-		renewalEvents: &renewalEvents,
-		client:        magic,
-		cache:         cache,
-		logger:        issuerLogger,
-		whitelist:     newWhitelist(config.Domains, logger.With("component", "whitelist")),
+		renewals:  renewals,
+		client:    magic,
+		cache:     cache,
+		logger:    issuerLogger,
+		whitelist: newWhitelist(config.Domains, logger.With("component", "whitelist")),
 	}
 
 	issuerLogger.Info("certificate issuer service configured",
@@ -113,7 +101,7 @@ func NewIssuerService(config *config.ServerConfig, userAgent string, logger *slo
 }
 
 // IssueCert issues a certificate for a valid request
-func (s IssuerService) IssueCert(ctx context.Context, req *api.IssueCertRequest) (*api.IssueCertResponse, error) {
+func (s *IssuerService) IssueCert(ctx context.Context, req *api.IssueCertRequest) (*api.IssueCertResponse, error) {
 	// TODO: Validate auth in context
 	logClient(ctx, "IssueCert("+req.DnsName+")")
 
@@ -171,34 +159,28 @@ func (s IssuerService) IssueCert(ctx context.Context, req *api.IssueCertRequest)
 }
 
 // Ping is used to check that the service is alive
-func (s IssuerService) Ping(ctx context.Context, req *api.PingRequest) (*api.PingResponse, error) {
+func (s *IssuerService) Ping(ctx context.Context, req *api.PingRequest) (*api.PingResponse, error) {
 	logClient(ctx, "Ping")
 	// TODO: Auth for ping?
 	return &api.PingResponse{Msg: "pong"}, nil
 }
 
 // OnCertificateRenewal notifies the client about certificates that has been renewed server side
-func (s IssuerService) OnCertificateRenewal(req *api.OnCertificateRenewalRequest, res api.CertificateIssuerService_OnCertificateRenewalServer) error {
+func (s *IssuerService) OnCertificateRenewal(req *api.OnCertificateRenewalRequest, res api.CertificateIssuerService_OnCertificateRenewalServer) error {
 	logClient(res.Context(), "OnCertificateRenewal")
-	names := req.DnsNames
-	sort.Strings(names)
-
-	for event := range *s.renewalEvents {
-		for _, name := range names {
-			if strings.ToLower(name) == strings.ToLower(event) {
-				err := res.Send(&api.OnCertificateRenewalResponse{DnsName: event})
-
-				if err != nil {
-					s.logger.Warn("could not send renewal event to clients", slog.String("dns_name", name), slog.Any("error", err))
-					return err
-				}
-
-				s.logger.Info("notified clients that certificate has been renewed", slog.String("dns_name", name))
+	events, unsubscribe := s.renewals.subscribe(req.GetDnsNames())
+	defer unsubscribe()
+	for {
+		select {
+		case <-res.Context().Done():
+			return res.Context().Err()
+		case name := <-events:
+			if err := res.Send(&api.OnCertificateRenewalResponse{DnsName: name}); err != nil {
+				return err
 			}
+			s.logger.Info("notified client that certificate has been renewed", "dns_name", name)
 		}
 	}
-
-	return nil
 }
 
 // from certmagic: encodePrivateKey marshals a EC or RSA private key into a PEM-encoded array of bytes.

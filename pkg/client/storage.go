@@ -1,6 +1,8 @@
 package client
 
 import (
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"log/slog"
 	"os"
@@ -8,6 +10,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"time"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 )
@@ -51,6 +54,20 @@ func (c *CertStorage) LocallyStoredDomains() ([]string, error) {
 	sort.Strings(existingCerts)
 
 	return existingCerts, nil
+}
+
+func (c *CertStorage) certificateNeedsRefresh(domain string, now time.Time) bool {
+	certFile, _ := c.absoluteFileName(domain, certificate)
+	contents, err := os.ReadFile(certFile)
+	if err != nil {
+		return true
+	}
+	block, _ := pem.Decode(contents)
+	if block == nil || block.Type != "CERTIFICATE" {
+		return true
+	}
+	leaf, err := x509.ParseCertificate(block.Bytes)
+	return err != nil || !leaf.NotAfter.After(now.Add(refreshBefore))
 }
 
 // Store certificates for a given API response and domain

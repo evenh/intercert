@@ -2,76 +2,85 @@ package client
 
 import (
 	"context"
+	"errors"
 	"io"
 	"log/slog"
-	"os"
-	"slices"
+	"time"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
+)
+
+const (
+	renewalReconnectDelay = 5 * time.Second
+	refreshBefore         = 24 * time.Hour
 )
 
 func pingServer(client api.CertificateIssuerServiceClient) func() {
 	return func() {
 		_, err := client.Ping(context.Background(), &api.PingRequest{Msg: "ping"})
-
 		if err != nil {
-			logger.Warn("could not ping intercert host", slog.Any("error", err))
+			logger.Warn("could not ping intercert host", "error", err)
 		}
 	}
 }
 
-// Listen for events from the server, indicating that a certificate has been renewed with ACME
 func watchForEvents(domains []string, client api.CertificateIssuerServiceClient) func() {
 	return func() {
-		// TODO: Automatic resubscribe when a stream dies for some reason (e.g. server goes down)
-		renewalStream, err := client.OnCertificateRenewal(context.Background(), &api.OnCertificateRenewalRequest{
-			DnsNames: domains,
-		})
-
-		if err != nil {
-			logger.Error("could not watch for certificate renewal", slog.Any("error", err))
-			os.Exit(1)
-		}
-
-		logger.Info("listening for certificate renewal events")
-
-		go func() {
-			for {
-				in, err := renewalStream.Recv()
-
-				if err == io.EOF {
-					break
-				}
-
-				if err != nil {
-					logger.Warn("got error while listening for renewal events", slog.Any("error", err))
-					break
-				}
-
-				logger.Info("got notice from server that certificate has been renewed – queuing up a re-fetch job", slog.String("dns_name", in.DnsName))
-				job := NewCertReq(in.DnsName, true)
-				job.Submit()
-			}
-		}()
-
+		go watchRenewals(context.Background(), domains, client, jobQueue, logger)
 	}
 }
 
-// Check that every cert from the config is present in the file system
-func ensureCertsFromConfig(storage *CertStorage, wantedDomains []string) func() {
-	return func() {
-		storedDomains, err := storage.LocallyStoredDomains()
-
-		if err != nil {
-			logger.Warn("could not fetch stored certs", slog.Any("error", err))
+func watchRenewals(ctx context.Context, domains []string, client api.CertificateIssuerServiceClient, jobs chan<- certReq, log *slog.Logger) {
+	for ctx.Err() == nil {
+		err := receiveRenewals(ctx, domains, client, jobs, log)
+		if ctx.Err() != nil {
 			return
 		}
+		if err != nil && !errors.Is(err, io.EOF) {
+			log.Warn("certificate renewal stream failed", "error", err)
+		}
+		if !waitForRetry(ctx, renewalReconnectDelay) {
+			return
+		}
+	}
+}
 
-		// Loop over domains that shall be present
-		for _, wantedDomain := range wantedDomains {
+func receiveRenewals(ctx context.Context, domains []string, client api.CertificateIssuerServiceClient, jobs chan<- certReq, log *slog.Logger) error {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	stream, err := client.OnCertificateRenewal(ctx, &api.OnCertificateRenewalRequest{DnsNames: domains})
+	if err != nil {
+		return err
+	}
+	log.Info("listening for certificate renewal events")
+	for {
+		event, err := stream.Recv()
+		if err != nil {
+			return err
+		}
+		select {
+		case jobs <- NewCertReq(event.GetDnsName(), true):
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}
+}
 
-			if !slices.Contains(storedDomains, wantedDomain) {
-				req := NewCertReq(wantedDomain, false)
+func waitForRetry(ctx context.Context, delay time.Duration) bool {
+	select {
+	case <-ctx.Done():
+		return false
+	case <-time.After(delay):
+		return true
+	}
+}
+
+// Ensure each configured certificate is present and has time left before expiry.
+func ensureCertsFromConfig(storage *CertStorage, wantedDomains []string) func() {
+	return func() {
+		for _, domain := range wantedDomains {
+			if storage.certificateNeedsRefresh(domain, time.Now()) {
+				req := NewCertReq(domain, false)
 				req.Submit()
 			}
 		}
