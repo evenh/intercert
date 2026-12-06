@@ -35,7 +35,7 @@ func watchRenewals(
 			return
 		}
 		if err != nil && !errors.Is(err, io.EOF) {
-			log.WarnContext(ctx, "certificate renewal stream failed", "error", err)
+			log.WarnContext(ctx, "the renewal stream stopped with an error", "error", err)
 		}
 		if !waitForRetry(ctx, renewalReconnectDelay) {
 			return
@@ -56,7 +56,7 @@ func receiveRenewals(
 	if err != nil {
 		return err
 	}
-	log.InfoContext(ctx, "listening for certificate renewal events")
+	log.InfoContext(ctx, "waiting for renewal events")
 	for {
 		event, recvErr := stream.Recv()
 		if recvErr != nil {

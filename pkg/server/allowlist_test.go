@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestWhitelist(t *testing.T) {
+func TestAllowlist(t *testing.T) {
 	t.Parallel()
 	for _, tc := range []struct {
 		name    string
@@ -21,20 +21,20 @@ func TestWhitelist(t *testing.T) {
 		{name: "empty list allows all", domains: nil, dnsName: "google.com"},
 		{
 			name: "invalid top level", domains: []string{"irrelevant"}, dnsName: "bar",
-			wantErr: "could not check whether bar is allowed",
+			wantErr: `cannot find the base domain of "bar"`,
 		},
 		{
 			name: "no match", domains: []string{"github.com", "evenh.net"}, dnsName: "foo.com",
-			wantErr: "foo.com did not match any entries in the whitelist",
+			wantErr: `base domain "foo.com" is not in the allowlist`,
 		},
 		{
 			name: "no match nested", domains: []string{"github.com", "evenh.net"}, dnsName: "foo.bar.net",
-			wantErr: "bar.net did not match any entries in the whitelist",
+			wantErr: `base domain "bar.net" is not in the allowlist`,
 		},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			err := newWhitelist(tc.domains, slog.New(slog.DiscardHandler)).isDNSNameAllowed(tc.dnsName)
+			err := newAllowlist(tc.domains, slog.New(slog.DiscardHandler)).isDNSNameAllowed(tc.dnsName)
 			switch {
 			case tc.wantErr == "" && err != nil:
 				t.Fatalf("isDNSNameAllowed(%q) = %v, want allowed", tc.dnsName, err)

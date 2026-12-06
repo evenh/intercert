@@ -3,8 +3,6 @@ package server
 import (
 	"context"
 	"crypto"
-	"crypto/ecdsa"
-	"crypto/rsa"
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
@@ -25,20 +23,20 @@ import (
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 )
 
-// IssuerService issues certificates to clients.
+// IssuerService is the gRPC service that gets certificates for clients.
 type IssuerService struct {
 	api.UnimplementedCertificateIssuerServiceServer
 
-	client    *certmagic.Config
+	magic     *certmagic.Config
 	cache     *certmagic.Cache
 	renewals  *renewalSubscriptions
-	whitelist *whitelist
+	allowlist *allowlist
 	logger    *slog.Logger
 }
 
-// NewIssuerService constructs a new instance with a predefined config.
+// NewIssuerService returns an IssuerService for config.
 func NewIssuerService(config *config.ServerConfig, userAgent string, logger *slog.Logger) (*IssuerService, error) {
-	dnsProvider, err := dnsprovider.GetProvider(config.DNSProvider)
+	dnsProvider, err := dnsprovider.New(config.DNSProvider)
 	if err != nil {
 		return nil, fmt.Errorf("configure DNS provider: %w", err)
 	}
@@ -81,10 +79,10 @@ func NewIssuerService(config *config.ServerConfig, userAgent string, logger *slo
 
 	issuer := &IssuerService{
 		renewals:  renewals,
-		client:    magic,
+		magic:     magic,
 		cache:     cache,
 		logger:    issuerLogger,
-		whitelist: newWhitelist(config.Domains, logger.With("component", "whitelist")),
+		allowlist: newAllowlist(config.Domains, logger.With("component", "allowlist")),
 	}
 
 	issuerLogger.Info("certificate issuer service configured",
@@ -95,143 +93,109 @@ func NewIssuerService(config *config.ServerConfig, userAgent string, logger *slo
 	return issuer, nil
 }
 
-// IssueCert issues a certificate for a valid request.
+// IssueCert gets a certificate for an allowed DNS name and returns it with its private key.
 func (s *IssuerService) IssueCert(ctx context.Context, req *api.IssueCertRequest) (*api.IssueCertResponse, error) {
-	// TODO: Validate auth in context
+	// TODO: Authenticate the caller from ctx.
 	dnsName := req.GetDnsName()
 	s.logClient(ctx, "IssueCert("+dnsName+")")
-
 	reqLog := s.logger.With(slog.String("dns_name", dnsName))
+	reqLog.InfoContext(ctx, "received a certificate request")
 
-	reqLog.InfoContext(ctx, "received certificate request")
-
-	err := s.whitelist.isDNSNameAllowed(dnsName)
-	if err != nil {
-		reqLog.WarnContext(ctx, "dns name not allowed", slog.Any("error", err))
+	if err := s.allowlist.isDNSNameAllowed(dnsName); err != nil {
+		reqLog.WarnContext(ctx, "the DNS name is not allowed", slog.Any("error", err))
 		return nil, err
 	}
 
-	// Hand over to certmagic
-	// TODO: Consider ManageAsync
-	err = s.client.ManageSync(ctx, []string{dnsName})
-
-	if err != nil {
-		reqLog.WarnContext(ctx, "failed to obtain certificate", slog.Any("error", err))
+	// ManageSync gets the certificate from the CA, or from storage when it is already there.
+	if err := s.magic.ManageSync(ctx, []string{dnsName}); err != nil {
+		reqLog.WarnContext(ctx, "cannot get the certificate", slog.Any("error", err))
 		return nil, err
 	}
 
-	cert, err := s.client.CacheManagedCertificate(ctx, dnsName)
-
+	cert, err := s.magic.CacheManagedCertificate(ctx, dnsName)
 	if err != nil {
-		reqLog.WarnContext(ctx, "could not obtain certificate from ACME", slog.Any("error", err))
-		return nil, errors.New("could not obtain certificate from ACME")
+		reqLog.WarnContext(ctx, "cannot load the managed certificate", slog.Any("error", err))
+		return nil, errors.New("cannot load the certificate")
 	}
 
-	// PEM-encode private key
 	privateKey, err := pemEncodeKey(cert.PrivateKey)
-
 	if err != nil {
-		reqLog.WarnContext(ctx, "could not decode private key", slog.Any("error", err))
-		return nil, errors.New("could not decode private key")
+		reqLog.WarnContext(ctx, "cannot encode the private key", slog.Any("error", err))
+		return nil, errors.New("cannot encode the private key")
 	}
 
-	response := &api.IssueCertResponse{
+	reqLog.InfoContext(ctx, "sent the certificate and private key to the client")
+	return &api.IssueCertResponse{
 		Certificate: pemEncodeCerts(cert.Certificate),
 		PrivateKey:  string(privateKey),
 		Names:       cert.Names,
-	}
-
-	reqLog.InfoContext(ctx, "responding to client with certificate and private key")
-
-	return response, nil
+	}, nil
 }
 
-// Ping is used to check that the service is alive.
+// Ping returns "pong". Clients use it to make sure that the server is available.
 func (s *IssuerService) Ping(ctx context.Context, _ *api.PingRequest) (*api.PingResponse, error) {
 	s.logClient(ctx, "Ping")
-	// TODO: Auth for ping?
 	return &api.PingResponse{Msg: "pong"}, nil
 }
 
-// OnCertificateRenewal notifies the client about certificates that has been renewed server side.
+// OnCertificateRenewal sends an event to the client each time the server renews one of the
+// requested certificates. The stream stays open until the client closes it.
 func (s *IssuerService) OnCertificateRenewal(
 	req *api.OnCertificateRenewalRequest,
 	res api.CertificateIssuerService_OnCertificateRenewalServer,
 ) error {
-	s.logClient(res.Context(), "OnCertificateRenewal")
+	ctx := res.Context()
+	s.logClient(ctx, "OnCertificateRenewal")
 	events, unsubscribe := s.renewals.subscribe(req.GetDnsNames())
 	defer unsubscribe()
-	// Tell the client the subscription is live before the first event.
+	// The header tells the client that the subscription is live before the first event.
 	if err := res.SendHeader(metadata.MD{}); err != nil {
 		return err
 	}
 	for {
 		select {
-		case <-res.Context().Done():
-			return res.Context().Err()
+		case <-ctx.Done():
+			return ctx.Err()
 		case name := <-events:
 			if err := res.Send(&api.OnCertificateRenewalResponse{DnsName: name}); err != nil {
 				return err
 			}
-			s.logger.Info("notified client that certificate has been renewed", "dns_name", name)
+			s.logger.InfoContext(ctx, "sent a renewal event to the client", "dns_name", name)
 		}
 	}
 }
 
-// from certmagic: encodePrivateKey marshals a EC or RSA private key into a PEM-encoded array of bytes.
+// pemEncodeKey encodes key as a PKCS #8 PEM block. PKCS #8 covers RSA, ECDSA and Ed25519 keys.
 func pemEncodeKey(key crypto.PrivateKey) ([]byte, error) {
-	var pemType string
-	var privKeyBytes []byte
-
-	switch key := key.(type) {
-	case *ecdsa.PrivateKey:
-		var err error
-		pemType = "EC"
-		privKeyBytes, err = x509.MarshalECPrivateKey(key)
-		if err != nil {
-			return nil, err
-		}
-	case *rsa.PrivateKey:
-		pemType = "RSA"
-		privKeyBytes = x509.MarshalPKCS1PrivateKey(key)
+	der, err := x509.MarshalPKCS8PrivateKey(key)
+	if err != nil {
+		return nil, err
 	}
-
-	privatePemKey := pem.Block{Type: pemType + " PRIVATE KEY", Bytes: privKeyBytes}
-
-	return pem.EncodeToMemory(&privatePemKey), nil
+	return pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der}), nil
 }
 
-// pemEncodeCerts creates a string containing the PEM encoded certificate chain.
+// pemEncodeCerts encodes the certificate chain of cert as concatenated PEM blocks, leaf first.
 func pemEncodeCerts(cert tls.Certificate) string {
-	var certificates []string
-
-	for _, blob := range cert.Certificate {
-		pemBlock := pem.EncodeToMemory(&pem.Block{
-			Type:  "CERTIFICATE",
-			Bytes: blob,
-		})
-
-		certificates = append(certificates, string(pemBlock))
+	var b strings.Builder
+	for _, der := range cert.Certificate {
+		_ = pem.Encode(
+			&b,
+			&pem.Block{Type: "CERTIFICATE", Bytes: der},
+		) // A strings.Builder does not return write errors.
 	}
-
-	return strings.Join(certificates, "")
+	return b.String()
 }
 
-// TODO: Middleware.
+// logClient logs the peer address and User-Agent of a gRPC call.
+// TODO: Replace with a logging interceptor.
 func (s *IssuerService) logClient(ctx context.Context, operation string) {
 	md, mdOK := metadata.FromIncomingContext(ctx)
 	peerInfo, pOK := peer.FromContext(ctx)
-
 	if mdOK && pOK {
-		s.logger.InfoContext(
-			ctx,
-			"client call",
-			"peer",
-			peerInfo.Addr.String(),
-			"user_agent",
-			md["user-agent"],
-			"operation",
-			operation,
+		s.logger.InfoContext(ctx, "client call",
+			"peer", peerInfo.Addr.String(),
+			"user_agent", md["user-agent"],
+			"operation", operation,
 		)
 	}
 }

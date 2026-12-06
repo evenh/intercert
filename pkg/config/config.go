@@ -6,49 +6,36 @@ import (
 	"time"
 )
 
-// ServerConfig holds configuration that is required for running a server instance.
+// ServerConfig is the configuration of a server.
 type ServerConfig struct {
-	// Which port the server shall run on.
-	Port int
-	// Whether the user agrees to the Terms of Service
-	// provided by the ACME vendor.
-	Agree bool
-	// The ACME directory to use.
-	Directory string
-	// The DNS provider that shall provide validation for
-	// ACME DNS challenges.
-	DNSProvider string
-	// Whitelisted top level domains - e.g.
-	// foo.com, bar.net.
+	Port int // TCP port for the gRPC API.
+	// Agree is true when the operator accepts the Terms of Service of the ACME CA.
+	Agree       bool
+	Directory   string // URL of the ACME directory.
+	DNSProvider string // Name of the DNS provider that solves DNS-01 challenges.
+	// Domains is the domain allowlist: base domains such as "example.com".
+	// An empty list allows all names.
 	Domains []string
-	// The email address of the server operator.
-	Email string
-	// The location on disk to save certificates and other data
-	// that the server produces.
-	Storage string
-	// How often to check for expired certificates
+	Email   string // Contact email for the ACME account.
+	Storage string // Directory for certificates, keys and ACME account data.
+	// ExpiryCheckAt is the interval between two checks for certificates to renew.
 	ExpiryCheckAt time.Duration
 }
 
-// ClientConfig holds configuration that is required for creating a client.
+// ClientConfig is the configuration of a client.
 type ClientConfig struct {
-	// Which host shall the client connect to?
-	Hostname string
-	// Which port is the host listening on?
-	Port int
-	// The location on disk to save certificates and other data
-	// that the client receives.
-	Storage string
-	// The domains to request certs for
-	Domains []string
+	Hostname string   // Host name of the server.
+	Port     int      // gRPC port of the server.
+	Storage  string   // Directory for the data that the client keeps.
+	Domains  []string // DNS names to get certificates for.
 }
 
-// GetDialAddr gets the formatted address to dial a new gRPC connection.
-func (c *ClientConfig) GetDialAddr() string {
+// DialAddr returns the host:port address of the server.
+func (c *ClientConfig) DialAddr() string {
 	return net.JoinHostPort(c.Hostname, strconv.Itoa(c.Port))
 }
 
-// GetCertStorage returns the location on disk for where to store certificates.
-func (c *ClientConfig) GetCertStorage() string {
+// CertDir returns the directory where the client writes certificates.
+func (c *ClientConfig) CertDir() string {
 	return c.Storage + "/certs"
 }

@@ -7,12 +7,12 @@ import (
 	"github.com/spf13/viper"
 )
 
-// defaultPort is the gRPC port shared by the server and client defaults.
+// defaultPort is the default gRPC port of the server.
 const defaultPort = 6300
 
-// PrintErrorAndExit logs a fatal error and exits the process with return code 1.
+// PrintErrorAndExit logs err and stops the process with exit code 1.
 func PrintErrorAndExit(err error) {
-	logger.Error("command failed", "error", err)
+	logger.Error("the command stopped with an error", "error", err)
 	os.Exit(1)
 }
 

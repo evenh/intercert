@@ -30,7 +30,7 @@ func TestCertificateNeedsRefreshBeforeExpiry(t *testing.T) {
 		t.Fatal(err)
 	}
 	if storage.certificateNeedsRefresh(domain, now) {
-		t.Fatal("valid certificate should be kept")
+		t.Fatal("the client replaced a valid certificate")
 	}
 	if !storage.certificateNeedsRefresh(domain, now.Add(25*time.Hour)) {
 		t.Fatal("certificate close to expiry must be refreshed")

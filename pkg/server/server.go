@@ -14,10 +14,11 @@ import (
 	"github.com/evenh/intercert/pkg/config"
 )
 
-// shutdownTimeout bounds GracefulStop: renewal streams stay open until the client leaves.
+// shutdownTimeout is the longest time that GracefulStop can take. Renewal streams stay open
+// until the client disconnects, so GracefulStop alone does not return.
 const shutdownTimeout = 20 * time.Second
 
-// Run serves the issuer API until ctx is canceled, then stops gracefully.
+// Run serves the issuer API until ctx is canceled. Then it stops the server gracefully.
 func Run(ctx context.Context, config *config.ServerConfig, userAgent string, logger *slog.Logger) error {
 	issuerService, err := NewIssuerService(config, userAgent, logger)
 	if err != nil {
@@ -37,8 +38,8 @@ func Run(ctx context.Context, config *config.ServerConfig, userAgent string, log
 	return serve(ctx, s, ln, shutdownTimeout)
 }
 
-// serve runs s on ln until ctx is canceled or Serve fails. On shutdown it lets in-flight calls
-// finish for up to timeout, then closes the remaining connections.
+// serve runs s on ln until ctx is canceled or Serve returns an error. At shutdown, the calls
+// in progress have timeout to complete. Then serve closes the remaining connections.
 func serve(ctx context.Context, s *grpc.Server, ln net.Listener, timeout time.Duration) error {
 	ctx, cancel := context.WithCancel(ctx)
 	stopped := make(chan struct{})

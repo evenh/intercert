@@ -46,7 +46,7 @@ func (s *renewalSubscriptions) publish(_ context.Context, event string, data map
 			select {
 			case events <- name:
 			default:
-				// shortcut: slow clients recover missed events through periodic reconciliation.
+				// ponytail: drop the event for a slow client. The hourly reconcile of the client gets the certificate.
 			}
 		}
 	}
