@@ -2,19 +2,24 @@ package client
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"runtime"
 	"sync"
 	"time"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/backoff"
-	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/credentials"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 	"github.com/evenh/intercert/pkg/config"
+	"github.com/evenh/intercert/pkg/identity"
 )
 
 const (
@@ -29,11 +34,15 @@ func Run(ctx context.Context, config *config.ClientConfig, userAgent string, log
 	if err := validateConfig(config); err != nil {
 		return fmt.Errorf("invalid client configuration: %w", err)
 	}
+	creds, err := transportCredentials(config)
+	if err != nil {
+		return err
+	}
 	addr := config.DialAddr()
 	logger.InfoContext(ctx, "connecting to the server", "address", addr)
 	conn, err := grpc.NewClient(addr,
 		grpc.WithConnectParams(grpc.ConnectParams{Backoff: backoff.DefaultConfig}),
-		grpc.WithTransportCredentials(insecure.NewCredentials()),
+		grpc.WithTransportCredentials(creds),
 		grpc.WithUserAgent(userAgent+";"),
 	)
 	if err != nil {
@@ -55,6 +64,29 @@ func Run(ctx context.Context, config *config.ClientConfig, userAgent string, log
 	logger.InfoContext(ctx, "the client is running", "address", addr)
 	runClient(ctx, client, storage, config.Domains, logger)
 	return nil
+}
+
+// transportCredentials returns mTLS credentials with the identity of the machine. The client
+// trusts the CA certificates in ServerCAFile, or the system roots if ServerCAFile is empty.
+func transportCredentials(config *config.ClientConfig) (credentials.TransportCredentials, error) {
+	dir := config.IdentityDir()
+	cert, err := tls.LoadX509KeyPair(filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem"))
+	if err != nil {
+		return nil, fmt.Errorf("load the machine identity from %s (the machine must be enrolled): %w", dir, err)
+	}
+	tlsConfig := identity.TLSConfig()
+	tlsConfig.Certificates = []tls.Certificate{cert}
+	if config.ServerCAFile != "" {
+		caPEM, readErr := os.ReadFile(config.ServerCAFile)
+		if readErr != nil {
+			return nil, fmt.Errorf("read the server CA file: %w", readErr)
+		}
+		tlsConfig.RootCAs = x509.NewCertPool()
+		if !tlsConfig.RootCAs.AppendCertsFromPEM(caPEM) {
+			return nil, fmt.Errorf("the server CA file %s has no PEM certificates", config.ServerCAFile)
+		}
+	}
+	return credentials.NewTLS(tlsConfig), nil
 }
 
 func validateConfig(c *config.ClientConfig) error {

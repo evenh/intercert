@@ -2,16 +2,23 @@ package server
 
 import (
 	"context"
+	"crypto/tls"
 	"fmt"
 	"log/slog"
 	"net"
 	"strconv"
+	"sync"
 	"time"
 
+	"github.com/caddyserver/certmagic"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/health"
+	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 	"github.com/evenh/intercert/pkg/config"
+	"github.com/evenh/intercert/pkg/identity"
 	"github.com/evenh/intercert/pkg/store"
 )
 
@@ -41,16 +48,100 @@ func Run(ctx context.Context, config *config.ServerConfig, userAgent string, log
 	}
 	defer issuerService.cache.Stop()
 
+	ca, err := identityCA(ctx, config, storage)
+	if err != nil {
+		return err
+	}
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	ctx, cancel := context.WithCancel(ctx) // Stops the goroutines in wg when Run returns.
+	defer cancel()
+	getCertificate, err := serverCertificate(ctx, &wg, config, issuerService, logger)
+	if err != nil {
+		return err
+	}
+
 	var lc net.ListenConfig
 	ln, err := lc.Listen(ctx, "tcp", net.JoinHostPort("0.0.0.0", strconv.Itoa(config.Port)))
 	if err != nil {
 		return fmt.Errorf("listen on port %d: %w", config.Port, err)
 	}
 
-	s := grpc.NewServer()
-	api.RegisterCertificateIssuerServiceServer(s, issuerService)
+	auth := newAuthenticator(func(ctx context.Context, id string) (store.Machine, error) {
+		return store.LookupMachine(ctx, db, id)
+	}, logger.With("component", "auth"))
+	s := newGRPCServer(serverTLSConfig(getCertificate, ca), auth, issuerService)
 	logger.InfoContext(ctx, "listening", "port", config.Port)
 	return serve(ctx, s, ln, shutdownTimeout)
+}
+
+// identityCA returns the identity CA from files, or from storage if no files are configured.
+func identityCA(ctx context.Context, config *config.ServerConfig, storage certmagic.Storage) (*identity.CA, error) {
+	if config.IdentityCACertFile != "" {
+		return identity.LoadCA(config.IdentityCACertFile, config.IdentityCAKeyFile)
+	}
+	return identity.LoadOrCreateCA(ctx, storage)
+}
+
+// serverCertificate returns the tls.Config.GetCertificate function for the server certificate.
+// If TLSCertFile is set, the certificate comes from files that a goroutine in wg reads again
+// at an interval. If not, CertMagic gets and renews a certificate for config.Hostname.
+func serverCertificate(
+	ctx context.Context,
+	wg *sync.WaitGroup,
+	config *config.ServerConfig,
+	issuer *IssuerService,
+	logger *slog.Logger,
+) (func(*tls.ClientHelloInfo) (*tls.Certificate, error), error) {
+	if config.TLSCertFile != "" {
+		f, err := newFileCertificate(config.TLSCertFile, config.TLSKeyFile, logger.With("component", "tls"))
+		if err != nil {
+			return nil, err
+		}
+		wg.Go(func() { f.run(ctx, certFileReloadInterval) })
+		return f.getCertificate, nil
+	}
+	if err := issuer.allowlist.isDNSNameAllowed(config.Hostname); err != nil {
+		return nil, fmt.Errorf("the server hostname %s is not in the domain allowlist: %w", config.Hostname, err)
+	}
+	// A client that connects with an IP address sends no server name.
+	issuer.magic.DefaultServerName = config.Hostname
+	logger.InfoContext(ctx, "getting the server certificate", "dns_name", config.Hostname)
+	if err := issuer.magic.ManageSync(ctx, []string{config.Hostname}); err != nil {
+		return nil, fmt.Errorf("get the server certificate for %s: %w", config.Hostname, err)
+	}
+	return issuer.magic.GetCertificate, nil
+}
+
+// serverTLSConfig returns the TLS configuration of the gRPC listener. A client certificate is
+// optional in the handshake, so public methods work without one. The authenticator requires it
+// for all other methods.
+func serverTLSConfig(
+	getCertificate func(*tls.ClientHelloInfo) (*tls.Certificate, error),
+	ca *identity.CA,
+) *tls.Config {
+	c := identity.TLSConfig()
+	c.GetCertificate = getCertificate
+	c.ClientAuth = tls.VerifyClientCertIfGiven
+	c.ClientCAs = ca.Pool()
+	return c
+}
+
+// newGRPCServer returns a gRPC server with TLS, authentication, the issuer API and the health
+// service. Reflection stays off.
+func newGRPCServer(
+	tlsConfig *tls.Config,
+	auth *authenticator,
+	issuer api.CertificateIssuerServiceServer,
+) *grpc.Server {
+	s := grpc.NewServer(
+		grpc.Creds(credentials.NewTLS(tlsConfig)),
+		grpc.ChainUnaryInterceptor(auth.unary),
+		grpc.ChainStreamInterceptor(auth.stream),
+	)
+	api.RegisterCertificateIssuerServiceServer(s, issuer)
+	healthpb.RegisterHealthServer(s, health.NewServer())
+	return s
 }
 
 // serve runs s on ln until ctx is canceled or Serve returns an error. At shutdown, the calls
