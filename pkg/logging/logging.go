@@ -1,16 +1,15 @@
 package logging
 
 import (
+	"io"
 	"log/slog"
-	"os"
 )
 
-func ConfigureLogging(isDebug bool) *slog.Logger {
+// NewLogger returns a JSON logger that writes to w.
+func NewLogger(w io.Writer, isDebug bool) *slog.Logger {
 	level := slog.LevelInfo
 	if isDebug {
 		level = slog.LevelDebug
 	}
-	logger := slog.New(slog.NewJSONHandler(os.Stdout, &slog.HandlerOptions{Level: level}))
-	slog.SetDefault(logger)
-	return logger
+	return slog.New(slog.NewJSONHandler(w, &slog.HandlerOptions{Level: level}))
 }

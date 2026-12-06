@@ -1,6 +1,7 @@
 package config
 
 import (
+	"net"
 	"strconv"
 	"time"
 )
@@ -29,7 +30,7 @@ type ServerConfig struct {
 	ExpiryCheckAt time.Duration
 }
 
-// ClientConfig holds configuration that is required for creating a client
+// ClientConfig holds configuration that is required for creating a client.
 type ClientConfig struct {
 	// Which host shall the client connect to?
 	Hostname string
@@ -42,12 +43,12 @@ type ClientConfig struct {
 	Domains []string
 }
 
-// GetDialAddr gets the formatted address to dial a new gRPC connection
+// GetDialAddr gets the formatted address to dial a new gRPC connection.
 func (c *ClientConfig) GetDialAddr() string {
-	return c.Hostname + ":" + strconv.Itoa(c.Port)
+	return net.JoinHostPort(c.Hostname, strconv.Itoa(c.Port))
 }
 
-// GetCertStorage returns the location on disk for where to store certificates
+// GetCertStorage returns the location on disk for where to store certificates.
 func (c *ClientConfig) GetCertStorage() string {
 	return c.Storage + "/certs"
 }

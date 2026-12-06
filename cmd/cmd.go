@@ -1,16 +1,18 @@
 package cmd
 
 import (
-	"log/slog"
 	"os"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
 
-// PrintErrorAndExit logs a fatal error and exits the process with return code 1
+// defaultPort is the gRPC port shared by the server and client defaults.
+const defaultPort = 6300
+
+// PrintErrorAndExit logs a fatal error and exits the process with return code 1.
 func PrintErrorAndExit(err error) {
-	slog.Error("command failed", "error", err)
+	logger.Error("command failed", "error", err)
 	os.Exit(1)
 }
 

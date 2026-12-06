@@ -8,11 +8,13 @@ import (
 	"testing/synctest"
 	"time"
 
-	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 	"google.golang.org/grpc"
+
+	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 )
 
 func TestWorkerContinuesAfterExhaustingRetries(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
@@ -38,6 +40,7 @@ func TestWorkerContinuesAfterExhaustingRetries(t *testing.T) {
 }
 
 func TestWorkerCancelsDuringRetryBackoff(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
@@ -66,10 +69,15 @@ type issueCall struct {
 
 type failingIssuer struct {
 	api.CertificateIssuerServiceClient
+
 	calls chan<- issueCall
 }
 
-func (f *failingIssuer) IssueCert(ctx context.Context, req *api.IssueCertRequest, _ ...grpc.CallOption) (*api.IssueCertResponse, error) {
+func (f *failingIssuer) IssueCert(
+	ctx context.Context,
+	req *api.IssueCertRequest,
+	_ ...grpc.CallOption,
+) (*api.IssueCertResponse, error) {
 	select {
 	case f.calls <- issueCall{name: req.GetDnsName(), at: time.Now()}:
 	case <-ctx.Done():

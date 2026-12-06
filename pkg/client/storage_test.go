@@ -18,13 +18,14 @@ import (
 )
 
 func TestCertificateNeedsRefreshBeforeExpiry(t *testing.T) {
+	t.Parallel()
 	storage := newTestStorage(t, t.TempDir())
 	const domain = "example.com"
 	now := time.Now()
 	if !storage.certificateNeedsRefresh(domain, now) {
 		t.Fatal("missing certificate must be fetched")
 	}
-	pair := testCertificate(t, domain, now, now.Add(48*time.Hour))
+	pair := testCertificate(t, now, now.Add(48*time.Hour))
 	if err := storage.Store(domain, pair); err != nil {
 		t.Fatal(err)
 	}
@@ -37,10 +38,11 @@ func TestCertificateNeedsRefreshBeforeExpiry(t *testing.T) {
 }
 
 func TestCertificateReconciliationRejectsIncompletePairs(t *testing.T) {
+	t.Parallel()
 	storage := newTestStorage(t, t.TempDir())
 	now := time.Now()
 	const domain = "example.com"
-	pair := testCertificate(t, domain, now, now.Add(48*time.Hour))
+	pair := testCertificate(t, now, now.Add(48*time.Hour))
 	if err := storage.Store(domain, pair); err != nil {
 		t.Fatal(err)
 	}
@@ -51,35 +53,39 @@ func TestCertificateReconciliationRejectsIncompletePairs(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(keyFile); err != nil {
+	if err = os.Remove(keyFile); err != nil {
 		t.Fatal(err)
 	}
 	if !storage.certificateNeedsRefresh(domain, now) {
 		t.Fatal("a certificate without its private key must be fetched again")
 	}
-	other := testCertificate(t, domain, now, now.Add(48*time.Hour))
-	if err := os.WriteFile(keyFile, []byte(other.PrivateKey), 0600); err != nil {
+	other := testCertificate(t, now, now.Add(48*time.Hour))
+	if err = os.WriteFile(keyFile, []byte(other.GetPrivateKey()), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if !storage.certificateNeedsRefresh(domain, now) {
 		t.Fatal("a certificate with a mismatched private key must be fetched again")
 	}
-	if domains, err := storage.LocallyStoredDomains(); err != nil || len(domains) != 0 {
-		t.Fatalf("stored domains = %v, err = %v", domains, err)
+	if domains, listErr := storage.LocallyStoredDomains(); listErr != nil || len(domains) != 0 {
+		t.Fatalf("stored domains = %v, err = %v", domains, listErr)
 	}
 }
 
 func TestStoreKeepsInstalledCertificateOnFailure(t *testing.T) {
+	t.Parallel()
 	directory := t.TempDir()
 	storage := newTestStorage(t, directory)
 	now := time.Now()
 	const domain = "example.com"
-	original := testCertificate(t, domain, now, now.Add(48*time.Hour))
+	original := testCertificate(t, now, now.Add(48*time.Hour))
 	if err := storage.Store(domain, original); err != nil {
 		t.Fatal(err)
 	}
-	replacement := testCertificate(t, domain, now, now.Add(72*time.Hour))
-	if err := storage.Store(domain, &api.IssueCertResponse{Certificate: replacement.Certificate, PrivateKey: original.PrivateKey}); err == nil {
+	replacement := testCertificate(t, now, now.Add(72*time.Hour))
+	if err := storage.Store(
+		domain,
+		&api.IssueCertResponse{Certificate: replacement.GetCertificate(), PrivateKey: original.GetPrivateKey()},
+	); err == nil {
 		t.Fatal("stored an invalid pair")
 	}
 	if storage.certificateNeedsRefresh(domain, now) {
@@ -89,21 +95,24 @@ func TestStoreKeepsInstalledCertificateOnFailure(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Remove(keyFile); err != nil {
+	if err = os.Remove(keyFile); err != nil {
 		t.Fatal(err)
 	}
-	if err := os.Mkdir(keyFile, 0700); err != nil {
+	if err = os.Mkdir(keyFile, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := storage.Store(domain, replacement); err == nil {
+	if err = storage.Store(domain, replacement); err == nil {
 		t.Fatal("expected a private-key publish failure")
 	}
 	contents, err := os.ReadFile(certFile)
-	if err != nil || string(contents) != original.Certificate {
+	if err != nil || string(contents) != original.GetCertificate() {
 		t.Fatalf("original certificate was not restored: %v", err)
 	}
-	if leftovers, err := filepath.Glob(filepath.Join(directory, ".intercert-*")); err != nil || len(leftovers) != 0 {
-		t.Fatalf("temporary files = %v, err = %v", leftovers, err)
+	if leftovers, globErr := filepath.Glob(
+		filepath.Join(directory, ".intercert-*"),
+	); globErr != nil ||
+		len(leftovers) != 0 {
+		t.Fatalf("temporary files = %v, err = %v", leftovers, globErr)
 	}
 }
 
@@ -116,14 +125,14 @@ func newTestStorage(t *testing.T, directory string) *CertStorage {
 	return storage
 }
 
-func testCertificate(t *testing.T, domain string, now, expires time.Time) *api.IssueCertResponse {
+func testCertificate(t *testing.T, now, expires time.Time) *api.IssueCertResponse {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
 	cert := &x509.Certificate{
-		SerialNumber: big.NewInt(1), DNSNames: []string{domain},
+		SerialNumber: big.NewInt(1), DNSNames: []string{"example.com"},
 		NotBefore: now.Add(-time.Hour), NotAfter: expires,
 	}
 	der, err := x509.CreateCertificate(rand.Reader, cert, cert, &key.PublicKey, key)

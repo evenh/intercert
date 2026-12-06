@@ -5,10 +5,11 @@ import (
 	"os/signal"
 	"syscall"
 
-	"github.com/evenh/intercert/pkg/client"
-	"github.com/evenh/intercert/pkg/config"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
+
+	"github.com/evenh/intercert/pkg/client"
+	"github.com/evenh/intercert/pkg/config"
 )
 
 func init() {
@@ -16,8 +17,9 @@ func init() {
 
 	// Flags
 	clientCmd.PersistentFlags().StringP("host", "H", "localhost", "The host (server) to connect to")
-	clientCmd.PersistentFlags().IntP("port", "p", 6300, "The port the server will listen on")
-	clientCmd.PersistentFlags().StringP("storage", "s", DefaultIntercertDir+"/client-data", "The place to store certificates and other data")
+	clientCmd.PersistentFlags().IntP("port", "p", defaultPort, "The port the server will listen on")
+	clientCmd.PersistentFlags().
+		StringP("storage", "s", DefaultIntercertDir+"/client-data", "The place to store certificates and other data")
 	clientCmd.PersistentFlags().StringArrayP("domains", "D", []string{}, "The domains to request certs for")
 
 	// Load clientCmd.PersistentFlags() values from config
@@ -28,7 +30,7 @@ var clientCmd = &cobra.Command{
 	Use:   "client",
 	Short: "Start a client instance",
 	Long:  `Start a client instance, connecting to a running server instance`,
-	RunE: func(cmd *cobra.Command, args []string) error {
+	RunE: func(cmd *cobra.Command, _ []string) error {
 		ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 

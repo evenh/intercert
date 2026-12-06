@@ -6,38 +6,20 @@ import (
 	"github.com/libdns/libdns"
 )
 
-var availableProviders = map[string]providerConfig{}
-
-type DnsProvider interface {
+// DNSProvider is the set of libdns operations CertMagic needs to solve DNS-01 challenges.
+type DNSProvider interface {
 	libdns.RecordGetter
 	libdns.RecordAppender
 	libdns.RecordSetter
 	libdns.RecordDeleter
 }
 
-type providerConfig struct {
-	name     string
-	provider func() (DnsProvider, error)
-}
-
-func registerProvider(p providerConfig) {
-	if len(p.name) == 0 {
-		panic("failed registering provider: empty name")
-	}
-
-	if p.provider == nil {
-		panic("failed registering provider: nil function")
-	}
-
-	availableProviders[p.name] = p
-}
-
-// TODO: caching/sync.Once ?
-func GetProvider(name string) (DnsProvider, error) {
-	p, ok := availableProviders[name]
-	if !ok {
+// GetProvider returns the configured DNS provider with the given name.
+func GetProvider(name string) (DNSProvider, error) {
+	switch name {
+	case "digitalocean":
+		return newDigitalOcean()
+	default:
 		return nil, errors.New("unknown provider: " + name)
 	}
-
-	return p.provider()
 }

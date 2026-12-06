@@ -17,7 +17,7 @@ type whitelist struct {
 	logger  *slog.Logger
 }
 
-// newWhitelist creates a new instance of the whitelist struct
+// newWhitelist creates a new instance of the whitelist struct.
 func newWhitelist(domains []string, logger *slog.Logger) *whitelist {
 	lowercasedDomains := make([]string, len(domains))
 

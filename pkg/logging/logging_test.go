@@ -1,62 +1,40 @@
 package logging
 
 import (
+	"bytes"
 	"encoding/json"
-	"io"
-	"log"
-	"log/slog"
-	"os"
 	"strings"
 	"testing"
 )
 
-func TestConfigureLogging(t *testing.T) {
-	for _, debug := range []bool{false, true} {
-		name := "info"
-		if debug {
-			name = "debug"
-		}
-		t.Run(name, func(t *testing.T) {
-			previousStdout, previousLogger, previousWriter := os.Stdout, slog.Default(), log.Writer()
-			reader, writer, err := os.Pipe()
-			if err != nil {
-				t.Fatal(err)
-			}
-			defer reader.Close()
-			defer writer.Close()
-			defer func() {
-				os.Stdout = previousStdout
-				slog.SetDefault(previousLogger)
-				log.SetOutput(previousWriter)
-			}()
-			os.Stdout = writer
-			logger := ConfigureLogging(debug)
+func TestNewLogger(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		debug   bool
+		records int
+	}{
+		{name: "info", debug: false, records: 1},
+		{name: "debug", debug: true, records: 2},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			var out bytes.Buffer
+			logger := NewLogger(&out, tc.debug)
 			logger.Debug("debug")
-			slog.Info("application", "enabled", true)
-			log.Print("legacy")
-			writer.Close()
-			data, err := io.ReadAll(reader)
-			if err != nil {
-				t.Fatal(err)
+			logger.Info("application", "enabled", true)
+
+			lines := strings.Split(strings.TrimSpace(out.String()), "\n")
+			if len(lines) != tc.records {
+				t.Fatalf("got %d records, want %d: %s", len(lines), tc.records, out.String())
 			}
-			lines := strings.Split(strings.TrimSpace(string(data)), "\n")
-			want := 2
-			if debug {
-				want++
-			}
-			if len(lines) != want {
-				t.Fatalf("got %d records, want %d: %s", len(lines), want, data)
-			}
-			for i, line := range lines {
+			for _, line := range lines {
 				var record map[string]any
 				if err := json.Unmarshal([]byte(line), &record); err != nil {
 					t.Fatal(err)
 				}
 				if record["time"] == nil || record["level"] == nil || record["msg"] == nil {
 					t.Errorf("incomplete log record: %s", line)
-				}
-				if i == len(lines)-1 && record["msg"] != "legacy" {
-					t.Errorf("legacy logging was not redirected: %s", line)
 				}
 			}
 		})

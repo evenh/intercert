@@ -7,10 +7,13 @@ import (
 	"testing"
 	"testing/synctest"
 
+	"google.golang.org/grpc/metadata"
+
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 )
 
 func TestRenewalsReachAllMatchingSubscribers(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		s := &IssuerService{renewals: &renewalSubscriptions{}, logger: slog.New(slog.DiscardHandler)}
 		ctx, cancel := context.WithCancel(t.Context())
@@ -21,7 +24,13 @@ func TestRenewalsReachAllMatchingSubscribers(t *testing.T) {
 		} {
 			go func() {
 				stream := &testRenewalServer{ctx: ctx, sent: sent}
-				if err := s.OnCertificateRenewal(&api.OnCertificateRenewalRequest{DnsNames: []string{name}}, stream); !errors.Is(err, context.Canceled) {
+				if err := s.OnCertificateRenewal(
+					&api.OnCertificateRenewalRequest{DnsNames: []string{name}},
+					stream,
+				); !errors.Is(
+					err,
+					context.Canceled,
+				) {
 					t.Errorf("stream returned %v", err)
 				}
 			}()
@@ -55,11 +64,16 @@ func TestRenewalsReachAllMatchingSubscribers(t *testing.T) {
 }
 
 func TestRenewalPublisherDoesNotWaitForSlowSubscriber(t *testing.T) {
+	t.Parallel()
 	s := &renewalSubscriptions{}
 	_, stop := s.subscribe([]string{"example.com"})
 	defer stop()
 	for range 2 {
-		if err := s.publish(t.Context(), "cert_obtained", map[string]any{"identifier": "example.com", "renewal": true}); err != nil {
+		if err := s.publish(
+			t.Context(),
+			"cert_obtained",
+			map[string]any{"identifier": "example.com", "renewal": true},
+		); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -67,11 +81,14 @@ func TestRenewalPublisherDoesNotWaitForSlowSubscriber(t *testing.T) {
 
 type testRenewalServer struct {
 	api.CertificateIssuerService_OnCertificateRenewalServer
+
 	ctx  context.Context
 	sent chan<- string
 }
 
 func (s *testRenewalServer) Context() context.Context { return s.ctx }
+
+func (*testRenewalServer) SendHeader(metadata.MD) error { return nil }
 
 func (s *testRenewalServer) Send(res *api.OnCertificateRenewalResponse) error {
 	s.sent <- res.GetDnsName()

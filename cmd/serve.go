@@ -2,6 +2,9 @@ package cmd
 
 import (
 	"errors"
+	"os"
+	"os/signal"
+	"syscall"
 	"time"
 
 	"github.com/evenh/intercert/pkg/config"
@@ -11,29 +14,35 @@ import (
 	"github.com/spf13/viper"
 )
 
+// defaultExpiryCheck is how often the server checks for certificates to renew.
+const defaultExpiryCheck = 30 * time.Minute
+
 func init() {
 	rootCmd.AddCommand(serveCmd)
 
-	// Flags
-	serveCmd.PersistentFlags().IntP("port", "p", 6300, "The port the server will listen on")
-	serveCmd.PersistentFlags().Bool("agree", false, "Whether you accept the ACME providers Terms of Service. Must be set to true in order to start server.")
-	serveCmd.PersistentFlags().StringP("directory", "D", "https://acme-staging-v02.api.letsencrypt.org/directory", "URL to ACME directory")
-	serveCmd.PersistentFlags().StringP("dns-provider", "P", "", "The DNS provider to use - see docs for valid providers.")
-	serveCmd.PersistentFlags().StringSliceP("domains", "d", nil, "Domains to whitelist")
-	serveCmd.PersistentFlags().StringP("email", "e", "", "The email to register with the ACME provider")
-	serveCmd.PersistentFlags().StringP("storage", "s", DefaultIntercertDir+"/server-data", "The place to store certificates and other data")
-	serveCmd.PersistentFlags().DurationP("expiry", "x", 30*time.Minute, "How often to check for expired certificates")
-	serveCmd.PersistentFlags().DurationP("renewalThreshold", "r", (24*time.Hour)*15, "How early before expiry shall certificates be renewed")
+	flags := serveCmd.PersistentFlags()
+	flags.IntP("port", "p", defaultPort, "The port the server will listen on")
+	flags.Bool("agree", false,
+		"Whether you accept the ACME providers Terms of Service. Must be set to true in order to start server.")
+	flags.StringP("directory", "D", "https://acme-staging-v02.api.letsencrypt.org/directory", "URL to ACME directory")
+	flags.StringP("dns-provider", "P", "", "The DNS provider to use - see docs for valid providers.")
+	flags.StringSliceP("domains", "d", nil, "Domains to whitelist")
+	flags.StringP("email", "e", "", "The email to register with the ACME provider")
+	flags.StringP("storage", "s", DefaultIntercertDir+"/server-data", "The place to store certificates and other data")
+	flags.DurationP("expiry", "x", defaultExpiryCheck, "How often to check for expired certificates")
 
 	// Load serveCmd.PersistentFlags() values from config
-	bindPrefixedFlags(serveCmd, "server", "port", "agree", "directory", "dns-provider", "domains", "storage", "email", "expiry", "renewalThreshold")
+	bindPrefixedFlags(serveCmd, "server",
+		"port", "agree", "directory", "dns-provider", "domains", "storage", "email", "expiry")
 }
 
 var serveCmd = &cobra.Command{
 	Use:   "serve",
 	Short: "Start a server instance",
 	Long:  `Start the server component, doing the interaction with the ACME server and connected clients`,
-	Run: func(cmd *cobra.Command, args []string) {
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
 
 		c := config.ServerConfig{
 			Port:          viper.GetInt("server.port"),
@@ -44,18 +53,10 @@ var serveCmd = &cobra.Command{
 			Email:         viper.GetString("server.email"),
 			Storage:       viper.GetString("server.storage"),
 			ExpiryCheckAt: viper.GetDuration("server.expiry"),
-			//RenewalThreshold: viper.GetDuration("server.renewalThreshold"),
 		}
-
 		if !c.Agree {
-			PrintErrorAndExit(errors.New("the ACME ToS must be agreed to"))
+			return errors.New("the ACME ToS must be agreed to")
 		}
-
-		// TODO
-		//if c.RenewalThreshold > (24*time.Hour)*60 {
-		//	PrintErrorAndExit(errors.New("renewal threshold can't exceed 60 days"))
-		//}
-
-		server.StartServer(&c, UserAgent(), logger)
+		return server.Run(ctx, &c, UserAgent(), logger)
 	},
 }

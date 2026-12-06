@@ -14,8 +14,7 @@ var versionCmd = &cobra.Command{
 	Use:   "version",
 	Short: "Print the version number of intercert",
 	Long:  `All software has versions. This is intercerts's`,
-	Run: func(cmd *cobra.Command, args []string) {
-		versionString := fmt.Sprintf("intercert %s (%s)", Version, Commit)
-		fmt.Println(versionString)
+	Run: func(cmd *cobra.Command, _ []string) {
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "intercert %s (%s)\n", Version, Commit)
 	},
 }
