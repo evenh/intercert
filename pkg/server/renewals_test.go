@@ -4,13 +4,16 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 	"testing"
 	"testing/synctest"
+	"time"
 
 	"google.golang.org/grpc/metadata"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 	"github.com/evenh/intercert/pkg/store"
+	"github.com/evenh/intercert/pkg/store/storetest"
 )
 
 func TestRenewalsReachAllMatchingSubscribers(t *testing.T) {
@@ -98,4 +101,58 @@ func (*testRenewalServer) SendHeader(metadata.MD) error { return nil }
 func (s *testRenewalServer) Send(res *api.OnCertificateRenewalResponse) error {
 	s.sent <- res.GetDnsName()
 	return nil
+}
+
+// TestRenewalsReachAllReplicas makes sure that a renewal on one replica reaches the streams of
+// another replica through Postgres, also after the listener connection drops.
+func TestRenewalsReachAllReplicas(t *testing.T) {
+	t.Parallel()
+	db := storetest.OpenDB(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	var wg sync.WaitGroup
+	t.Cleanup(func() {
+		cancel()
+		wg.Wait()
+	})
+	replica := func() *renewalSubscriptions {
+		r := &renewalSubscriptions{notify: func(ctx context.Context, name string) error {
+			return store.NotifyRenewed(ctx, db, name)
+		}}
+		wg.Go(func() { store.ListenRenewed(ctx, db, slog.New(slog.DiscardHandler), r.deliver) })
+		return r
+	}
+	a, b := replica(), replica()
+	events, stop := b.subscribe([]string{"web.example.com"})
+	defer stop()
+
+	// A notification before LISTEN is active is lost, so publish until the event arrives.
+	renewed := map[string]any{"identifier": "web.example.com", "renewal": true}
+	expectEvent := func(what string) {
+		t.Helper()
+		deadline := time.After(10 * time.Second)
+		for {
+			if err := a.publish(ctx, "cert_obtained", renewed); err != nil {
+				t.Fatal(err)
+			}
+			select {
+			case name := <-events:
+				if name != "web.example.com" {
+					t.Fatalf("%s: event for %q", what, name)
+				}
+				return
+			case <-time.After(100 * time.Millisecond):
+			case <-deadline:
+				t.Fatalf("%s: replica b got no renewal event", what)
+			}
+		}
+	}
+	expectEvent("first event")
+
+	// Close the listener connections of this test database. The listeners connect again.
+	if _, err := db.ExecContext(ctx, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+		WHERE query = 'LISTEN certmagic_renewed' AND datname = current_database()
+		AND pid <> pg_backend_pid()`); err != nil {
+		t.Fatal(err)
+	}
+	expectEvent("event after reconnect")
 }

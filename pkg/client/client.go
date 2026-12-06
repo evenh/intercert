@@ -126,7 +126,7 @@ func runClient(
 		watchRenewals(ctx, domains, client, jobs, logger.With("subsystem", "tasks.renewal"))
 	})
 	workers.Go(func() {
-		reconcile := func() { reconcileCertificates(ctx, storage, domains, jobs) }
+		reconcile := func() { reconcileCertificates(ctx, domains, jobs) }
 		reconcile()
 		runPeriodically(ctx, reconcileInterval, reconcile)
 	})

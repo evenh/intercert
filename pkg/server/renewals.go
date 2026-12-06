@@ -6,9 +6,13 @@ import (
 	"sync"
 )
 
+// renewalSubscriptions sends renewal events to the renewal streams of the machines.
 type renewalSubscriptions struct {
 	mu          sync.Mutex
 	subscribers map[chan string]map[string]struct{}
+	// notify tells all replicas about a renewal. Each replica then calls deliver. If notify is
+	// nil, publish delivers to the streams of this replica only.
+	notify func(ctx context.Context, dnsName string) error
 }
 
 func (s *renewalSubscriptions) subscribe(names []string) (<-chan string, func()) {
@@ -30,7 +34,9 @@ func (s *renewalSubscriptions) subscribe(names []string) (<-chan string, func())
 	}
 }
 
-func (s *renewalSubscriptions) publish(_ context.Context, event string, data map[string]any) error {
+// publish is the CertMagic OnEvent function. CertMagic calls it only on the replica that renewed
+// the certificate.
+func (s *renewalSubscriptions) publish(ctx context.Context, event string, data map[string]any) error {
 	if event != "cert_obtained" || data["renewal"] != true {
 		return nil
 	}
@@ -38,7 +44,21 @@ func (s *renewalSubscriptions) publish(_ context.Context, event string, data map
 	if identifier == "" {
 		return nil
 	}
-	name := renewalName(identifier)
+	if s.notify == nil {
+		s.deliver(identifier)
+		return nil
+	}
+	// The renewal is complete, so the notification must not stop with the ctx of CertMagic.
+	if err := s.notify(context.WithoutCancel(ctx), identifier); err != nil {
+		s.deliver(identifier) // The streams of this replica still get the event.
+		return err
+	}
+	return nil
+}
+
+// deliver sends a renewal event for dnsName to each stream of this replica that wants it.
+func (s *renewalSubscriptions) deliver(dnsName string) {
+	name := renewalName(dnsName)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	for events, wanted := range s.subscribers {
@@ -50,7 +70,6 @@ func (s *renewalSubscriptions) publish(_ context.Context, event string, data map
 			}
 		}
 	}
-	return nil
 }
 
 func renewalName(name string) string {

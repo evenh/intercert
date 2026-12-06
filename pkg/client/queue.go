@@ -56,7 +56,7 @@ func processCertRequest(
 		response, err := client.IssueCert(attemptCtx, request)
 		cancel()
 		if err == nil {
-			if storeErr := storage.Store(job.DNSName, response); storeErr != nil {
+			if _, storeErr := storage.Store(job.DNSName, response); storeErr != nil {
 				log.WarnContext(ctx, "cannot write the certificate files", "error", storeErr)
 			}
 			return
