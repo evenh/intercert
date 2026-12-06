@@ -23,6 +23,16 @@ type ServerConfig struct {
 	EncryptionKeyFile string
 	// ExpiryCheckAt is the interval between two checks for certificates to renew.
 	ExpiryCheckAt time.Duration
+	// Hostname is the DNS name of the server. If TLSCertFile is empty, the server gets its own
+	// certificate for this name from the ACME CA.
+	Hostname string
+	// TLSCertFile and TLSKeyFile hold the server certificate, for example from cert-manager.
+	TLSCertFile string
+	TLSKeyFile  string
+	// IdentityCACertFile and IdentityCAKeyFile hold the identity CA. If they are empty, the server
+	// makes a CA and keeps it in the database.
+	IdentityCACertFile string
+	IdentityCAKeyFile  string
 }
 
 // ClientConfig is the configuration of a client.
@@ -31,11 +41,19 @@ type ClientConfig struct {
 	Port     int      // gRPC port of the server.
 	Storage  string   // Directory for the data that the client keeps.
 	Domains  []string // DNS names to get certificates for.
+	// ServerCAFile holds the CA certificates that the client trusts for the server certificate.
+	// If it is empty, the client uses the system roots.
+	ServerCAFile string
 }
 
 // DialAddr returns the host:port address of the server.
 func (c *ClientConfig) DialAddr() string {
 	return net.JoinHostPort(c.Hostname, strconv.Itoa(c.Port))
+}
+
+// IdentityDir returns the directory with the identity of the machine: key.pem and cert.pem.
+func (c *ClientConfig) IdentityDir() string {
+	return c.Storage + "/identity"
 }
 
 // CertDir returns the directory where the client writes certificates.

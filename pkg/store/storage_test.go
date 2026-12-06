@@ -110,8 +110,12 @@ func TestMigrateIsIdempotentAndConcurrent(t *testing.T) {
 	if err := dbs[0].QueryRowContext(t.Context(), "SELECT count(*) FROM schema_version").Scan(&rows); err != nil {
 		t.Fatal(err)
 	}
-	if rows != 1 {
-		t.Fatalf("schema_version has %d rows, want 1", rows)
+	files, err := fs.Glob(migrations, "migrations/*.sql")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rows != len(files) {
+		t.Fatalf("schema_version has %d rows, want one for each of the %d migrations", rows, len(files))
 	}
 }
 

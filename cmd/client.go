@@ -19,10 +19,12 @@ func init() {
 	clientCmd.PersistentFlags().IntP("port", "p", defaultPort, "gRPC port of the server")
 	clientCmd.PersistentFlags().
 		StringP("storage", "s", DefaultIntercertDir+"/client-data", "Directory for certificates and other client data")
+	clientCmd.PersistentFlags().String("server-ca-file", "",
+		"PEM file with the CA certificates for the server certificate. Without it, the client uses the system roots")
 	clientCmd.PersistentFlags().StringArrayP("domains", "D", []string{}, "DNS names to get certificates for")
 
 	// The configuration file can also set each flag, under the "client" key.
-	bindPrefixedFlags(clientCmd, "client", "host", "port", "storage", "domains")
+	bindPrefixedFlags(clientCmd, "client", "host", "port", "storage", "domains", "server-ca-file")
 }
 
 var clientCmd = &cobra.Command{
@@ -38,6 +40,8 @@ var clientCmd = &cobra.Command{
 			Port:     viper.GetInt("client.port"),
 			Storage:  viper.GetString("client.storage"),
 			Domains:  viper.GetStringSlice("client.domains"),
+
+			ServerCAFile: viper.GetString("client.server-ca-file"),
 		}
 
 		return client.Run(ctx, &c, UserAgent(), logger.With("component", "client"))

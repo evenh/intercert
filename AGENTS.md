@@ -21,7 +21,8 @@ TLS-ALPN-01 challenges.
 | `main.go`, `cmd/` | Cobra commands: `serve`, `client`, `version`. Viper reads the configuration from `~/.intercert/config.yaml`. |
 | `proto/api/v1alpha1/api.proto` | API definition. Run `make proto` after a change (`buf` is necessary). |
 | `pkg/api/v1alpha1/` | Generated code. Do not edit it by hand. |
-| `pkg/server/` | Issuer service (CertMagic), domain allowlist, distribution of renewal events. |
+| `pkg/server/` | Issuer service (CertMagic), domain allowlist, distribution of renewal events, the auth interceptor, the server certificate sources. |
+| `pkg/identity/` | Identity CA, `MachineID` (SHA-256 of the SPKI) and `TLSConfig`, which the server and the client share. |
 | `pkg/client/` | Client run loop, worker queue, renewal stream, reconcile, certificate storage. |
 | `pkg/store/` | Postgres: `Open` (pgx, embedded migrations under an advisory lock) and `PostgresStorage`, the CertMagic storage (AES-256-GCM values, lease locks, `LISTEN`/`NOTIFY` on unlock). |
 | `pkg/dnsprovider/` | DNS providers for libdns (DigitalOcean). To add a provider, add a `case` in `New` and a constructor file. |
@@ -153,5 +154,10 @@ go test -race ./pkg/store/
 
 Read this before you change the server or the client.
 
-The gRPC transport has no encryption and no authentication (finding #1). Do not add features
-that make this exposure larger.
+The gRPC transport uses TLS 1.3 and client certificates. An approved machine can still get a certificate for each name in
+the domain allowlist. The server has no policy for each name yet. There is no enrollment yet.
+
+- Do not add a plaintext or `--insecure` mode.
+- Each new method needs a client certificate. If a method must work without one, add it to
+  `isPublic` in `pkg/server/auth.go` and give the reason.
+- Use `identity.TLSConfig()` for each new TLS listener or client.

@@ -6,10 +6,8 @@ _ACME certificates (Let's Encrypt) for machines on a private network._
 **This project is not stable yet. Contributions are welcome.**
 
 > [!WARNING]
-> Do not use intercert on a network that you do not fully trust.
-> The connection between the client and the server has no encryption and no authentication.
-> Any host that can reach the server port can get certificates and private keys for all
-> domains in the domain allowlist.
+> intercert cannot be used yet. The client cannot enroll, so it has no identity to connect
+> with.
 
 ## How it works
 
@@ -51,6 +49,29 @@ intercert serve --database-url 'postgres://intercert@db/intercert' --encryption-
 
 You can also set `server.database-url` and `server.encryption-key-file` in
 `~/.intercert/config.yaml`. The server applies the database migrations at start.
+
+### TLS
+
+The connection uses TLS 1.3 with P-384 key exchange (CNSA 1.0). The server gets its certificate
+from one of these sources:
+
+- **Files** (`--tls-cert-file` and `--tls-key-file`), for example a Secret from cert-manager. The
+  server reads the files again every minute. If the new pair is not valid, the server keeps the
+  current one.
+- **CertMagic** (`--hostname`). The server gets a certificate for its own name with DNS-01. The
+  name must be in the domain allowlist.
+
+Each machine authenticates with a client certificate from the **identity CA** of the server:
+
+- If `--identity-ca-cert-file` and `--identity-ca-key-file` are set, the server uses that CA.
+- If not, the server makes an ECDSA P-384 CA at the first start. It keeps the CA in the
+  database, encrypted.
+
+The server accepts calls only from approved machines. A revoke takes effect on all replicas in
+30 seconds. The gRPC health service works without a client certificate.
+
+The client trusts the system roots. If the server certificate comes from a private CA, set
+`--server-ca-file` on the client.
 
 ## Deployment diagram
 

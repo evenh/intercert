@@ -18,7 +18,6 @@ import (
 
 	"github.com/caddyserver/certmagic"
 	"google.golang.org/grpc/metadata"
-	"google.golang.org/grpc/peer"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 )
@@ -107,9 +106,8 @@ func NewIssuerService(
 
 // IssueCert gets a certificate for an allowed DNS name and returns it with its private key.
 func (s *IssuerService) IssueCert(ctx context.Context, req *api.IssueCertRequest) (*api.IssueCertResponse, error) {
-	// TODO: Authenticate the caller from ctx.
+	// TODO: Authorize the machine for dnsName with the policy.
 	dnsName := req.GetDnsName()
-	s.logClient(ctx, "IssueCert("+dnsName+")")
 	reqLog := s.logger.With(slog.String("dns_name", dnsName))
 	reqLog.InfoContext(ctx, "received a certificate request")
 
@@ -145,8 +143,7 @@ func (s *IssuerService) IssueCert(ctx context.Context, req *api.IssueCertRequest
 }
 
 // Ping returns "pong". Clients use it to make sure that the server is available.
-func (s *IssuerService) Ping(ctx context.Context, _ *api.PingRequest) (*api.PingResponse, error) {
-	s.logClient(ctx, "Ping")
+func (s *IssuerService) Ping(_ context.Context, _ *api.PingRequest) (*api.PingResponse, error) {
 	return &api.PingResponse{Msg: "pong"}, nil
 }
 
@@ -157,7 +154,6 @@ func (s *IssuerService) OnCertificateRenewal(
 	res api.CertificateIssuerService_OnCertificateRenewalServer,
 ) error {
 	ctx := res.Context()
-	s.logClient(ctx, "OnCertificateRenewal")
 	events, unsubscribe := s.renewals.subscribe(req.GetDnsNames())
 	defer unsubscribe()
 	// The header tells the client that the subscription is live before the first event.
@@ -196,18 +192,4 @@ func pemEncodeCerts(cert tls.Certificate) string {
 		) // A strings.Builder does not return write errors.
 	}
 	return b.String()
-}
-
-// logClient logs the peer address and User-Agent of a gRPC call.
-// TODO: Replace with a logging interceptor.
-func (s *IssuerService) logClient(ctx context.Context, operation string) {
-	md, mdOK := metadata.FromIncomingContext(ctx)
-	peerInfo, pOK := peer.FromContext(ctx)
-	if mdOK && pOK {
-		s.logger.InfoContext(ctx, "client call",
-			"peer", peerInfo.Addr.String(),
-			"user_agent", md["user-agent"],
-			"operation", operation,
-		)
-	}
 }
