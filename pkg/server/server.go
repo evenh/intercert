@@ -12,6 +12,7 @@ import (
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 	"github.com/evenh/intercert/pkg/config"
+	"github.com/evenh/intercert/pkg/store"
 )
 
 // shutdownTimeout is the longest time that GracefulStop can take. Renewal streams stay open
@@ -20,7 +21,21 @@ const shutdownTimeout = 20 * time.Second
 
 // Run serves the issuer API until ctx is canceled. Then it stops the server gracefully.
 func Run(ctx context.Context, config *config.ServerConfig, userAgent string, logger *slog.Logger) error {
-	issuerService, err := NewIssuerService(config, userAgent, logger)
+	encryptionKey, err := store.ReadEncryptionKey(config.EncryptionKeyFile)
+	if err != nil {
+		return err
+	}
+	db, err := store.Open(ctx, config.DatabaseURL)
+	if err != nil {
+		return err
+	}
+	defer func() { _ = db.Close() }()
+	storage, err := store.NewCertMagicStorage(db, encryptionKey, logger.With("component", "store"))
+	if err != nil {
+		return err
+	}
+
+	issuerService, err := NewIssuerService(config, storage, userAgent, logger)
 	if err != nil {
 		return err
 	}

@@ -22,8 +22,8 @@ import (
 func TestCertificateMaintenanceReloadsRenewedCertificate(t *testing.T) {
 	t.Setenv("DO_AUTH_TOKEN", "unused")
 	issuer, err := NewIssuerService(&config.ServerConfig{
-		DNSProvider: "digitalocean", Storage: t.TempDir(), ExpiryCheckAt: time.Hour,
-	}, "test", slog.New(slog.DiscardHandler))
+		DNSProvider: "digitalocean", ExpiryCheckAt: time.Hour,
+	}, &certmagic.FileStorage{Path: t.TempDir()}, "test", slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -46,11 +46,11 @@ func TestCertificateMaintenanceReloadsRenewedCertificate(t *testing.T) {
 	}
 }
 
-func TestDNSChallengeTTL(t *testing.T) {
+func TestIssuerConfiguration(t *testing.T) {
 	t.Setenv("DO_AUTH_TOKEN", "unused")
 	issuer, err := NewIssuerService(&config.ServerConfig{
-		DNSProvider: "digitalocean", Storage: t.TempDir(),
-	}, "test", slog.New(slog.DiscardHandler))
+		DNSProvider: "digitalocean",
+	}, &certmagic.FileStorage{Path: t.TempDir()}, "test", slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -60,6 +60,9 @@ func TestDNSChallengeTTL(t *testing.T) {
 	solver := acmeIssuer.DNS01Solver.(*certmagic.DNS01Solver)
 	if solver.TTL != time.Minute {
 		t.Fatalf("DNS challenge TTL = %s, want %s", solver.TTL, time.Minute)
+	}
+	if want := (certmagic.StandardKeyGenerator{KeyType: certmagic.P384}); issuer.magic.KeySource != want {
+		t.Fatalf("KeySource = %v, want %v", issuer.magic.KeySource, want)
 	}
 }
 

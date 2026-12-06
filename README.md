@@ -22,8 +22,35 @@ intercert gets certificates for machines that the ACME CA cannot reach.
 3. A client runs on each machine that needs certificates.
 4. The server gets each certificate with a DNS-01 challenge and sends it to the client.
 5. The client writes the certificate and its private key to its certificate directory.
+   New certificate keys are ECDSA P-384.
 6. When the server renews a certificate, it sends an event to the clients that use it.
    The clients then get the new certificate.
+
+## Server configuration
+
+The server keeps all state in Postgres: the ACME account, the certificates, the private keys
+and the locks. Many replicas can use one database. Locks in the database make sure that only
+one replica gets or renews each certificate.
+
+The server encrypts each stored value with AES-256-GCM. Make a key file:
+
+```bash
+openssl rand -base64 32 > encryption.key
+chmod 600 encryption.key
+```
+
+> [!CAUTION]
+> Keep a backup of the key file apart from the database backup. Without the key, the server
+> cannot decrypt the stored keys and must get all certificates again.
+
+Start the server with the database and the key file:
+
+```bash
+intercert serve --database-url 'postgres://intercert@db/intercert' --encryption-key-file encryption.key
+```
+
+You can also set `server.database-url` and `server.encryption-key-file` in
+`~/.intercert/config.yaml`. The server applies the database migrations at start.
 
 ## Deployment diagram
 

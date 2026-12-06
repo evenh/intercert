@@ -23,6 +23,7 @@ TLS-ALPN-01 challenges.
 | `pkg/api/v1alpha1/` | Generated code. Do not edit it by hand. |
 | `pkg/server/` | Issuer service (CertMagic), domain allowlist, distribution of renewal events. |
 | `pkg/client/` | Client run loop, worker queue, renewal stream, reconcile, certificate storage. |
+| `pkg/store/` | Postgres: `Open` (pgx, embedded migrations under an advisory lock) and the CertMagic storage (AES-256-GCM values, lease locks). |
 | `pkg/dnsprovider/` | DNS providers for libdns (DigitalOcean). To add a provider, add a `case` in `New` and a constructor file. |
 | `pkg/logging/` | `NewLogger(w, debug)` and the bridge from CertMagic (zap) to slog. |
 | `.github/workflows/ci.yml` | CI: vet, race tests, golangci-lint, the Kubernetes check, cross-builds. |
@@ -42,6 +43,15 @@ GOOS=windows go build ./... && GOOS=linux go build ./...   # Cross-build check.
 ```
 
 Automated tests do not use a live ACME CA or a live DNS provider.
+
+The tests in `pkg/store` need Postgres. If `INTERCERT_TEST_DATABASE_URL` is empty, they skip.
+CI sets the variable. Each test uses its own schema.
+
+```bash
+docker run -d --rm -p 5432:5432 -e POSTGRES_PASSWORD=intercert postgres:18
+export INTERCERT_TEST_DATABASE_URL='postgres://postgres:intercert@localhost:5432/postgres?sslmode=disable'
+go test -race ./pkg/store/
+```
 
 ## Go conventions
 
@@ -81,6 +91,10 @@ Automated tests do not use a live ACME CA or a live DNS provider.
   - A handler that runs for a long time must return when `stream.Context()` is done.
 - **Files with key material.** Write the file to a temporary file, then rename it. Use mode
   `0600`.
+- **Key types.** New certificate keys are ECDSA P-384 (CNSA 1.0). Encrypt values at rest with
+  AES-256-GCM.
+- **Migrations.** Add a file `pkg/store/migrations/NNN_name.sql` with the next number. Do not
+  change a migration that is on `master`.
 - **No Kubernetes dependency.** Do not import `k8s.io/*` or `sigs.k8s.io/*`. Kubernetes
   support comes from general conventions only: configuration from the environment and
   files, `/healthz` and `/readyz`, a drain on SIGTERM, JSON logs and Prometheus metrics.
