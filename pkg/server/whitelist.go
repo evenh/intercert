@@ -3,6 +3,7 @@ package server
 import (
 	"errors"
 	"log/slog"
+	"slices"
 	"strings"
 
 	"github.com/bobesa/go-domain-util/domainutil"
@@ -50,10 +51,8 @@ func (w *whitelist) isDNSNameAllowed(dnsName string) error {
 		return errors.New("could not check whether " + dnsName + " is allowed")
 	}
 
-	for _, domain := range w.domains {
-		if domain == topLevel {
-			return nil
-		}
+	if slices.Contains(w.domains, topLevel) {
+		return nil
 	}
 
 	return errors.New(topLevel + " did not match any entries in the whitelist")

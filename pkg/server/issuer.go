@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"time"
 
 	"github.com/evenh/intercert/pkg/config"
 	"github.com/evenh/intercert/pkg/dnsprovider"
@@ -71,15 +72,9 @@ func NewIssuerService(config *config.ServerConfig, userAgent string, logger *slo
 		DisableTLSALPNChallenge: true,
 		Logger:                  cmLogger.Named("acme"),
 		DNS01Solver: &certmagic.DNS01Solver{
-			DNSManager: certmagic.DNSManager{
-				DNSProvider: dnsProvider,
-				Logger:      cmLogger.Named("dnsprovider"),
-				TTL:         60,
-				//PropagationDelay:   0,
-				//PropagationTimeout: 0,
-				//Resolvers:          nil,
-				//OverrideDomain:     "",
-			},
+			DNSProvider: dnsProvider,
+			Logger:      cmLogger.Named("dnsprovider"),
+			TTL:         time.Minute,
 		},
 	})
 	magic.Issuers = []certmagic.Issuer{acmeIssuer}

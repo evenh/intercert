@@ -23,7 +23,7 @@ func bindPrefixedFlag(cmd *cobra.Command, prefix string, key string) {
 }
 
 func bindPrefixedFlags(cmd *cobra.Command, prefix string, keys ...string) {
-	for i := 0; i < len(keys); i++ {
-		bindPrefixedFlag(cmd, prefix, keys[i])
+	for _, key := range keys {
+		bindPrefixedFlag(cmd, prefix, key)
 	}
 }
