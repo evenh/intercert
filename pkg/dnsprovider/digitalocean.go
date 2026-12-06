@@ -4,10 +4,11 @@ import (
 	"errors"
 	"os"
 
+	"github.com/caddyserver/certmagic"
 	"github.com/libdns/digitalocean"
 )
 
-func newDigitalOcean() (DNSProvider, error) {
+func newDigitalOcean() (certmagic.DNSProvider, error) {
 	token, found := os.LookupEnv("DO_AUTH_TOKEN")
 	if !found {
 		return nil, errors.New("DO_AUTH_TOKEN environment variable not found")
