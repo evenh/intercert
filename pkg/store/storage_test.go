@@ -85,9 +85,9 @@ func randomHex(t *testing.T, n int) string {
 	return hex.EncodeToString(b)
 }
 
-func newTestStorage(t *testing.T, db *sql.DB, key []byte) *CertMagicStorage {
+func newTestStorage(t *testing.T, db *sql.DB, key []byte) *PostgresStorage {
 	t.Helper()
-	s, err := NewCertMagicStorage(db, key, slog.New(slog.DiscardHandler))
+	s, err := NewPostgresStorage(db, key, slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -116,7 +116,7 @@ func TestMigrateIsIdempotentAndConcurrent(t *testing.T) {
 }
 
 // seededStorage returns a storage with a fixed set of keys.
-func seededStorage(t *testing.T) *CertMagicStorage {
+func seededStorage(t *testing.T) *PostgresStorage {
 	t.Helper()
 	s := newTestStorage(t, testDB(t), testKey(1))
 	for key, value := range map[string]string{
@@ -278,13 +278,14 @@ func TestStorageLocks(t *testing.T) {
 		t.Fatalf("the holder cannot renew its lease: %v", err)
 	}
 
-	// Lock waits for Unlock of the holder.
+	// Lock waits for Unlock of the holder. The unlock notification wakes it before
+	// lockRetryInterval.
 	locked := make(chan error, 1)
 	go func() { locked <- second.Lock(ctx, "issue_cert_a") }()
 	select {
 	case err := <-locked:
 		t.Fatalf("Lock returned %v while the lock was held", err)
-	case <-time.After(2 * lockPollInterval):
+	case <-time.After(500 * time.Millisecond):
 	}
 	if err := first.Unlock(ctx, "issue_cert_a"); err != nil {
 		t.Fatal(err)
@@ -294,10 +295,27 @@ func TestStorageLocks(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-	case <-time.After(5 * lockPollInterval):
-		t.Fatal("Lock did not return after Unlock")
+	case <-time.After(lockRetryInterval / 2):
+		t.Fatal("Lock did not return soon after Unlock: the notification did not arrive")
 	}
 	if err := second.Unlock(ctx, "issue_cert_a"); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestStorageLockStopsOnCancel(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	first, second := newTestStorage(t, db, testKey(1)), newTestStorage(t, db, testKey(1))
+	if ok, err := first.TryLock(t.Context(), "issue_cert_c"); err != nil || !ok {
+		t.Fatalf("TryLock = %v, %v", ok, err)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 200*time.Millisecond)
+	defer cancel()
+	if err := second.Lock(ctx, "issue_cert_c"); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("Lock with a canceled ctx = %v, want context.DeadlineExceeded", err)
+	}
+	if err := first.Unlock(t.Context(), "issue_cert_c"); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -351,9 +369,9 @@ func TestStorageKeepsLeaseUntilUnlock(t *testing.T) {
 	}
 }
 
-func TestNewCertMagicStorageRejectsShortKey(t *testing.T) {
+func TestNewPostgresStorageRejectsShortKey(t *testing.T) {
 	t.Parallel()
-	if _, err := NewCertMagicStorage(nil, make([]byte, 16), slog.New(slog.DiscardHandler)); err == nil {
+	if _, err := NewPostgresStorage(nil, make([]byte, 16), slog.New(slog.DiscardHandler)); err == nil {
 		t.Fatal("accepted a 16-byte key")
 	}
 }
