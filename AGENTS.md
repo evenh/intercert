@@ -25,7 +25,7 @@ TLS-ALPN-01 challenges.
 | `pkg/identity/` | Identity CA, `MachineID` (SHA-256 of the SPKI), enrollment keys and `TLSConfig`, which the server and the client share. |
 | `pkg/store/storetest/` | `OpenDB(t)`: a migrated test database in its own schema, for tests outside `pkg/store`. |
 | `pkg/client/` | Client run loop, worker queue, renewal stream, reconcile, certificate storage. |
-| `pkg/store/` | Postgres: `Open` (pgx, embedded migrations under an advisory lock) and `PostgresStorage`, the CertMagic storage (AES-256-GCM values, lease locks, `LISTEN`/`NOTIFY` on unlock). |
+| `pkg/store/` | Postgres: `Open` (pgx, embedded migrations under an advisory lock), `PostgresStorage`, the CertMagic storage (AES-256-GCM values, lease locks, `LISTEN`/`NOTIFY` on unlock), and `NotifyRenewed`/`ListenRenewed`, the renewal fan-out to all replicas. |
 | `pkg/dnsprovider/` | DNS providers for libdns (DigitalOcean). To add a provider, add a `case` in `New` and a constructor file. |
 | `pkg/logging/` | `NewLogger(w, debug)` and the bridge from CertMagic (zap) to slog. |
 | `.github/workflows/ci.yml` | CI: vet, race tests, golangci-lint, the Kubernetes check, cross-builds. |

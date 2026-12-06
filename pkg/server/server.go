@@ -56,6 +56,10 @@ func Run(ctx context.Context, config *config.ServerConfig, userAgent string, log
 	defer wg.Wait()
 	ctx, cancel := context.WithCancel(ctx) // Stops the goroutines in wg when Run returns.
 	defer cancel()
+	// Each replica listens for the renewals of all replicas and sends them to its own streams.
+	wg.Go(func() {
+		store.ListenRenewed(ctx, db, logger.With("component", "renewals"), issuerService.renewals.deliver)
+	})
 	getCertificate, err := serverCertificate(ctx, &wg, config, issuerService, logger)
 	if err != nil {
 		return err

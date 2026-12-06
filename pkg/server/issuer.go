@@ -100,6 +100,16 @@ func NewIssuerService(
 	cmLogger := logging.CertMagicLogger(issuerLogger).Named("certmagic")
 
 	renewals := &renewalSubscriptions{}
+	if db != nil {
+		renewals.notify = func(ctx context.Context, dnsName string) error {
+			notifyErr := store.NotifyRenewed(ctx, db, dnsName)
+			if notifyErr != nil {
+				issuerLogger.WarnContext(ctx, "cannot notify the other replicas about a renewal",
+					"dns_name", dnsName, "error", notifyErr)
+			}
+			return notifyErr
+		}
+	}
 	var magic *certmagic.Config
 	cache := certmagic.NewCache(certmagic.CacheOptions{
 		RenewCheckInterval: config.ExpiryCheckAt,

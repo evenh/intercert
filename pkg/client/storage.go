@@ -54,13 +54,6 @@ func (c *CertStorage) LocallyStoredDomains() ([]string, error) {
 	return domains, nil
 }
 
-func (c *CertStorage) certificateNeedsRefresh(domain string, now time.Time) bool {
-	c.mu.RLock()
-	defer c.mu.RUnlock()
-	leaf, err := c.loadCertificate(domain)
-	return err != nil || now.Before(leaf.NotBefore) || !leaf.NotAfter.After(now.Add(refreshBefore))
-}
-
 func (c *CertStorage) loadCertificate(domain string) (*x509.Certificate, error) {
 	certFile, keyFile, err := c.paths(domain)
 	if err != nil {
@@ -76,34 +69,33 @@ func (c *CertStorage) loadCertificate(domain string) (*x509.Certificate, error) 
 	return pair.Leaf, nil
 }
 
-// Store makes sure that the certificate pair is valid. Then it writes both files to temporary
-// files and replaces the installed pair.
-func (c *CertStorage) Store(domain string, response *api.IssueCertResponse) error {
+// Store makes sure that the certificate pair is valid. If the installed pair has the same
+// serial number, Store changes nothing and returns false. If not, it writes both files to
+// temporary files, replaces the installed pair and returns true.
+func (c *CertStorage) Store(domain string, response *api.IssueCertResponse) (bool, error) {
 	certFile, keyFile, err := c.paths(domain)
 	if err != nil {
-		return err
+		return false, err
 	}
-	pair, err := tls.X509KeyPair([]byte(response.GetCertificate()), []byte(response.GetPrivateKey()))
+	pair, err := parsePair(domain, response)
 	if err != nil {
-		return fmt.Errorf("invalid certificate pair for %q: %w", domain, err)
-	}
-	if err = pair.Leaf.VerifyHostname(domain); err != nil {
-		return fmt.Errorf("certificate does not match %q: %w", domain, err)
-	}
-	if now := time.Now(); now.Before(pair.Leaf.NotBefore) || !now.Before(pair.Leaf.NotAfter) {
-		return fmt.Errorf("certificate for %q is outside its validity period", domain)
+		return false, err
 	}
 
 	c.mu.Lock()
 	defer c.mu.Unlock()
+	if installed, loadErr := c.loadCertificate(domain); loadErr == nil &&
+		installed.SerialNumber.Cmp(pair.Leaf.SerialNumber) == 0 {
+		return false, nil
+	}
 	stagedCert, err := c.stageFile(response.GetCertificate())
 	if err != nil {
-		return fmt.Errorf("stage certificate: %w", err)
+		return false, fmt.Errorf("stage certificate: %w", err)
 	}
 	defer os.Remove(stagedCert)
 	stagedKey, err := c.stageFile(response.GetPrivateKey())
 	if err != nil {
-		return fmt.Errorf("stage private key: %w", err)
+		return false, fmt.Errorf("stage private key: %w", err)
 	}
 	defer os.Remove(stagedKey)
 
@@ -113,7 +105,7 @@ func (c *CertStorage) Store(domain string, response *api.IssueCertResponse) erro
 	if err == nil {
 		backup, err = c.stageFile(string(oldCert))
 		if err != nil {
-			return fmt.Errorf("back up installed certificate: %w", err)
+			return false, fmt.Errorf("back up installed certificate: %w", err)
 		}
 		defer func() {
 			if backup != "" {
@@ -121,25 +113,41 @@ func (c *CertStorage) Store(domain string, response *api.IssueCertResponse) erro
 			}
 		}()
 	} else if !errors.Is(err, os.ErrNotExist) {
-		return fmt.Errorf("read installed certificate: %w", err)
+		return false, fmt.Errorf("read installed certificate: %w", err)
 	}
 	if err = os.Rename(stagedCert, certFile); err != nil {
-		return fmt.Errorf("publish certificate: %w", err)
+		return false, fmt.Errorf("publish certificate: %w", err)
 	}
 	if err = os.Rename(stagedKey, keyFile); err != nil {
 		publishErr := fmt.Errorf("publish private key: %w", err)
 		if backup == "" {
-			return errors.Join(publishErr, os.Remove(certFile))
+			return false, errors.Join(publishErr, os.Remove(certFile))
 		}
 		if restoreErr := os.Rename(backup, certFile); restoreErr != nil {
 			rollbackErr := fmt.Errorf("restore certificate from %q: %w", backup, restoreErr)
 			backup = ""
-			return errors.Join(publishErr, rollbackErr)
+			return false, errors.Join(publishErr, rollbackErr)
 		}
-		return publishErr
+		return false, publishErr
 	}
-	c.log.Info("wrote the certificate files", "dns_name", domain, "location", certFile)
-	return nil
+	c.log.Info("wrote the certificate files", "dns_name", domain, "location", certFile,
+		"serial", pair.Leaf.SerialNumber.Text(16)) //nolint:mnd // Hexadecimal, as in tools.
+	return true, nil
+}
+
+// parsePair returns the certificate pair of response if it is valid now and for domain.
+func parsePair(domain string, response *api.IssueCertResponse) (tls.Certificate, error) {
+	pair, err := tls.X509KeyPair([]byte(response.GetCertificate()), []byte(response.GetPrivateKey()))
+	if err != nil {
+		return tls.Certificate{}, fmt.Errorf("invalid certificate pair for %q: %w", domain, err)
+	}
+	if err = pair.Leaf.VerifyHostname(domain); err != nil {
+		return tls.Certificate{}, fmt.Errorf("certificate does not match %q: %w", domain, err)
+	}
+	if now := time.Now(); now.Before(pair.Leaf.NotBefore) || !now.Before(pair.Leaf.NotAfter) {
+		return tls.Certificate{}, fmt.Errorf("certificate for %q is outside its validity period", domain)
+	}
+	return pair, nil
 }
 
 func (c *CertStorage) stageFile(contents string) (string, error) {

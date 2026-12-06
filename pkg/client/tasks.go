@@ -12,7 +12,6 @@ import (
 
 const (
 	renewalReconnectDelay = 5 * time.Second
-	refreshBefore         = 24 * time.Hour
 )
 
 func pingServer(ctx context.Context, client api.CertificateIssuerServiceClient) error {
@@ -79,18 +78,15 @@ func waitForRetry(ctx context.Context, delay time.Duration) bool {
 	}
 }
 
-func reconcileCertificates(ctx context.Context, storage *CertStorage, domains []string, jobs chan<- certReq) {
-	now := time.Now()
+// reconcileCertificates asks for each name. The server sends the certificate that it has now,
+// and the storage writes it only if the serial number changed. Thus the client also gets a
+// certificate that the server renewed early (ARI) or that came while the renewal stream was down.
+func reconcileCertificates(ctx context.Context, domains []string, jobs chan<- certReq) {
 	for _, domain := range domains {
-		if ctx.Err() != nil {
+		select {
+		case jobs <- certReq{DNSName: domain}:
+		case <-ctx.Done():
 			return
-		}
-		if storage.certificateNeedsRefresh(domain, now) {
-			select {
-			case jobs <- certReq{DNSName: domain}:
-			case <-ctx.Done():
-				return
-			}
 		}
 	}
 }

@@ -20,8 +20,11 @@ intercert gets certificates for machines that the ACME CA cannot reach.
 4. The server gets each certificate with a DNS-01 challenge and sends it to the client.
 5. The client writes the certificate and its private key to its certificate directory.
    New certificate keys are ECDSA P-384.
-6. When the server renews a certificate, it sends an event to the clients that use it.
-   The clients then get the new certificate.
+6. When the server renews a certificate, it sends an event to the clients that use it, on all
+   replicas. The clients then get the new certificate.
+7. Each hour, the client asks for all its names again. It writes the files only if the serial
+   number changed. Thus it also gets a certificate that it missed, for example an early
+   renewal that the CA asked for (ARI).
 
 ## Server configuration
 
