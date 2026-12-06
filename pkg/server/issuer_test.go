@@ -1,0 +1,70 @@
+package server
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"encoding/pem"
+	"log/slog"
+	"math/big"
+	"testing"
+	"time"
+
+	"github.com/caddyserver/certmagic"
+	"github.com/evenh/intercert/pkg/config"
+)
+
+func TestCertificateMaintenanceReloadsRenewedCertificate(t *testing.T) {
+	t.Setenv("DO_AUTH_TOKEN", "unused")
+	issuer := NewIssuerService(&config.ServerConfig{
+		DNSProvider: "digitalocean", Storage: t.TempDir(), ExpiryCheckAt: time.Hour,
+	}, "test", slog.New(slog.DiscardHandler))
+	t.Cleanup(issuer.cache.Stop)
+	issuer.client.DisableARI = true
+
+	const name = "example.com"
+	storeManagedCertificate(t, issuer.client, name, 1, time.Now().Add(time.Hour))
+	if _, err := issuer.client.CacheManagedCertificate(t.Context(), name); err != nil {
+		t.Fatal(err)
+	}
+	storeManagedCertificate(t, issuer.client, name, 2, time.Now().Add(30*24*time.Hour))
+
+	if err := issuer.cache.RenewManagedCertificates(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	cached := issuer.cache.AllMatchingCertificates(name)
+	if len(cached) != 1 || cached[0].Leaf.SerialNumber.Int64() != 2 {
+		t.Fatalf("cache did not reload the certificate from storage: %v", cached)
+	}
+}
+
+func storeManagedCertificate(t *testing.T, cfg *certmagic.Config, name string, serial int64, expires time.Time) {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := &x509.Certificate{
+		SerialNumber: big.NewInt(serial), DNSNames: []string{name},
+		NotBefore: time.Now().Add(-24 * time.Hour), NotAfter: expires,
+	}
+	certificate, err := x509.CreateCertificate(rand.Reader, cert, cert, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privateKey, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	issuerKey := cfg.Issuers[0].IssuerKey()
+	for path, contents := range map[string][]byte{
+		certmagic.StorageKeys.SiteCert(issuerKey, name):       pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: certificate}),
+		certmagic.StorageKeys.SitePrivateKey(issuerKey, name): pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: privateKey}),
+		certmagic.StorageKeys.SiteMeta(issuerKey, name):       []byte(`{}`),
+	} {
+		if err := cfg.Storage.Store(t.Context(), path, contents); err != nil {
+			t.Fatal(err)
+		}
+	}
+}

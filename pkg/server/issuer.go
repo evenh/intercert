@@ -33,6 +33,7 @@ var (
 type IssuerService struct {
 	api.UnimplementedCertificateIssuerServiceServer
 	client        *certmagic.Config
+	cache         *certmagic.Cache
 	renewalEvents *chan string
 	whitelist     *whitelist
 	logger        *slog.Logger
@@ -52,7 +53,15 @@ func NewIssuerService(config *config.ServerConfig, userAgent string, logger *slo
 		os.Exit(1)
 	}
 
-	certmagicConfig := &certmagic.Config{
+	var magic *certmagic.Config
+	cache := certmagic.NewCache(certmagic.CacheOptions{
+		RenewCheckInterval: config.ExpiryCheckAt,
+		Logger:             cmLogger,
+		GetConfigForCert: func(certmagic.Certificate) (*certmagic.Config, error) {
+			return magic, nil
+		},
+	})
+	magic = certmagic.New(cache, certmagic.Config{
 		Logger:     cmLogger,
 		MustStaple: false,
 		Storage:    storage,
@@ -64,10 +73,9 @@ func NewIssuerService(config *config.ServerConfig, userAgent string, logger *slo
 
 			return nil
 		},
-	}
+	})
 
-	// Must be constructed outside the config in order to have the mutex set
-	acmeIssuer := certmagic.NewACMEIssuer(certmagicConfig, certmagic.ACMEIssuer{
+	acmeIssuer := certmagic.NewACMEIssuer(magic, certmagic.ACMEIssuer{
 		CA:                      config.Directory,
 		Email:                   config.Email,
 		Agreed:                  config.Agree,
@@ -86,20 +94,12 @@ func NewIssuerService(config *config.ServerConfig, userAgent string, logger *slo
 			},
 		},
 	})
-	certmagicConfig.Issuers = append(certmagicConfig.Issuers, acmeIssuer)
-
-	// Construct the new certmagic instance
-	magic := certmagic.New(certmagic.NewCache(certmagic.CacheOptions{
-		RenewCheckInterval: config.ExpiryCheckAt,
-		Logger:             cmLogger,
-		GetConfigForCert: func(certificate certmagic.Certificate) (*certmagic.Config, error) {
-			return certmagicConfig, nil
-		},
-	}), *certmagicConfig)
+	magic.Issuers = []certmagic.Issuer{acmeIssuer}
 
 	issuer := &IssuerService{
 		renewalEvents: &renewalEvents,
 		client:        magic,
+		cache:         cache,
 		logger:        issuerLogger,
 		whitelist:     newWhitelist(config.Domains, logger.With("component", "whitelist")),
 	}
