@@ -1,166 +1,166 @@
 package client
 
 import (
+	"crypto/tls"
 	"crypto/x509"
-	"encoding/pem"
 	"errors"
+	"fmt"
 	"log/slog"
 	"os"
-	"path"
-	"sort"
-	"strconv"
+	"path/filepath"
+	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 )
 
-const (
-	certificate = iota
-	privateKey
-)
-
-// CertStorage represents where the certificates is stored at the client side
+// CertStorage stores certificates and their keys in the client's certificate directory.
 type CertStorage struct {
 	storageDirectory string
 	log              *slog.Logger
+	mu               sync.RWMutex
 }
 
-// NewCertStorage constructs an instance of the CertStorage struct, with validation
+// NewCertStorage constructs an instance of the CertStorage struct, with validation.
 func NewCertStorage(storageDirectory string, logger *slog.Logger) *CertStorage {
 	if _, err := os.Stat(storageDirectory); os.IsNotExist(err) {
-		err = os.MkdirAll(storageDirectory, 0777)
-
-		if err != nil {
-			logger.Error("could not create directory for certs", slog.Any("error", err))
+		if err := os.MkdirAll(storageDirectory, 0777); err != nil {
+			logger.Error("could not create directory for certs", "error", err)
 			os.Exit(1)
 		}
 	}
-
-	return &CertStorage{
-		storageDirectory: storageDirectory,
-		log:              logger,
-	}
+	return &CertStorage{storageDirectory: storageDirectory, log: logger}
 }
 
-// LocallyStoredDomains lists all domain names that has TLS certificates stored
+// LocallyStoredDomains lists domains with a readable certificate and matching key.
 func (c *CertStorage) LocallyStoredDomains() ([]string, error) {
-	existingCerts, err := c.readCerts()
-
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	files, err := os.ReadDir(c.storageDirectory)
 	if err != nil {
 		return nil, err
 	}
-
-	sort.Strings(existingCerts)
-
-	return existingCerts, nil
+	var domains []string
+	for _, file := range files {
+		if name, ok := strings.CutSuffix(file.Name(), ".cer"); ok && !file.IsDir() {
+			if _, err := c.loadCertificate(name); err == nil {
+				domains = append(domains, name)
+			}
+		}
+	}
+	slices.Sort(domains)
+	return domains, nil
 }
 
 func (c *CertStorage) certificateNeedsRefresh(domain string, now time.Time) bool {
-	certFile, _ := c.absoluteFileName(domain, certificate)
-	contents, err := os.ReadFile(certFile)
-	if err != nil {
-		return true
-	}
-	block, _ := pem.Decode(contents)
-	if block == nil || block.Type != "CERTIFICATE" {
-		return true
-	}
-	leaf, err := x509.ParseCertificate(block.Bytes)
-	return err != nil || !leaf.NotAfter.After(now.Add(refreshBefore))
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	leaf, err := c.loadCertificate(domain)
+	return err != nil || now.Before(leaf.NotBefore) || !leaf.NotAfter.After(now.Add(refreshBefore))
 }
 
-// Store certificates for a given API response and domain
+func (c *CertStorage) loadCertificate(domain string) (*x509.Certificate, error) {
+	certFile, keyFile, err := c.paths(domain)
+	if err != nil {
+		return nil, err
+	}
+	pair, err := tls.LoadX509KeyPair(certFile, keyFile)
+	if err != nil {
+		return nil, err
+	}
+	if err := pair.Leaf.VerifyHostname(domain); err != nil {
+		return nil, err
+	}
+	return pair.Leaf, nil
+}
+
+// Store validates a certificate pair and stages both files before replacing the installed pair.
 func (c *CertStorage) Store(domain string, response *api.IssueCertResponse) error {
-	// Find disk locations
-	certFile, _ := c.absoluteFileName(domain, certificate)
-	keyFile, _ := c.absoluteFileName(domain, privateKey)
-
-	locationContent := map[string]string{
-		certFile: response.Certificate,
-		keyFile:  response.PrivateKey,
+	certFile, keyFile, err := c.paths(domain)
+	if err != nil {
+		return err
+	}
+	pair, err := tls.X509KeyPair([]byte(response.GetCertificate()), []byte(response.GetPrivateKey()))
+	if err != nil {
+		return fmt.Errorf("invalid certificate pair for %q: %w", domain, err)
+	}
+	if err := pair.Leaf.VerifyHostname(domain); err != nil {
+		return fmt.Errorf("certificate does not match %q: %w", domain, err)
+	}
+	if now := time.Now(); now.Before(pair.Leaf.NotBefore) || !now.Before(pair.Leaf.NotAfter) {
+		return fmt.Errorf("certificate for %q is outside its validity period", domain)
 	}
 
-	clog := c.log.With(slog.String("dns_name", domain), slog.String("location", certFile), slog.String("key", keyFile))
-
-	clog.Info("attempting to write cert data")
-
-	for location, content := range locationContent {
-		fh, err := os.OpenFile(location, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0600)
-
-		if err != nil {
-			return err
-		}
-
-		_, err = fh.WriteString(content)
-
-		if err != nil {
-			return err
-		}
-
-		err = fh.Sync()
-
-		if err != nil {
-			return err
-		}
-
-		err = fh.Close()
-
-		if err != nil {
-			return err
-		}
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	stagedCert, err := c.stageFile(response.GetCertificate())
+	if err != nil {
+		return fmt.Errorf("stage certificate: %w", err)
 	}
+	defer os.Remove(stagedCert)
+	stagedKey, err := c.stageFile(response.GetPrivateKey())
+	if err != nil {
+		return fmt.Errorf("stage private key: %w", err)
+	}
+	defer os.Remove(stagedKey)
 
-	clog.Info("successfully wrote cert data")
+	// Keep the previous certificate available if publishing the second file fails.
+	var backup string
+	oldCert, err := os.ReadFile(certFile)
+	if err == nil {
+		backup, err = c.stageFile(string(oldCert))
+		if err != nil {
+			return fmt.Errorf("back up installed certificate: %w", err)
+		}
+		defer func() {
+			if backup != "" {
+				_ = os.Remove(backup)
+			}
+		}()
+	} else if !errors.Is(err, os.ErrNotExist) {
+		return fmt.Errorf("read installed certificate: %w", err)
+	}
+	if err := os.Rename(stagedCert, certFile); err != nil {
+		return fmt.Errorf("publish certificate: %w", err)
+	}
+	if err := os.Rename(stagedKey, keyFile); err != nil {
+		publishErr := fmt.Errorf("publish private key: %w", err)
+		if backup == "" {
+			return errors.Join(publishErr, os.Remove(certFile))
+		}
+		if err := os.Rename(backup, certFile); err != nil {
+			rollbackErr := fmt.Errorf("restore certificate from %q: %w", backup, err)
+			backup = ""
+			return errors.Join(publishErr, rollbackErr)
+		}
+		return publishErr
+	}
+	c.log.Info("wrote certificate data", "dns_name", domain, "location", certFile)
 	return nil
 }
 
-func (c *CertStorage) absoluteFileName(domain string, keyType int) (string, error) {
-	base := c.storageDirectory + "/" + strings.ToLower(domain)
-
-	switch keyType {
-	case privateKey:
-		return base + ".key", nil
-	case certificate:
-		return base + ".cer", nil
-	default:
-		return "", errors.New("Unknown key type: " + strconv.Itoa(keyType))
+func (c *CertStorage) stageFile(contents string) (string, error) {
+	file, err := os.CreateTemp(c.storageDirectory, ".intercert-*")
+	if err != nil {
+		return "", err
 	}
+	_, writeErr := file.WriteString(contents)
+	if writeErr == nil {
+		writeErr = file.Sync()
+	}
+	if err := errors.Join(writeErr, file.Close()); err != nil {
+		_ = os.Remove(file.Name())
+		return "", err
+	}
+	return file.Name(), nil
 }
 
-func (c *CertStorage) readCerts() ([]string, error) {
-	var files []string
-	f, err := os.Open(c.storageDirectory)
-
-	if err != nil {
-		return files, err
+func (c *CertStorage) paths(domain string) (certFile, keyFile string, err error) {
+	name := strings.ToLower(domain)
+	if name == "" || strings.ContainsAny(name, "/\\:\x00") || !filepath.IsLocal(name+".cer") {
+		return "", "", fmt.Errorf("invalid certificate file name %q", domain)
 	}
-
-	fileInfo, err := f.Readdir(-1)
-	_ = f.Close()
-
-	if err != nil {
-		return files, err
-	}
-
-	for _, file := range fileInfo {
-		trimmed := strings.TrimSuffix(file.Name(), path.Ext(file.Name()))
-		files = append(files, trimmed)
-	}
-
-	return unique(files), nil
-}
-
-func unique(input []string) []string {
-	u := make([]string, 0, len(input))
-	m := make(map[string]bool)
-
-	for _, val := range input {
-		if _, ok := m[val]; !ok {
-			m[val] = true
-			u = append(u, val)
-		}
-	}
-
-	return u
+	return filepath.Join(c.storageDirectory, name+".cer"), filepath.Join(c.storageDirectory, name+".key"), nil
 }

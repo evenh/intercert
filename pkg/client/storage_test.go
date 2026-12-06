@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"math/big"
 	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -23,8 +25,7 @@ func TestCertificateNeedsRefreshBeforeExpiry(t *testing.T) {
 		t.Fatal("missing certificate must be fetched")
 	}
 	pair := testCertificate(t, domain, now, now.Add(48*time.Hour))
-	path, _ := storage.absoluteFileName(domain, certificate)
-	if err := os.WriteFile(path, []byte(pair.Certificate), 0600); err != nil {
+	if err := storage.Store(domain, pair); err != nil {
 		t.Fatal(err)
 	}
 	if storage.certificateNeedsRefresh(domain, now) {
@@ -32,6 +33,77 @@ func TestCertificateNeedsRefreshBeforeExpiry(t *testing.T) {
 	}
 	if !storage.certificateNeedsRefresh(domain, now.Add(25*time.Hour)) {
 		t.Fatal("certificate close to expiry must be refreshed")
+	}
+}
+
+func TestCertificateReconciliationRejectsIncompletePairs(t *testing.T) {
+	storage := NewCertStorage(t.TempDir(), slog.New(slog.DiscardHandler))
+	now := time.Now()
+	const domain = "example.com"
+	pair := testCertificate(t, domain, now, now.Add(48*time.Hour))
+	if err := storage.Store(domain, pair); err != nil {
+		t.Fatal(err)
+	}
+	if domains, err := storage.LocallyStoredDomains(); err != nil || !slices.Equal(domains, []string{domain}) {
+		t.Fatalf("stored domains = %v, err = %v", domains, err)
+	}
+	_, keyFile, err := storage.paths(domain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(keyFile); err != nil {
+		t.Fatal(err)
+	}
+	if !storage.certificateNeedsRefresh(domain, now) {
+		t.Fatal("a certificate without its private key must be fetched again")
+	}
+	other := testCertificate(t, domain, now, now.Add(48*time.Hour))
+	if err := os.WriteFile(keyFile, []byte(other.PrivateKey), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if !storage.certificateNeedsRefresh(domain, now) {
+		t.Fatal("a certificate with a mismatched private key must be fetched again")
+	}
+	if domains, err := storage.LocallyStoredDomains(); err != nil || len(domains) != 0 {
+		t.Fatalf("stored domains = %v, err = %v", domains, err)
+	}
+}
+
+func TestStoreKeepsInstalledCertificateOnFailure(t *testing.T) {
+	directory := t.TempDir()
+	storage := NewCertStorage(directory, slog.New(slog.DiscardHandler))
+	now := time.Now()
+	const domain = "example.com"
+	original := testCertificate(t, domain, now, now.Add(48*time.Hour))
+	if err := storage.Store(domain, original); err != nil {
+		t.Fatal(err)
+	}
+	replacement := testCertificate(t, domain, now, now.Add(72*time.Hour))
+	if err := storage.Store(domain, &api.IssueCertResponse{Certificate: replacement.Certificate, PrivateKey: original.PrivateKey}); err == nil {
+		t.Fatal("stored an invalid pair")
+	}
+	if storage.certificateNeedsRefresh(domain, now) {
+		t.Fatal("invalid response damaged the installed pair")
+	}
+	certFile, keyFile, err := storage.paths(domain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(keyFile); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Mkdir(keyFile, 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := storage.Store(domain, replacement); err == nil {
+		t.Fatal("expected a private-key publish failure")
+	}
+	contents, err := os.ReadFile(certFile)
+	if err != nil || string(contents) != original.Certificate {
+		t.Fatalf("original certificate was not restored: %v", err)
+	}
+	if leftovers, err := filepath.Glob(filepath.Join(directory, ".intercert-*")); err != nil || len(leftovers) != 0 {
+		t.Fatalf("temporary files = %v, err = %v", leftovers, err)
 	}
 }
 
