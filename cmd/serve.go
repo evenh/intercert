@@ -33,17 +33,15 @@ func init() {
 	flags.StringP("dns-provider", "P", "", "DNS provider for DNS-01 challenges (digitalocean)")
 	flags.StringSliceP("domains", "d", nil, "Domain allowlist: base domains that the server issues certificates for")
 	flags.StringP("email", "e", "", "Contact email for the ACME account")
-	flags.StringP(
-		"storage",
-		"s",
-		DefaultIntercertDir+"/server-data",
-		"Directory for certificates, keys and ACME account data",
-	)
+	flags.String("database-url", "", "Postgres connection URL. The database keeps all server state")
+	flags.String("encryption-key-file", "",
+		"File with the base64-encoded 32-byte key that encrypts stored values (openssl rand -base64 32)")
 	flags.DurationP("expiry", "x", defaultExpiryCheck, "Interval between two checks for certificates to renew")
 
 	// The configuration file can also set each flag, under the "server" key.
 	bindPrefixedFlags(serveCmd, "server",
-		"port", "agree", "directory", "dns-provider", "domains", "storage", "email", "expiry")
+		"port", "agree", "directory", "dns-provider", "domains", "email", "expiry",
+		"database-url", "encryption-key-file")
 }
 
 var serveCmd = &cobra.Command{
@@ -55,14 +53,19 @@ var serveCmd = &cobra.Command{
 		defer stop()
 
 		c := config.ServerConfig{
-			Port:          viper.GetInt("server.port"),
-			Agree:         viper.GetBool("server.agree"),
-			Directory:     viper.GetString("server.directory"),
-			DNSProvider:   viper.GetString("server.dns-provider"),
-			Domains:       viper.GetStringSlice("server.domains"),
-			Email:         viper.GetString("server.email"),
-			Storage:       viper.GetString("server.storage"),
-			ExpiryCheckAt: viper.GetDuration("server.expiry"),
+			Port:              viper.GetInt("server.port"),
+			Agree:             viper.GetBool("server.agree"),
+			Directory:         viper.GetString("server.directory"),
+			DNSProvider:       viper.GetString("server.dns-provider"),
+			Domains:           viper.GetStringSlice("server.domains"),
+			Email:             viper.GetString("server.email"),
+			DatabaseURL:       viper.GetString("server.database-url"),
+			EncryptionKeyFile: viper.GetString("server.encryption-key-file"),
+			ExpiryCheckAt:     viper.GetDuration("server.expiry"),
+		}
+		if c.DatabaseURL == "" || c.EncryptionKeyFile == "" {
+			return errors.New("set --database-url and --encryption-key-file, or server.database-url " +
+				"and server.encryption-key-file in the configuration file")
 		}
 		if !c.Agree {
 			return errors.New("accept the ACME Terms of Service with --agree or server.agree")

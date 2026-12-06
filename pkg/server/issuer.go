@@ -34,8 +34,20 @@ type IssuerService struct {
 	logger    *slog.Logger
 }
 
-// NewIssuerService returns an IssuerService for config.
-func NewIssuerService(config *config.ServerConfig, userAgent string, logger *slog.Logger) (*IssuerService, error) {
+// keyType is the type of the private keys of new certificates. ECDSA P-384 follows CNSA 1.0
+// and the recommendation of Let's Encrypt (https://letsencrypt.org/2026/12/03/crypto-algorithms).
+// A renewal makes a new key, so existing certificates change to this type at their next renewal.
+// CertMagic after v0.25.6 also uses P-384 by default (commit a40b9df). The explicit value keeps
+// the key type the same if the default changes again.
+const keyType = certmagic.P384
+
+// NewIssuerService returns an IssuerService for config. All replicas must use the same storage.
+func NewIssuerService(
+	config *config.ServerConfig,
+	storage certmagic.Storage,
+	userAgent string,
+	logger *slog.Logger,
+) (*IssuerService, error) {
 	dnsProvider, err := dnsprovider.New(config.DNSProvider)
 	if err != nil {
 		return nil, fmt.Errorf("configure DNS provider: %w", err)
@@ -44,7 +56,6 @@ func NewIssuerService(config *config.ServerConfig, userAgent string, logger *slo
 	certmagic.UserAgent = userAgent
 	issuerLogger := logger.With("component", "issuer")
 	cmLogger := logging.CertMagicLogger(issuerLogger).Named("certmagic")
-	storage := createLocalStorage(config.Storage)
 
 	renewals := &renewalSubscriptions{}
 	var magic *certmagic.Config
@@ -58,6 +69,7 @@ func NewIssuerService(config *config.ServerConfig, userAgent string, logger *slo
 	magic = certmagic.New(cache, certmagic.Config{
 		Logger:     cmLogger,
 		MustStaple: false,
+		KeySource:  certmagic.StandardKeyGenerator{KeyType: keyType},
 		Storage:    storage,
 		OnEvent:    renewals.publish,
 	})
@@ -85,9 +97,9 @@ func NewIssuerService(config *config.ServerConfig, userAgent string, logger *slo
 		allowlist: newAllowlist(config.Domains, logger.With("component", "allowlist")),
 	}
 
-	issuerLogger.Info("certificate issuer service configured",
+	issuerLogger.Info("configured the certificate issuer service",
 		slog.String("acme_directory", config.Directory),
-		slog.String("storage_path", config.Storage),
+		slog.String("key_type", string(keyType)),
 	)
 
 	return issuer, nil
@@ -198,10 +210,4 @@ func (s *IssuerService) logClient(ctx context.Context, operation string) {
 			"operation", operation,
 		)
 	}
-}
-
-func createLocalStorage(dataDirectory string) certmagic.Storage {
-	storage := &certmagic.FileStorage{Path: dataDirectory}
-
-	return storage
 }

@@ -17,7 +17,10 @@ type ServerConfig struct {
 	// An empty list allows all names.
 	Domains []string
 	Email   string // Contact email for the ACME account.
-	Storage string // Directory for certificates, keys and ACME account data.
+	// DatabaseURL is the Postgres connection URL. The database keeps all server state.
+	DatabaseURL string
+	// EncryptionKeyFile holds the base64-encoded 32-byte key that encrypts the stored values.
+	EncryptionKeyFile string
 	// ExpiryCheckAt is the interval between two checks for certificates to renew.
 	ExpiryCheckAt time.Duration
 }
