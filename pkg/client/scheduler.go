@@ -1,9 +1,8 @@
 package client
 
 import (
+	"log/slog"
 	"time"
-
-	"go.uber.org/zap"
 )
 
 // From https://github.com/KyleBanks/go-kit/blob/master/job/job.go
@@ -17,7 +16,7 @@ type Job struct {
 	interval       time.Duration
 	runImmediately bool
 	firstRun       bool
-	logger         *zap.Logger
+	logger         *slog.Logger
 
 	stop    chan bool
 	started bool
@@ -66,18 +65,18 @@ func (j *Job) start() {
 //
 // If the runImmediately parameter is true, the function will execute immediately. Otherwise,
 // it will be invoked first after the duration of i.
-func Register(f func(), name string, interval time.Duration, runImmediately bool, logger *zap.Logger) *Job {
+func Register(f func(), name string, interval time.Duration, runImmediately bool, logger *slog.Logger) *Job {
 	j := Job{
 		fn:             f,
 		interval:       interval,
 		runImmediately: runImmediately,
 		firstRun:       true,
-		logger:         logger.With(zap.String("job", name)),
+		logger:         logger.With(slog.String("job", name)),
 
 		stop: make(chan bool, 1),
 	}
 
-	logger.Info("configuring background job", zap.String("name", name), zap.Duration("interval", interval))
+	logger.Info("configuring background job", slog.String("name", name), slog.Duration("interval", interval))
 
 	j.start()
 	return &j

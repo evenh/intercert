@@ -6,7 +6,6 @@ import (
 
 	"github.com/evenh/intercert/pkg/config"
 	"github.com/evenh/intercert/pkg/server"
-	"github.com/go-acme/lego/v4/log"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -57,7 +56,6 @@ var serveCmd = &cobra.Command{
 		//	PrintErrorAndExit(errors.New("renewal threshold can't exceed 60 days"))
 		//}
 
-		server.StartServer(&c, UserAgent(), zapLogger)
-		log.Infof("Listening on port %v", c.Port)
+		server.StartServer(&c, UserAgent(), logger)
 	},
 }

@@ -3,10 +3,11 @@ package client
 import (
 	"context"
 	"io"
+	"log/slog"
+	"os"
 	"slices"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
-	"go.uber.org/zap"
 )
 
 func pingServer(client api.CertificateIssuerServiceClient) func() {
@@ -14,7 +15,7 @@ func pingServer(client api.CertificateIssuerServiceClient) func() {
 		_, err := client.Ping(context.Background(), &api.PingRequest{Msg: "ping"})
 
 		if err != nil {
-			logger.Warn("could not ping intercert host", zap.Error(err))
+			logger.Warn("could not ping intercert host", slog.Any("error", err))
 		}
 	}
 }
@@ -28,7 +29,8 @@ func watchForEvents(domains []string, client api.CertificateIssuerServiceClient)
 		})
 
 		if err != nil {
-			logger.Fatal("could not watch for certificate renewal", zap.Error(err))
+			logger.Error("could not watch for certificate renewal", slog.Any("error", err))
+			os.Exit(1)
 		}
 
 		logger.Info("listening for certificate renewal events")
@@ -42,11 +44,11 @@ func watchForEvents(domains []string, client api.CertificateIssuerServiceClient)
 				}
 
 				if err != nil {
-					logger.Warn("got error while listening for renewal events", zap.Error(err))
+					logger.Warn("got error while listening for renewal events", slog.Any("error", err))
 					break
 				}
 
-				logger.Info("got notice from server that certificate has been renewed – queuing up a re-fetch job", zap.String("dns_name", in.DnsName))
+				logger.Info("got notice from server that certificate has been renewed – queuing up a re-fetch job", slog.String("dns_name", in.DnsName))
 				job := NewCertReq(in.DnsName, true)
 				job.Submit()
 			}
@@ -61,7 +63,7 @@ func ensureCertsFromConfig(storage *CertStorage, wantedDomains []string) func() 
 		storedDomains, err := storage.LocallyStoredDomains()
 
 		if err != nil {
-			logger.Warn("could not fetch stored certs", zap.Error(err))
+			logger.Warn("could not fetch stored certs", slog.Any("error", err))
 			return
 		}
 

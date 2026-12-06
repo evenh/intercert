@@ -9,29 +9,29 @@ import (
 	"github.com/mitchellh/go-homedir"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
-	"go.uber.org/zap"
 )
 
 var (
+	logger = logging.ConfigureLogging(true) // TODO: Make configurable
+
 	// DefaultIntercertDir is the directory for where to store all data related to intercert
 	DefaultIntercertDir = constructDir()
 	// Version is the human readable version of intercert
 	Version string
 	// Commit is the git commit used to build this version
 	Commit string
-
-	zapLogger *zap.Logger
 )
 
 var rootCmd = &cobra.Command{
-	Use:   "intercert",
-	Short: "intercert - Let's Encrypt on LAN",
-	Long:  `Fetches ACME certificates in locked down environments by using DNS validation`,
+	SilenceErrors: true,
+	SilenceUsage:  true,
+	Use:           "intercert",
+	Short:         "intercert - Let's Encrypt on LAN",
+	Long:          `Fetches ACME certificates in locked down environments by using DNS validation`,
 }
 
 func init() {
 	cobra.OnInitialize(initConfig)
-	zapLogger = logging.ConfigureLogging(true) // TODO: Make configurable
 }
 
 func initConfig() {

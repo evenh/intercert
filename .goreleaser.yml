@@ -1,12 +1,7 @@
+version: 2
+
 project_name: intercert
 
-before:
-  hooks:
-    # Install dependencies
-    - go mod download
-    # Re-generate gRPC stubs
-    - go get -u -v github.com/golang/protobuf/protoc-gen-go
-    - protoc -I api --go_out=plugins=grpc:api api/api.proto
 builds:
 - env:
   - CGO_ENABLED=0
@@ -32,15 +27,17 @@ builds:
       goarch: arm64
 archives:
   - id: distribution
-    format: tar.gz
+    formats: [tar.gz]
     format_overrides:
       - goos: windows
-        format: zip
-    replacements:
-      darwin: macOS
-      linux: Linux
-      windows: Windows
-      amd64: x86_64
+        formats: [zip]
+    name_template: >-
+      {{ .ProjectName }}_{{ .Version }}_
+      {{- if eq .Os "darwin" }}macOS
+      {{- else if eq .Os "linux" }}Linux
+      {{- else if eq .Os "windows" }}Windows
+      {{- else }}{{ .Os }}{{ end }}_
+      {{- if eq .Arch "amd64" }}x86_64{{ else }}{{ .Arch }}{{ end }}
     files:
       - LICENSE
       - README.md
@@ -52,15 +49,12 @@ dockers:
       - "evenh/intercert:{{ .Version }}"
     goos: linux
     goarch: amd64
-    goarm: ''
-    binaries:
-      - intercert
     dockerfile: Dockerfile.goreleaser
 
 checksum:
   name_template: 'checksums.txt'
 snapshot:
-  name_template: "{{ .Tag }}-dev"
+  version_template: "{{ .Tag }}-dev"
 changelog:
   sort: asc
   filters:

@@ -1,18 +1,18 @@
 package server
 
 import (
+	"log/slog"
 	"net"
+	"os"
 	"strconv"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 	"github.com/evenh/intercert/pkg/config"
-	"github.com/go-acme/lego/v4/log"
-	"go.uber.org/zap"
 	"google.golang.org/grpc"
 )
 
 // StartServer spawns a server instance given a server config
-func StartServer(config *config.ServerConfig, userAgent string, logger *zap.Logger) {
+func StartServer(config *config.ServerConfig, userAgent string, logger *slog.Logger) {
 	s := grpc.NewServer()
 
 	issuerService := NewIssuerService(config, userAgent, logger)
@@ -22,10 +22,14 @@ func StartServer(config *config.ServerConfig, userAgent string, logger *zap.Logg
 	ln, err := net.Listen("tcp", "0.0.0.0:"+strconv.Itoa(config.Port))
 
 	if err != nil {
-		log.Fatal(err)
+		logger.Error("could not listen", "error", err)
+		os.Exit(1)
 	}
 
+	logger.Info("listening", "port", config.Port)
+
 	if err := s.Serve(ln); err != nil {
-		log.Fatalf("failed to serve: %s", err)
+		logger.Error("failed to serve", "error", err)
+		os.Exit(1)
 	}
 }

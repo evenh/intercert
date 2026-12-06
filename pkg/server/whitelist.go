@@ -2,10 +2,10 @@ package server
 
 import (
 	"errors"
+	"log/slog"
 	"strings"
 
 	"github.com/bobesa/go-domain-util/domainutil"
-	"go.uber.org/zap"
 )
 
 // whitelist holds valid domains that certificates can be
@@ -13,11 +13,11 @@ import (
 type whitelist struct {
 	// The top level domains to allow
 	domains []string
-	logger  *zap.Logger
+	logger  *slog.Logger
 }
 
 // newWhitelist creates a new instance of the whitelist struct
-func newWhitelist(domains []string, logger *zap.Logger) *whitelist {
+func newWhitelist(domains []string, logger *slog.Logger) *whitelist {
 	lowercasedDomains := make([]string, len(domains))
 
 	for i, v := range domains {
@@ -27,7 +27,7 @@ func newWhitelist(domains []string, logger *zap.Logger) *whitelist {
 	if len(lowercasedDomains) == 0 {
 		logger.Warn("no domains in whitelist - every domain is allowed")
 	} else {
-		logger.Info("loaded whitelist", zap.Strings("domains", lowercasedDomains))
+		logger.Info("loaded whitelist", slog.Any("domains", lowercasedDomains))
 	}
 
 	return &whitelist{

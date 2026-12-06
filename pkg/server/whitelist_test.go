@@ -1,13 +1,14 @@
 package server
 
 import (
+	"log/slog"
 	"testing"
 
 	"github.com/stretchr/testify/assert"
 )
 
 func TestSimpleCase(t *testing.T) {
-	w := newWhitelist([]string{"github.com", "evenh.net"})
+	w := newWhitelist([]string{"github.com", "evenh.net"}, slog.New(slog.DiscardHandler))
 
 	err := w.isDNSNameAllowed("evenh.net")
 	assert.NoError(t, err)
@@ -26,7 +27,7 @@ func TestSimpleCase(t *testing.T) {
 }
 
 func TestEmptyDomainList(t *testing.T) {
-	w := newWhitelist([]string{})
+	w := newWhitelist(nil, slog.New(slog.DiscardHandler))
 
 	err := w.isDNSNameAllowed("google.com")
 
@@ -34,16 +35,16 @@ func TestEmptyDomainList(t *testing.T) {
 }
 
 func TestInvalidTopLevel(t *testing.T) {
-	w := newWhitelist([]string{"irrelevant"})
+	w := newWhitelist([]string{"irrelevant"}, slog.New(slog.DiscardHandler))
 
 	err := w.isDNSNameAllowed("bar")
 
 	assert.Error(t, err, "bar is not a valid top level domain")
-	assert.EqualError(t, err, "Could not check whether bar is allowed")
+	assert.EqualError(t, err, "could not check whether bar is allowed")
 }
 
 func TestNoMatchInWhitelist(t *testing.T) {
-	w := newWhitelist([]string{"github.com", "evenh.net"})
+	w := newWhitelist([]string{"github.com", "evenh.net"}, slog.New(slog.DiscardHandler))
 
 	err := w.isDNSNameAllowed("foo.com")
 	assert.Error(t, err)

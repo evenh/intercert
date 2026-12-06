@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"os/signal"
 	"runtime"
@@ -11,17 +12,15 @@ import (
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 	"github.com/evenh/intercert/pkg/config"
-	"github.com/go-acme/lego/v4/log"
-	"go.uber.org/zap"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/credentials/insecure"
 )
 
-var logger *zap.Logger
+var logger *slog.Logger
 
 // StartClient starts a client instance with a client config and a user agent
-func StartClient(config *config.ClientConfig, userAgent string, l *zap.Logger) {
+func StartClient(config *config.ClientConfig, userAgent string, l *slog.Logger) {
 	logger = l
 
 	logger.Info("initializing client")
@@ -30,10 +29,11 @@ func StartClient(config *config.ClientConfig, userAgent string, l *zap.Logger) {
 	err := validateConfig(config)
 
 	if err != nil {
-		logger.Fatal("invalid configuration", zap.Error(err))
+		logger.Error("invalid configuration", slog.Any("error", err))
+		os.Exit(1)
 	}
 
-	logger.Info("configuring connection to server for gRPC operations", zap.String("address", config.GetDialAddr()))
+	logger.Info("configuring connection to server for gRPC operations", slog.String("address", config.GetDialAddr()))
 
 	// Configure connection
 	// TODO: Use TLS for encrypting connection (with configurable certs and a sane default)
@@ -46,7 +46,8 @@ func StartClient(config *config.ClientConfig, userAgent string, l *zap.Logger) {
 	)
 
 	if err != nil {
-		logger.Fatal("could not configure connection to host: %v", zap.Error(err))
+		logger.Error("could not configure connection to host", slog.Any("error", err))
+		os.Exit(1)
 	}
 
 	defer conn.Close()
@@ -58,18 +59,19 @@ func StartClient(config *config.ClientConfig, userAgent string, l *zap.Logger) {
 	_, err = client.Ping(context.Background(), &api.PingRequest{Msg: "ping"})
 
 	if err != nil {
-		logger.Fatal("could not test connection", zap.String("address", config.GetDialAddr()), zap.Error(err))
+		logger.Error("could not test connection", slog.String("address", config.GetDialAddr()), slog.Any("error", err))
+		os.Exit(1)
 	}
 
 	logger.Info("successfully pinged intercert host")
 	logger.Info("client running - ready to work!")
 
 	// Create storage for saving/loading certs
-	certStorage := NewCertStorage(config.GetCertStorage(), logger.Named("storage"))
+	certStorage := NewCertStorage(config.GetCertStorage(), logger.With("subsystem", "storage"))
 
 	// Configure cert workers
 	for w := 1; w <= runtime.NumCPU(); w++ {
-		go CertWorker(w, client, certStorage, logger.Named("queue.worker"))
+		go CertWorker(w, client, certStorage, logger.With("subsystem", "queue.worker"))
 	}
 
 	// Set up scheduled tasks
@@ -88,8 +90,8 @@ func configureTermination(backgroundJobs []Job) {
 
 	go func() {
 		sig := <-gracefulStop
-		log.Infof("Caught signal: %+v", sig)
-		log.Infof("Waiting for background tasks to exit...")
+		logger.Info("caught signal", "signal", sig.String())
+		logger.Info("waiting for background tasks to exit")
 
 		// Tell all background jobs to exit
 		for i := range backgroundJobs {
@@ -119,9 +121,9 @@ func validateConfig(c *config.ClientConfig) error {
 func configureTasks(client api.CertificateIssuerServiceClient, config *config.ClientConfig, storage *CertStorage) []Job {
 	var tasks []Job
 
-	pinger := *Register(pingServer(client), "Ping intercert host", 10*time.Minute, false, logger.Named("tasks.ping"))
-	renewalHandler := *Register(watchForEvents(config.Domains, client), "Watch for certificate renewal events", 0*time.Second, true, logger.Named("tasks.renewal"))
-	desiredCheck := *Register(ensureCertsFromConfig(storage, config.Domains), "Ensure configured domains is present", 1*time.Hour, true, logger.Named("tasks.initial-certs"))
+	pinger := *Register(pingServer(client), "Ping intercert host", 10*time.Minute, false, logger.With("subsystem", "tasks.ping"))
+	renewalHandler := *Register(watchForEvents(config.Domains, client), "Watch for certificate renewal events", 0*time.Second, true, logger.With("subsystem", "tasks.renewal"))
+	desiredCheck := *Register(ensureCertsFromConfig(storage, config.Domains), "Ensure configured domains is present", 1*time.Hour, true, logger.With("subsystem", "tasks.initial-certs"))
 
 	tasks = append(tasks, pinger, renewalHandler, desiredCheck)
 

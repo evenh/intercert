@@ -10,16 +10,17 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"log/slog"
+	"os"
 	"sort"
 	"strings"
 
 	"github.com/evenh/intercert/pkg/config"
 	"github.com/evenh/intercert/pkg/dnsprovider"
-	"go.uber.org/zap"
+	"github.com/evenh/intercert/pkg/logging"
 
 	"github.com/caddyserver/certmagic"
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
-	"github.com/go-acme/lego/v4/log"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/peer"
 )
@@ -34,20 +35,21 @@ type IssuerService struct {
 	client        *certmagic.Config
 	renewalEvents *chan string
 	whitelist     *whitelist
-	logger        *zap.Logger
+	logger        *slog.Logger
 }
 
 // NewIssuerService constructs a new instance with a predefined config
-func NewIssuerService(config *config.ServerConfig, userAgent string, logger *zap.Logger) *IssuerService {
+func NewIssuerService(config *config.ServerConfig, userAgent string, logger *slog.Logger) *IssuerService {
 	certmagic.UserAgent = userAgent
-	issuerLogger := logger.Named("issuer")
-	cmLogger := issuerLogger.Named("certmagic")
+	issuerLogger := logger.With("component", "issuer")
+	cmLogger := logging.CertMagicLogger(issuerLogger).Named("certmagic")
 
 	dnsProvider, err := dnsprovider.GetProvider(config.DNSProvider)
 	storage := createLocalStorage(config.Storage)
 
 	if err != nil {
-		issuerLogger.Fatal("Could not configure DNS provider", zap.Error(err))
+		issuerLogger.Error("Could not configure DNS provider", slog.Any("error", err))
+		os.Exit(1)
 	}
 
 	certmagicConfig := &certmagic.Config{
@@ -99,12 +101,12 @@ func NewIssuerService(config *config.ServerConfig, userAgent string, logger *zap
 		renewalEvents: &renewalEvents,
 		client:        magic,
 		logger:        issuerLogger,
-		whitelist:     newWhitelist(config.Domains, logger.Named("whitelist")),
+		whitelist:     newWhitelist(config.Domains, logger.With("component", "whitelist")),
 	}
 
 	issuerLogger.Info("certificate issuer service configured",
-		zap.String("acme_directory", config.Directory),
-		zap.String("storage_path", config.Storage),
+		slog.String("acme_directory", config.Directory),
+		slog.String("storage_path", config.Storage),
 	)
 
 	return issuer
@@ -115,13 +117,13 @@ func (s IssuerService) IssueCert(ctx context.Context, req *api.IssueCertRequest)
 	// TODO: Validate auth in context
 	logClient(ctx, "IssueCert("+req.DnsName+")")
 
-	reqLog := s.logger.With(zap.String("dns_name", req.DnsName))
+	reqLog := s.logger.With(slog.String("dns_name", req.DnsName))
 
 	reqLog.Info("received certificate request")
 
 	err := s.whitelist.isDNSNameAllowed(req.DnsName)
 	if err != nil {
-		reqLog.Warn("dns name not allowed", zap.Error(err))
+		reqLog.Warn("dns name not allowed", slog.Any("error", err))
 		return nil, err
 	}
 
@@ -130,14 +132,14 @@ func (s IssuerService) IssueCert(ctx context.Context, req *api.IssueCertRequest)
 	err = s.client.ManageSync(ctx, []string{req.DnsName})
 
 	if err != nil {
-		reqLog.Warn("failed to obtain certificate", zap.Error(err))
+		reqLog.Warn("failed to obtain certificate", slog.Any("error", err))
 		return nil, err
 	}
 
 	cert, err := s.client.CacheManagedCertificate(ctx, req.DnsName)
 
 	if err != nil {
-		reqLog.Warn("could not obtain certificate from ACME", zap.Error(err))
+		reqLog.Warn("could not obtain certificate from ACME", slog.Any("error", err))
 		return nil, errors.New("could not obtain certificate from ACME")
 	}
 
@@ -145,7 +147,7 @@ func (s IssuerService) IssueCert(ctx context.Context, req *api.IssueCertRequest)
 	privateKey, err := pemEncodeKey(cert.PrivateKey)
 
 	if err != nil {
-		reqLog.Warn("could not decode private key", zap.Error(err))
+		reqLog.Warn("could not decode private key", slog.Any("error", err))
 		return nil, errors.New("could not decode private key")
 	}
 
@@ -153,7 +155,7 @@ func (s IssuerService) IssueCert(ctx context.Context, req *api.IssueCertRequest)
 	pemCert, err := pemEncodeCerts(cert.Certificate)
 
 	if err != nil {
-		reqLog.Warn("could not PEM encode certificates", zap.Error(err))
+		reqLog.Warn("could not PEM encode certificates", slog.Any("error", err))
 		return nil, errors.New("could not PEM encode certificates")
 	}
 
@@ -187,11 +189,11 @@ func (s IssuerService) OnCertificateRenewal(req *api.OnCertificateRenewalRequest
 				err := res.Send(&api.OnCertificateRenewalResponse{DnsName: event})
 
 				if err != nil {
-					s.logger.Warn("could not send renewal event to clients", zap.String("dns_name", name), zap.Error(err))
+					s.logger.Warn("could not send renewal event to clients", slog.String("dns_name", name), slog.Any("error", err))
 					return err
 				}
 
-				s.logger.Info("notified clients that certificate has been renewed", zap.String("dns_name", name))
+				s.logger.Info("notified clients that certificate has been renewed", slog.String("dns_name", name))
 			}
 		}
 	}
@@ -244,7 +246,7 @@ func logClient(ctx context.Context, operation string) {
 	peerInfo, pOK := peer.FromContext(ctx)
 
 	if mdOK && pOK {
-		log.Infof("Call from %s - %s: %s", peerInfo.Addr, md["user-agent"], operation)
+		slog.InfoContext(ctx, "client call", "peer", peerInfo.Addr.String(), "user_agent", md["user-agent"], "operation", operation)
 	}
 }
 

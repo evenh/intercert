@@ -1,16 +1,16 @@
 package cmd
 
 import (
+	"log/slog"
 	"os"
 
-	"github.com/go-acme/lego/v4/log"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
 
 // PrintErrorAndExit logs a fatal error and exits the process with return code 1
 func PrintErrorAndExit(err error) {
-	log.Fatal(err)
+	slog.Error("command failed", "error", err)
 	os.Exit(1)
 }
 

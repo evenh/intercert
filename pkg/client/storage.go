@@ -2,6 +2,7 @@ package client
 
 import (
 	"errors"
+	"log/slog"
 	"os"
 	"path"
 	"sort"
@@ -9,7 +10,6 @@ import (
 	"strings"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
-	"go.uber.org/zap"
 )
 
 const (
@@ -20,16 +20,17 @@ const (
 // CertStorage represents where the certificates is stored at the client side
 type CertStorage struct {
 	storageDirectory string
-	log              *zap.Logger
+	log              *slog.Logger
 }
 
 // NewCertStorage constructs an instance of the CertStorage struct, with validation
-func NewCertStorage(storageDirectory string, logger *zap.Logger) *CertStorage {
+func NewCertStorage(storageDirectory string, logger *slog.Logger) *CertStorage {
 	if _, err := os.Stat(storageDirectory); os.IsNotExist(err) {
 		err = os.MkdirAll(storageDirectory, 0777)
 
 		if err != nil {
-			logger.Fatal("could not create directory for certs: %v", zap.Error(err))
+			logger.Error("could not create directory for certs", slog.Any("error", err))
+			os.Exit(1)
 		}
 	}
 
@@ -63,7 +64,7 @@ func (c *CertStorage) Store(domain string, response *api.IssueCertResponse) erro
 		keyFile:  response.PrivateKey,
 	}
 
-	clog := c.log.With(zap.String("dns_name", domain), zap.String("location", certFile), zap.String("key", keyFile))
+	clog := c.log.With(slog.String("dns_name", domain), slog.String("location", certFile), slog.String("key", keyFile))
 
 	clog.Info("attempting to write cert data")
 

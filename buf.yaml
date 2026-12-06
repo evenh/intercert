@@ -7,5 +7,3 @@ lint:
 breaking:
   use:
     - FILE
-deps:
-  - buf.build/protocolbuffers/wellknowntypes:v29.3
