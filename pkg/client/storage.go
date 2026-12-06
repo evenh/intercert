@@ -23,15 +23,12 @@ type CertStorage struct {
 	mu               sync.RWMutex
 }
 
-// NewCertStorage constructs an instance of the CertStorage struct, with validation.
-func NewCertStorage(storageDirectory string, logger *slog.Logger) *CertStorage {
-	if _, err := os.Stat(storageDirectory); os.IsNotExist(err) {
-		if err := os.MkdirAll(storageDirectory, 0777); err != nil {
-			logger.Error("could not create directory for certs", "error", err)
-			os.Exit(1)
-		}
+// NewCertStorage opens or creates the client's certificate directory.
+func NewCertStorage(storageDirectory string, logger *slog.Logger) (*CertStorage, error) {
+	if err := os.MkdirAll(storageDirectory, 0o777); err != nil {
+		return nil, fmt.Errorf("create certificate directory: %w", err)
 	}
-	return &CertStorage{storageDirectory: storageDirectory, log: logger}
+	return &CertStorage{storageDirectory: storageDirectory, log: logger}, nil
 }
 
 // LocallyStoredDomains lists domains with a readable certificate and matching key.

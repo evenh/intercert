@@ -17,12 +17,12 @@ func TestWorkerContinuesAfterExhaustingRetries(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		jobs := make(chan certReq, 1)
-		jobs <- NewCertReq("first.example.com", false)
+		jobs <- certReq{DNSName: "first.example.com"}
 		calls := make(chan issueCall)
 		go runCertWorker(ctx, jobs, &failingIssuer{calls: calls}, nil, slog.New(slog.DiscardHandler))
 
 		first := <-calls
-		jobs <- NewCertReq("next.example.com", false)
+		jobs <- certReq{DNSName: "next.example.com"}
 		previous := first.at
 		for delay := issueRetryDelay; delay < issueRetryDelay<<(maxAttempts-1); delay *= 2 {
 			call := <-calls
@@ -42,7 +42,7 @@ func TestWorkerCancelsDuringRetryBackoff(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		jobs := make(chan certReq, 1)
-		jobs <- NewCertReq("example.com", false)
+		jobs <- certReq{DNSName: "example.com"}
 		calls := make(chan issueCall)
 		done := make(chan struct{})
 		go func() {

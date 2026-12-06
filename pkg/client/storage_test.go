@@ -18,7 +18,7 @@ import (
 )
 
 func TestCertificateNeedsRefreshBeforeExpiry(t *testing.T) {
-	storage := NewCertStorage(t.TempDir(), slog.New(slog.DiscardHandler))
+	storage := newTestStorage(t, t.TempDir())
 	const domain = "example.com"
 	now := time.Now()
 	if !storage.certificateNeedsRefresh(domain, now) {
@@ -37,7 +37,7 @@ func TestCertificateNeedsRefreshBeforeExpiry(t *testing.T) {
 }
 
 func TestCertificateReconciliationRejectsIncompletePairs(t *testing.T) {
-	storage := NewCertStorage(t.TempDir(), slog.New(slog.DiscardHandler))
+	storage := newTestStorage(t, t.TempDir())
 	now := time.Now()
 	const domain = "example.com"
 	pair := testCertificate(t, domain, now, now.Add(48*time.Hour))
@@ -71,7 +71,7 @@ func TestCertificateReconciliationRejectsIncompletePairs(t *testing.T) {
 
 func TestStoreKeepsInstalledCertificateOnFailure(t *testing.T) {
 	directory := t.TempDir()
-	storage := NewCertStorage(directory, slog.New(slog.DiscardHandler))
+	storage := newTestStorage(t, directory)
 	now := time.Now()
 	const domain = "example.com"
 	original := testCertificate(t, domain, now, now.Add(48*time.Hour))
@@ -105,6 +105,15 @@ func TestStoreKeepsInstalledCertificateOnFailure(t *testing.T) {
 	if leftovers, err := filepath.Glob(filepath.Join(directory, ".intercert-*")); err != nil || len(leftovers) != 0 {
 		t.Fatalf("temporary files = %v, err = %v", leftovers, err)
 	}
+}
+
+func newTestStorage(t *testing.T, directory string) *CertStorage {
+	t.Helper()
+	storage, err := NewCertStorage(directory, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return storage
 }
 
 func testCertificate(t *testing.T, domain string, now, expires time.Time) *api.IssueCertResponse {

@@ -14,28 +14,9 @@ const (
 	issueRetryDelay = time.Second
 )
 
-// jobQueue holds all active jobs.
-var jobQueue = make(chan certReq, 10)
-
 type certReq struct {
 	DNSName string
 	Renewal bool
-}
-
-// NewCertReq constructs a certificate request.
-func NewCertReq(dnsName string, renewal bool) certReq {
-	return certReq{DNSName: dnsName, Renewal: renewal}
-}
-
-// Submit adds a job to the queue for processing.
-func (r certReq) Submit() {
-	logger.With("subsystem", "queue").Info("submitting job", "dns_name", r.DNSName, "renewal", r.Renewal)
-	jobQueue <- r
-}
-
-// CertWorker processes the shared certificate queue.
-func CertWorker(id int, client api.CertificateIssuerServiceClient, storage *CertStorage, logger *slog.Logger) {
-	runCertWorker(context.Background(), jobQueue, client, storage, logger.With("worker_id", id))
 }
 
 func runCertWorker(ctx context.Context, jobs <-chan certReq, client api.CertificateIssuerServiceClient, storage *CertStorage, log *slog.Logger) {
