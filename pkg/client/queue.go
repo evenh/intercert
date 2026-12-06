@@ -19,7 +19,13 @@ type certReq struct {
 	Renewal bool
 }
 
-func runCertWorker(ctx context.Context, jobs <-chan certReq, client api.CertificateIssuerServiceClient, storage *CertStorage, log *slog.Logger) {
+func runCertWorker(
+	ctx context.Context,
+	jobs <-chan certReq,
+	client api.CertificateIssuerServiceClient,
+	storage *CertStorage,
+	log *slog.Logger,
+) {
 	for ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
@@ -33,7 +39,13 @@ func runCertWorker(ctx context.Context, jobs <-chan certReq, client api.Certific
 	}
 }
 
-func processCertRequest(ctx context.Context, job certReq, client api.CertificateIssuerServiceClient, storage *CertStorage, log *slog.Logger) {
+func processCertRequest(
+	ctx context.Context,
+	job certReq,
+	client api.CertificateIssuerServiceClient,
+	storage *CertStorage,
+	log *slog.Logger,
+) {
 	request := &api.IssueCertRequest{DnsName: job.DNSName}
 	delay := issueRetryDelay
 	for attempt := 1; attempt <= maxAttempts && ctx.Err() == nil; attempt++ {
@@ -41,8 +53,8 @@ func processCertRequest(ctx context.Context, job certReq, client api.Certificate
 		response, err := client.IssueCert(attemptCtx, request)
 		cancel()
 		if err == nil {
-			if err := storage.Store(job.DNSName, response); err != nil {
-				log.Warn("could not write certificate data", "error", err)
+			if storeErr := storage.Store(job.DNSName, response); storeErr != nil {
+				log.WarnContext(ctx, "could not write certificate data", "error", storeErr)
 			}
 			return
 		}
@@ -50,10 +62,10 @@ func processCertRequest(ctx context.Context, job certReq, client api.Certificate
 			return
 		}
 		if attempt == maxAttempts {
-			log.Warn("certificate request exhausted its retries", "attempts", attempt, "error", err)
+			log.WarnContext(ctx, "certificate request exhausted its retries", "attempts", attempt, "error", err)
 			return
 		}
-		log.Warn("certificate request failed, retrying", "attempt", attempt, "delay", delay, "error", err)
+		log.WarnContext(ctx, "certificate request failed, retrying", "attempt", attempt, "delay", delay, "error", err)
 		if !waitForRetry(ctx, delay) {
 			return
 		}

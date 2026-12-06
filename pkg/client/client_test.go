@@ -8,11 +8,13 @@ import (
 	"testing/synctest"
 	"time"
 
-	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 	"google.golang.org/grpc"
+
+	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 )
 
 func TestClientWaitsForActiveRPCsDuringShutdown(t *testing.T) {
+	t.Parallel()
 	storage := newTestStorage(t, t.TempDir())
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
@@ -44,6 +46,7 @@ func TestClientWaitsForActiveRPCsDuringShutdown(t *testing.T) {
 }
 
 func TestPingHasDeadline(t *testing.T) {
+	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
 		if err := pingServer(t.Context(), &shutdownTestClient{}); !errors.Is(err, context.DeadlineExceeded) {
@@ -57,30 +60,44 @@ func TestPingHasDeadline(t *testing.T) {
 
 type shutdownTestClient struct {
 	api.CertificateIssuerServiceClient
+
 	issueStarted  chan struct{}
 	issueStopped  chan struct{}
 	streamStarted chan struct{}
 	streamStopped chan struct{}
 }
 
-func (c *shutdownTestClient) IssueCert(ctx context.Context, _ *api.IssueCertRequest, _ ...grpc.CallOption) (*api.IssueCertResponse, error) {
+func (c *shutdownTestClient) IssueCert(
+	ctx context.Context,
+	_ *api.IssueCertRequest,
+	_ ...grpc.CallOption,
+) (*api.IssueCertResponse, error) {
 	close(c.issueStarted)
 	<-ctx.Done()
 	close(c.issueStopped)
 	return nil, ctx.Err()
 }
 
-func (c *shutdownTestClient) OnCertificateRenewal(ctx context.Context, _ *api.OnCertificateRenewalRequest, _ ...grpc.CallOption) (api.CertificateIssuerService_OnCertificateRenewalClient, error) {
+func (c *shutdownTestClient) OnCertificateRenewal(
+	ctx context.Context,
+	_ *api.OnCertificateRenewalRequest,
+	_ ...grpc.CallOption,
+) (api.CertificateIssuerService_OnCertificateRenewalClient, error) {
 	return &shutdownTestStream{ctx: ctx, started: c.streamStarted, stopped: c.streamStopped}, nil
 }
 
-func (c *shutdownTestClient) Ping(ctx context.Context, _ *api.PingRequest, _ ...grpc.CallOption) (*api.PingResponse, error) {
+func (c *shutdownTestClient) Ping(
+	ctx context.Context,
+	_ *api.PingRequest,
+	_ ...grpc.CallOption,
+) (*api.PingResponse, error) {
 	<-ctx.Done()
 	return nil, ctx.Err()
 }
 
 type shutdownTestStream struct {
 	api.CertificateIssuerService_OnCertificateRenewalClient
+
 	ctx     context.Context
 	started chan struct{}
 	stopped chan struct{}

@@ -3,22 +3,25 @@ package cmd
 import (
 	"errors"
 	"fmt"
+	"log/slog"
+	"os"
 	"runtime"
 
-	"github.com/evenh/intercert/pkg/logging"
 	"github.com/mitchellh/go-homedir"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
+
+	"github.com/evenh/intercert/pkg/logging"
 )
 
 var (
-	logger = logging.ConfigureLogging(true) // TODO: Make configurable
+	logger = newDefaultLogger() // TODO: Make configurable.
 
-	// DefaultIntercertDir is the directory for where to store all data related to intercert
+	// DefaultIntercertDir is the directory for where to store all data related to intercert.
 	DefaultIntercertDir = constructDir()
-	// Version is the human readable version of intercert
+	// Version is the human readable version of intercert.
 	Version string
-	// Commit is the git commit used to build this version
+	// Commit is the git commit used to build this version.
 	Commit string
 )
 
@@ -50,7 +53,7 @@ func initConfig() {
 	}
 }
 
-// Execute the cmd chain
+// Execute the cmd chain.
 func Execute(version string, commit string) {
 	Version = version
 	Commit = commit
@@ -70,7 +73,13 @@ func constructDir() string {
 	return home + "/.intercert"
 }
 
-// UserAgent returns a formatted user agent (UA) string
+func newDefaultLogger() *slog.Logger {
+	l := logging.NewLogger(os.Stdout, true)
+	slog.SetDefault(l) // also routes the standard log package through slog
+	return l
+}
+
+// UserAgent returns a formatted user agent (UA) string.
 func UserAgent() string {
 	return fmt.Sprintf("intercert v%s (%s); %s-%s", Version, Commit, runtime.GOOS, runtime.GOARCH)
 }

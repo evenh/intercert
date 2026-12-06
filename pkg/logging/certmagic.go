@@ -43,11 +43,14 @@ func (c *slogCore) Write(entry zapcore.Entry, fields []zapcore.Field) error {
 
 func (c *slogCore) Sync() error { return nil }
 
+// slogLevelStep is the distance between adjacent slog levels (Debug -4, Info 0, Warn 4).
+const slogLevelStep = 4
+
 func slogLevel(level zapcore.Level) slog.Level {
 	if level >= zapcore.ErrorLevel {
 		return slog.LevelError
 	}
-	return slog.Level(level) * 4
+	return slog.Level(level) * slogLevelStep
 }
 
 func slogAttrs(fields []zapcore.Field) []slog.Attr {

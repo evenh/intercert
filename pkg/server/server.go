@@ -1,36 +1,60 @@
 package server
 
 import (
+	"context"
+	"fmt"
 	"log/slog"
 	"net"
-	"os"
 	"strconv"
+	"time"
+
+	"google.golang.org/grpc"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 	"github.com/evenh/intercert/pkg/config"
-	"google.golang.org/grpc"
 )
 
-// StartServer spawns a server instance given a server config
-func StartServer(config *config.ServerConfig, userAgent string, logger *slog.Logger) {
-	s := grpc.NewServer()
+// shutdownTimeout bounds GracefulStop: renewal streams stay open until the client leaves.
+const shutdownTimeout = 20 * time.Second
 
-	issuerService := NewIssuerService(config, userAgent, logger)
+// Run serves the issuer API until ctx is canceled, then stops gracefully.
+func Run(ctx context.Context, config *config.ServerConfig, userAgent string, logger *slog.Logger) error {
+	issuerService, err := NewIssuerService(config, userAgent, logger)
+	if err != nil {
+		return err
+	}
 	defer issuerService.cache.Stop()
 
-	api.RegisterCertificateIssuerServiceServer(s, issuerService)
-
-	ln, err := net.Listen("tcp", "0.0.0.0:"+strconv.Itoa(config.Port))
-
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx, "tcp", net.JoinHostPort("0.0.0.0", strconv.Itoa(config.Port)))
 	if err != nil {
-		logger.Error("could not listen", "error", err)
-		os.Exit(1)
+		return fmt.Errorf("listen on port %d: %w", config.Port, err)
 	}
 
-	logger.Info("listening", "port", config.Port)
+	s := grpc.NewServer()
+	api.RegisterCertificateIssuerServiceServer(s, issuerService)
+	logger.InfoContext(ctx, "listening", "port", config.Port)
+	return serve(ctx, s, ln, shutdownTimeout)
+}
 
-	if err := s.Serve(ln); err != nil {
-		logger.Error("failed to serve", "error", err)
-		os.Exit(1)
+// serve runs s on ln until ctx is canceled or Serve fails. On shutdown it lets in-flight calls
+// finish for up to timeout, then closes the remaining connections.
+func serve(ctx context.Context, s *grpc.Server, ln net.Listener, timeout time.Duration) error {
+	ctx, cancel := context.WithCancel(ctx)
+	stopped := make(chan struct{})
+	go func() {
+		defer close(stopped)
+		<-ctx.Done()
+		force := time.AfterFunc(timeout, s.Stop)
+		defer force.Stop()
+		s.GracefulStop()
+	}()
+
+	err := s.Serve(ln)
+	cancel()
+	<-stopped
+	if err != nil {
+		return fmt.Errorf("serve: %w", err)
 	}
+	return nil
 }

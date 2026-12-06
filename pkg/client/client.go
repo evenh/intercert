@@ -9,11 +9,12 @@ import (
 	"sync"
 	"time"
 
-	api "github.com/evenh/intercert/pkg/api/v1alpha1"
-	"github.com/evenh/intercert/pkg/config"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/credentials/insecure"
+
+	api "github.com/evenh/intercert/pkg/api/v1alpha1"
+	"github.com/evenh/intercert/pkg/config"
 )
 
 const (
@@ -29,7 +30,7 @@ func StartClient(ctx context.Context, config *config.ClientConfig, userAgent str
 		return fmt.Errorf("invalid client configuration: %w", err)
 	}
 	addr := config.GetDialAddr()
-	logger.Info("configuring connection to server for gRPC operations", "address", addr)
+	logger.InfoContext(ctx, "configuring connection to server for gRPC operations", "address", addr)
 	conn, err := grpc.NewClient(addr,
 		grpc.WithConnectParams(grpc.ConnectParams{Backoff: backoff.DefaultConfig}),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
@@ -41,7 +42,7 @@ func StartClient(ctx context.Context, config *config.ClientConfig, userAgent str
 	defer conn.Close()
 
 	client := api.NewCertificateIssuerServiceClient(conn)
-	if err := pingServer(ctx, client); err != nil {
+	if err = pingServer(ctx, client); err != nil {
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -51,7 +52,7 @@ func StartClient(ctx context.Context, config *config.ClientConfig, userAgent str
 	if err != nil {
 		return err
 	}
-	logger.Info("client running", "address", addr)
+	logger.InfoContext(ctx, "client running", "address", addr)
 	runClient(ctx, client, storage, config.Domains, logger)
 	return nil
 }
@@ -66,7 +67,13 @@ func validateConfig(c *config.ClientConfig) error {
 	return nil
 }
 
-func runClient(ctx context.Context, client api.CertificateIssuerServiceClient, storage *CertStorage, domains []string, logger *slog.Logger) {
+func runClient(
+	ctx context.Context,
+	client api.CertificateIssuerServiceClient,
+	storage *CertStorage,
+	domains []string,
+	logger *slog.Logger,
+) {
 	jobs := make(chan certReq, certificateQueueSize)
 	var workers sync.WaitGroup
 	for id := range runtime.NumCPU() {
@@ -85,7 +92,7 @@ func runClient(ctx context.Context, client api.CertificateIssuerServiceClient, s
 	workers.Go(func() {
 		runPeriodically(ctx, pingInterval, func() {
 			if err := pingServer(ctx, client); err != nil && ctx.Err() == nil {
-				logger.Warn("could not ping intercert host", "error", err)
+				logger.WarnContext(ctx, "could not ping intercert host", "error", err)
 			}
 		})
 	})

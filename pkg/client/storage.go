@@ -25,7 +25,7 @@ type CertStorage struct {
 
 // NewCertStorage opens or creates the client's certificate directory.
 func NewCertStorage(storageDirectory string, logger *slog.Logger) (*CertStorage, error) {
-	if err := os.MkdirAll(storageDirectory, 0o777); err != nil {
+	if err := os.MkdirAll(storageDirectory, 0o750); err != nil {
 		return nil, fmt.Errorf("create certificate directory: %w", err)
 	}
 	return &CertStorage{storageDirectory: storageDirectory, log: logger}, nil
@@ -42,7 +42,7 @@ func (c *CertStorage) LocallyStoredDomains() ([]string, error) {
 	var domains []string
 	for _, file := range files {
 		if name, ok := strings.CutSuffix(file.Name(), ".cer"); ok && !file.IsDir() {
-			if _, err := c.loadCertificate(name); err == nil {
+			if _, loadErr := c.loadCertificate(name); loadErr == nil {
 				domains = append(domains, name)
 			}
 		}
@@ -67,7 +67,7 @@ func (c *CertStorage) loadCertificate(domain string) (*x509.Certificate, error) 
 	if err != nil {
 		return nil, err
 	}
-	if err := pair.Leaf.VerifyHostname(domain); err != nil {
+	if err = pair.Leaf.VerifyHostname(domain); err != nil {
 		return nil, err
 	}
 	return pair.Leaf, nil
@@ -83,7 +83,7 @@ func (c *CertStorage) Store(domain string, response *api.IssueCertResponse) erro
 	if err != nil {
 		return fmt.Errorf("invalid certificate pair for %q: %w", domain, err)
 	}
-	if err := pair.Leaf.VerifyHostname(domain); err != nil {
+	if err = pair.Leaf.VerifyHostname(domain); err != nil {
 		return fmt.Errorf("certificate does not match %q: %w", domain, err)
 	}
 	if now := time.Now(); now.Before(pair.Leaf.NotBefore) || !now.Before(pair.Leaf.NotAfter) {
@@ -119,16 +119,16 @@ func (c *CertStorage) Store(domain string, response *api.IssueCertResponse) erro
 	} else if !errors.Is(err, os.ErrNotExist) {
 		return fmt.Errorf("read installed certificate: %w", err)
 	}
-	if err := os.Rename(stagedCert, certFile); err != nil {
+	if err = os.Rename(stagedCert, certFile); err != nil {
 		return fmt.Errorf("publish certificate: %w", err)
 	}
-	if err := os.Rename(stagedKey, keyFile); err != nil {
+	if err = os.Rename(stagedKey, keyFile); err != nil {
 		publishErr := fmt.Errorf("publish private key: %w", err)
 		if backup == "" {
 			return errors.Join(publishErr, os.Remove(certFile))
 		}
-		if err := os.Rename(backup, certFile); err != nil {
-			rollbackErr := fmt.Errorf("restore certificate from %q: %w", backup, err)
+		if restoreErr := os.Rename(backup, certFile); restoreErr != nil {
+			rollbackErr := fmt.Errorf("restore certificate from %q: %w", backup, restoreErr)
 			backup = ""
 			return errors.Join(publishErr, rollbackErr)
 		}
@@ -147,14 +147,14 @@ func (c *CertStorage) stageFile(contents string) (string, error) {
 	if writeErr == nil {
 		writeErr = file.Sync()
 	}
-	if err := errors.Join(writeErr, file.Close()); err != nil {
+	if err = errors.Join(writeErr, file.Close()); err != nil {
 		_ = os.Remove(file.Name())
 		return "", err
 	}
 	return file.Name(), nil
 }
 
-func (c *CertStorage) paths(domain string) (certFile, keyFile string, err error) {
+func (c *CertStorage) paths(domain string) (string, string, error) {
 	name := strings.ToLower(domain)
 	if name == "" || strings.ContainsAny(name, "/\\:\x00") || !filepath.IsLocal(name+".cer") {
 		return "", "", fmt.Errorf("invalid certificate file name %q", domain)

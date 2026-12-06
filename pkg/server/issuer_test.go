@@ -12,25 +12,29 @@ import (
 	"time"
 
 	"github.com/caddyserver/certmagic"
+
 	"github.com/evenh/intercert/pkg/config"
 )
 
 func TestCertificateMaintenanceReloadsRenewedCertificate(t *testing.T) {
 	t.Setenv("DO_AUTH_TOKEN", "unused")
-	issuer := NewIssuerService(&config.ServerConfig{
+	issuer, err := NewIssuerService(&config.ServerConfig{
 		DNSProvider: "digitalocean", Storage: t.TempDir(), ExpiryCheckAt: time.Hour,
 	}, "test", slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(issuer.cache.Stop)
 	issuer.client.DisableARI = true
 
 	const name = "example.com"
 	storeManagedCertificate(t, issuer.client, name, 1, time.Now().Add(time.Hour))
-	if _, err := issuer.client.CacheManagedCertificate(t.Context(), name); err != nil {
+	if _, err = issuer.client.CacheManagedCertificate(t.Context(), name); err != nil {
 		t.Fatal(err)
 	}
 	storeManagedCertificate(t, issuer.client, name, 2, time.Now().Add(30*24*time.Hour))
 
-	if err := issuer.cache.RenewManagedCertificates(t.Context()); err != nil {
+	if err = issuer.cache.RenewManagedCertificates(t.Context()); err != nil {
 		t.Fatal(err)
 	}
 	cached := issuer.cache.AllMatchingCertificates(name)
@@ -41,9 +45,12 @@ func TestCertificateMaintenanceReloadsRenewedCertificate(t *testing.T) {
 
 func TestDNSChallengeTTL(t *testing.T) {
 	t.Setenv("DO_AUTH_TOKEN", "unused")
-	issuer := NewIssuerService(&config.ServerConfig{
+	issuer, err := NewIssuerService(&config.ServerConfig{
 		DNSProvider: "digitalocean", Storage: t.TempDir(),
 	}, "test", slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
 	t.Cleanup(issuer.cache.Stop)
 
 	acmeIssuer := issuer.client.Issuers[0].(*certmagic.ACMEIssuer)
@@ -77,7 +84,7 @@ func storeManagedCertificate(t *testing.T, cfg *certmagic.Config, name string, s
 		certmagic.StorageKeys.SitePrivateKey(issuerKey, name): pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: privateKey}),
 		certmagic.StorageKeys.SiteMeta(issuerKey, name):       []byte(`{}`),
 	} {
-		if err := cfg.Storage.Store(t.Context(), path, contents); err != nil {
+		if err = cfg.Storage.Store(t.Context(), path, contents); err != nil {
 			t.Fatal(err)
 		}
 	}

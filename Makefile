@@ -1,6 +1,6 @@
 COMMIT := $(shell git rev-parse --short HEAD)
 
-all: clean deps proto test build
+all: clean deps proto lint test build
 
 deps:
 	go mod download
@@ -16,7 +16,10 @@ proto:
 	buf generate
 
 test:
-	go test -v github.com/evenh/intercert/...
+	go test -race github.com/evenh/intercert/...
+
+lint:
+	golangci-lint run ./...
 
 clean:
 	rm -rf ./dist
@@ -27,5 +30,6 @@ clean:
 	deps \
 	build \
 	proto \
+	lint \
 	test \
 	clean

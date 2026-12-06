@@ -17,7 +17,12 @@ func TestCertMagicLogger(t *testing.T) {
 	parent := CertMagicLogger(logger).Named("certmagic")
 	child := parent.With(zap.String("dns_name", "example.com"))
 	child.Debug("filtered")
-	child.Warn("issuance failed", zap.Error(errors.New("unavailable")), zap.Strings("names", []string{"example.com"}), zap.Int("attempts", 2))
+	child.Warn(
+		"issuance failed",
+		zap.Error(errors.New("unavailable")),
+		zap.Strings("names", []string{"example.com"}),
+		zap.Int("attempts", 2),
+	)
 	parent.Info("parent")
 
 	decoder := json.NewDecoder(&output)

@@ -3,55 +3,44 @@ package server
 import (
 	"log/slog"
 	"testing"
-
-	"github.com/stretchr/testify/assert"
 )
 
-func TestSimpleCase(t *testing.T) {
-	w := newWhitelist([]string{"github.com", "evenh.net"}, slog.New(slog.DiscardHandler))
-
-	err := w.isDNSNameAllowed("evenh.net")
-	assert.NoError(t, err)
-
-	err = w.isDNSNameAllowed("foo.evenh.net")
-	assert.NoError(t, err)
-
-	err = w.isDNSNameAllowed("bar.foo.evenh.net")
-	assert.NoError(t, err)
-
-	err = w.isDNSNameAllowed("*.evenh.net")
-	assert.NoError(t, err)
-
-	err = w.isDNSNameAllowed("github.com")
-	assert.NoError(t, err)
-}
-
-func TestEmptyDomainList(t *testing.T) {
-	w := newWhitelist(nil, slog.New(slog.DiscardHandler))
-
-	err := w.isDNSNameAllowed("google.com")
-
-	assert.NoError(t, err, "any domain should be allowed, including google.com")
-}
-
-func TestInvalidTopLevel(t *testing.T) {
-	w := newWhitelist([]string{"irrelevant"}, slog.New(slog.DiscardHandler))
-
-	err := w.isDNSNameAllowed("bar")
-
-	assert.Error(t, err, "bar is not a valid top level domain")
-	assert.EqualError(t, err, "could not check whether bar is allowed")
-}
-
-func TestNoMatchInWhitelist(t *testing.T) {
-	w := newWhitelist([]string{"github.com", "evenh.net"}, slog.New(slog.DiscardHandler))
-
-	err := w.isDNSNameAllowed("foo.com")
-	assert.Error(t, err)
-
-	err = w.isDNSNameAllowed("foo.bar.net")
-	assert.Error(t, err)
-
-	err = w.isDNSNameAllowed("google.com")
-	assert.Error(t, err)
+func TestWhitelist(t *testing.T) {
+	t.Parallel()
+	for _, tc := range []struct {
+		name    string
+		domains []string
+		dnsName string
+		wantErr string // empty means allowed
+	}{
+		{name: "base domain", domains: []string{"github.com", "evenh.net"}, dnsName: "evenh.net"},
+		{name: "subdomain", domains: []string{"github.com", "evenh.net"}, dnsName: "foo.evenh.net"},
+		{name: "nested subdomain", domains: []string{"github.com", "evenh.net"}, dnsName: "bar.foo.evenh.net"},
+		{name: "wildcard", domains: []string{"github.com", "evenh.net"}, dnsName: "*.evenh.net"},
+		{name: "second entry", domains: []string{"github.com", "evenh.net"}, dnsName: "github.com"},
+		{name: "empty list allows all", domains: nil, dnsName: "google.com"},
+		{
+			name: "invalid top level", domains: []string{"irrelevant"}, dnsName: "bar",
+			wantErr: "could not check whether bar is allowed",
+		},
+		{
+			name: "no match", domains: []string{"github.com", "evenh.net"}, dnsName: "foo.com",
+			wantErr: "foo.com did not match any entries in the whitelist",
+		},
+		{
+			name: "no match nested", domains: []string{"github.com", "evenh.net"}, dnsName: "foo.bar.net",
+			wantErr: "bar.net did not match any entries in the whitelist",
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+			err := newWhitelist(tc.domains, slog.New(slog.DiscardHandler)).isDNSNameAllowed(tc.dnsName)
+			switch {
+			case tc.wantErr == "" && err != nil:
+				t.Fatalf("isDNSNameAllowed(%q) = %v, want allowed", tc.dnsName, err)
+			case tc.wantErr != "" && (err == nil || err.Error() != tc.wantErr):
+				t.Fatalf("isDNSNameAllowed(%q) = %v, want %q", tc.dnsName, err, tc.wantErr)
+			}
+		})
+	}
 }

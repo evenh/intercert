@@ -22,14 +22,20 @@ func pingServer(ctx context.Context, client api.CertificateIssuerServiceClient) 
 	return err
 }
 
-func watchRenewals(ctx context.Context, domains []string, client api.CertificateIssuerServiceClient, jobs chan<- certReq, log *slog.Logger) {
+func watchRenewals(
+	ctx context.Context,
+	domains []string,
+	client api.CertificateIssuerServiceClient,
+	jobs chan<- certReq,
+	log *slog.Logger,
+) {
 	for ctx.Err() == nil {
 		err := receiveRenewals(ctx, domains, client, jobs, log)
 		if ctx.Err() != nil {
 			return
 		}
 		if err != nil && !errors.Is(err, io.EOF) {
-			log.Warn("certificate renewal stream failed", "error", err)
+			log.WarnContext(ctx, "certificate renewal stream failed", "error", err)
 		}
 		if !waitForRetry(ctx, renewalReconnectDelay) {
 			return
@@ -37,18 +43,24 @@ func watchRenewals(ctx context.Context, domains []string, client api.Certificate
 	}
 }
 
-func receiveRenewals(ctx context.Context, domains []string, client api.CertificateIssuerServiceClient, jobs chan<- certReq, log *slog.Logger) error {
+func receiveRenewals(
+	ctx context.Context,
+	domains []string,
+	client api.CertificateIssuerServiceClient,
+	jobs chan<- certReq,
+	log *slog.Logger,
+) error {
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stream, err := client.OnCertificateRenewal(ctx, &api.OnCertificateRenewalRequest{DnsNames: domains})
 	if err != nil {
 		return err
 	}
-	log.Info("listening for certificate renewal events")
+	log.InfoContext(ctx, "listening for certificate renewal events")
 	for {
-		event, err := stream.Recv()
-		if err != nil {
-			return err
+		event, recvErr := stream.Recv()
+		if recvErr != nil {
+			return recvErr
 		}
 		select {
 		case jobs <- certReq{DNSName: event.GetDnsName(), Renewal: true}:
