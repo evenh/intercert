@@ -16,6 +16,7 @@ func StartServer(config *config.ServerConfig, userAgent string, logger *slog.Log
 	s := grpc.NewServer()
 
 	issuerService := NewIssuerService(config, userAgent, logger)
+	defer issuerService.cache.Stop()
 
 	api.RegisterCertificateIssuerServiceServer(s, issuerService)
 
