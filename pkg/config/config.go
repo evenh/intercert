@@ -33,6 +33,17 @@ type ServerConfig struct {
 	// makes a CA and keeps it in the database.
 	IdentityCACertFile string
 	IdentityCAKeyFile  string
+	// EnrollmentKeys are the enrollment keys that approve a new machine at once.
+	EnrollmentKeys []EnrollmentKey
+	// IdentityLifetime is the lifetime of an identity certificate. The client renews it at 2/3.
+	IdentityLifetime time.Duration
+}
+
+// EnrollmentKey is a named, reusable enrollment key. The configuration holds only its hash.
+type EnrollmentKey struct {
+	Name    string
+	SHA256  string    // Hex SHA-256 of the key, from "intercert keygen".
+	Expires time.Time // The zero time means that the key does not expire.
 }
 
 // ClientConfig is the configuration of a client.
@@ -41,6 +52,8 @@ type ClientConfig struct {
 	Port     int      // gRPC port of the server.
 	Storage  string   // Directory for the data that the client keeps.
 	Domains  []string // DNS names to get certificates for.
+	// EnrollmentKeyFile holds the enrollment key. The client reads it only to enroll.
+	EnrollmentKeyFile string
 	// ServerCAFile holds the CA certificates that the client trusts for the server certificate.
 	// If it is empty, the client uses the system roots.
 	ServerCAFile string

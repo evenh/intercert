@@ -1,0 +1,171 @@
+package client
+
+import (
+	"context"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"strings"
+	"time"
+
+	"google.golang.org/grpc/metadata"
+
+	api "github.com/evenh/intercert/pkg/api/v1alpha1"
+	"github.com/evenh/intercert/pkg/config"
+)
+
+const (
+	// rpcTimeout is the deadline of each enrollment call.
+	rpcTimeout = 30 * time.Second
+	// enrollPollFirst and enrollPollLongest limit the time between two calls of GetEnrollment while
+	// the machine is pending.
+	enrollPollFirst   = 5 * time.Second
+	enrollPollLongest = 5 * time.Minute
+	// identityRetryInterval is the time before the client tries to renew its identity again.
+	identityRetryInterval = time.Hour
+)
+
+// Enroll makes sure that the machine has a valid identity. If it has none, Enroll sends an
+// enrollment and waits until the server approves the machine. A second call does nothing.
+func Enroll(ctx context.Context, config *config.ClientConfig, userAgent string, logger *slog.Logger) error {
+	if config.Hostname == "" {
+		return errors.New("the server hostname is empty")
+	}
+	id, err := loadIdentity(config.IdentityDir())
+	if err != nil {
+		return err
+	}
+	return ensureIdentity(ctx, config, id, userAgent, logger)
+}
+
+func ensureIdentity(
+	ctx context.Context,
+	config *config.ClientConfig,
+	id *machineIdentity,
+	userAgent string,
+	logger *slog.Logger,
+) error {
+	if id.valid(time.Now()) {
+		logger.InfoContext(ctx, "the machine has a valid identity",
+			"machine_id", id.id, "not_after", id.cert.Load().Leaf.NotAfter)
+		return nil
+	}
+	enrollmentKey, err := readEnrollmentKey(config.EnrollmentKeyFile)
+	if err != nil {
+		return err
+	}
+	hostname, err := os.Hostname()
+	if err != nil {
+		return fmt.Errorf("read the hostname: %w", err)
+	}
+	conn, err := dial(config, id, userAgent)
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
+	return enroll(ctx, api.NewEnrollmentServiceClient(conn), id, hostname, enrollmentKey, logger)
+}
+
+// readEnrollmentKey returns the key in path, or "" if path is empty.
+func readEnrollmentKey(path string) (string, error) {
+	if path == "" {
+		return "", nil
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return "", fmt.Errorf("read the enrollment key: %w", err)
+	}
+	return strings.TrimSpace(string(data)), nil
+}
+
+// enroll sends an enrollment for id. While the machine is pending, it asks the server again
+// with exponential backoff. When the server approves the machine, enroll stores the identity.
+func enroll(
+	ctx context.Context,
+	client api.EnrollmentServiceClient,
+	id *machineIdentity,
+	hostname, enrollmentKey string,
+	logger *slog.Logger,
+) error {
+	csr, err := x509.CreateCertificateRequest(rand.Reader,
+		&x509.CertificateRequest{Subject: pkix.Name{CommonName: hostname}}, id.key)
+	if err != nil {
+		return fmt.Errorf("make the CSR: %w", err)
+	}
+	enrollCtx := ctx
+	if enrollmentKey != "" {
+		enrollCtx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+enrollmentKey)
+	}
+	logger.InfoContext(ctx, "enrolling the machine", "machine_id", id.id, "hostname", hostname,
+		"enrollment_key", enrollmentKey != "")
+	res, err := withTimeout(enrollCtx, func(ctx context.Context) (*api.EnrollResponse, error) {
+		return client.Enroll(ctx, &api.EnrollRequest{Csr: csr, Hostname: hostname})
+	})
+	if err != nil {
+		return fmt.Errorf("enroll: %w", err)
+	}
+
+	delay := enrollPollFirst
+	for res.GetState() == api.EnrollmentState_ENROLLMENT_STATE_PENDING {
+		logger.InfoContext(ctx, "waiting for an administrator to approve the machine",
+			"machine_id", id.id, "retry_in", delay)
+		if !waitForRetry(ctx, delay) {
+			return ctx.Err()
+		}
+		delay = min(delay*2, enrollPollLongest) //nolint:mnd // Exponential backoff.
+		next, getErr := withTimeout(ctx, func(ctx context.Context) (*api.EnrollResponse, error) {
+			return client.GetEnrollment(ctx, &api.GetEnrollmentRequest{MachineId: id.id})
+		})
+		if getErr != nil {
+			logger.WarnContext(ctx, "cannot get the enrollment", "machine_id", id.id, "error", getErr)
+			continue
+		}
+		res = next
+	}
+
+	if res.GetState() != api.EnrollmentState_ENROLLMENT_STATE_APPROVED {
+		return fmt.Errorf("the server refused machine %s: the state is %s", id.id, res.GetState())
+	}
+	if err = id.setCertificate(res.GetIdentityCertificate()); err != nil {
+		return err
+	}
+	logger.InfoContext(ctx, "the server approved the machine",
+		"machine_id", id.id, "not_after", id.cert.Load().Leaf.NotAfter)
+	return nil
+}
+
+// renewIdentity renews the identity certificate at 2/3 of its lifetime until ctx is canceled.
+// ponytail: if the identity expires, for example after a long outage, restart the client.
+// The client then enrolls again with the same key.
+func renewIdentity(ctx context.Context, client api.EnrollmentServiceClient, id *machineIdentity, logger *slog.Logger) {
+	for {
+		if !waitForRetry(ctx, time.Until(id.renewAt())) {
+			return
+		}
+		res, err := withTimeout(ctx, func(ctx context.Context) (*api.RenewIdentityResponse, error) {
+			return client.RenewIdentity(ctx, &api.RenewIdentityRequest{})
+		})
+		if err == nil {
+			err = id.setCertificate(res.GetIdentityCertificate())
+		}
+		if err != nil {
+			logger.WarnContext(ctx, "cannot renew the identity", "machine_id", id.id, "error", err)
+			if !waitForRetry(ctx, identityRetryInterval) {
+				return
+			}
+			continue
+		}
+		logger.InfoContext(ctx, "renewed the identity",
+			"machine_id", id.id, "not_after", id.cert.Load().Leaf.NotAfter)
+	}
+}
+
+func withTimeout[T any](ctx context.Context, call func(context.Context) (T, error)) (T, error) {
+	ctx, cancel := context.WithTimeout(ctx, rpcTimeout)
+	defer cancel()
+	return call(ctx)
+}

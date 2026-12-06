@@ -6,8 +6,8 @@ _ACME certificates (Let's Encrypt) for machines on a private network._
 **This project is not stable yet. Contributions are welcome.**
 
 > [!WARNING]
-> intercert cannot be used yet. The client cannot enroll, so it has no identity to connect
-> with.
+> Do not use intercert in production yet. An approved machine can get a certificate for each
+> name in the domain allowlist.
 
 ## How it works
 
@@ -72,6 +72,51 @@ The server accepts calls only from approved machines. A revoke takes effect on a
 
 The client trusts the system roots. If the server certificate comes from a private CA, set
 `--server-ca-file` on the client.
+
+## Enroll a machine
+
+Each machine has its own ECDSA P-384 key in `<storage>/identity/key.pem`. The key never leaves
+the machine. The server signs an identity certificate for the key after it approves the machine.
+The identity certificate is valid for 30 days. To change this time, set `--identity-lifetime`
+on the server (from `1h` to `8760h`). The client renews the certificate at 2/3 of its lifetime.
+
+The server records the hostname that the machine sent at its last enrollment. It also records
+the time and the source address of the last call. Behind a load balancer, the address is
+correct only if the load balancer keeps the source address.
+
+1. Make an enrollment key on any computer:
+
+   ```bash
+   intercert keygen
+   ```
+
+2. Put the hash in the server configuration. The expiry date is optional.
+
+   ```yaml
+   server:
+     policy:
+       keys:
+         - name: ansible-prod
+           sha256: 9f2c...
+           expires: 2027-06-30
+   ```
+
+3. Put the key in a file on the machine, for example from Ansible Vault.
+4. Enroll the machine:
+
+   ```bash
+   intercert client enroll --host intercert.example.com --enrollment-key-file /etc/intercert/enroll.key
+   ```
+
+If the key is known, the server approves the machine at once. Without a key, the machine stays
+pending, and the command waits. A second run of the command does nothing. The `client` command
+also enrolls the machine if it has no valid identity.
+
+Until the policy exists, approve a pending machine in the database:
+
+```sql
+UPDATE machines SET state = 'approved' WHERE id = '<machine ID from the client log>';
+```
 
 ## Deployment diagram
 

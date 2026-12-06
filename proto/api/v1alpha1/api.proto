@@ -45,3 +45,52 @@ service CertificateIssuerService {
     }
     rpc OnCertificateRenewal (OnCertificateRenewalRequest) returns (stream OnCertificateRenewalResponse) {}
 }
+
+// The enrollment state of a machine.
+enum EnrollmentState {
+    ENROLLMENT_STATE_UNSPECIFIED = 0;
+    // An administrator must approve the machine.
+    ENROLLMENT_STATE_PENDING = 1;
+    ENROLLMENT_STATE_APPROVED = 2;
+    ENROLLMENT_STATE_DENIED = 3;
+    ENROLLMENT_STATE_REVOKED = 4;
+}
+
+// A request to enroll a machine. The enrollment key, if any, is in the metadata
+// "authorization: Bearer <key>".
+message EnrollRequest {
+    // DER-encoded PKCS #10 request. Its signature proves that the machine has the private key.
+    bytes csr = 1;
+    // The host name that the machine claims. The identity certificate has it as CommonName.
+    string hostname = 2;
+}
+
+// The enrollment of a machine.
+message EnrollResponse {
+    // Hex SHA-256 of the public key of the machine.
+    string machine_id = 1;
+    EnrollmentState state = 2;
+    // DER-encoded client certificate. Only set if the state is approved.
+    bytes identity_certificate = 3;
+}
+
+message GetEnrollmentRequest {
+    string machine_id = 1;
+}
+
+// A request for a new identity certificate for the same key. It needs mTLS.
+message RenewIdentityRequest {
+}
+
+message RenewIdentityResponse {
+    // DER-encoded client certificate.
+    bytes identity_certificate = 1;
+}
+
+// EnrollmentService gives machines their identity. Enroll and GetEnrollment work without a
+// client certificate.
+service EnrollmentService {
+    rpc Enroll (EnrollRequest) returns (EnrollResponse) {}
+    rpc GetEnrollment (GetEnrollmentRequest) returns (EnrollResponse) {}
+    rpc RenewIdentity (RenewIdentityRequest) returns (RenewIdentityResponse) {}
+}

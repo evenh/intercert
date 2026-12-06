@@ -10,6 +10,7 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -26,15 +27,21 @@ import (
 	"github.com/evenh/intercert/pkg/store"
 )
 
-// fakeMachines is a lookup function over a map. It counts the lookups.
+// fakeMachines is a lookup function over a map. It counts the lookups. It is safe for
+// concurrent use.
 type fakeMachines struct {
+	mu       sync.Mutex
 	machines map[string]store.Machine
 	err      error
 	lookups  int
+	lastIP   string
 }
 
-func (f *fakeMachines) lookup(_ context.Context, id string) (store.Machine, error) {
+func (f *fakeMachines) seen(_ context.Context, id, ip string) (store.Machine, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
 	f.lookups++
+	f.lastIP = ip
 	if f.err != nil {
 		return store.Machine{}, f.err
 	}
@@ -111,7 +118,7 @@ func TestAuthenticate(t *testing.T) {
 		t.Run(tt.name, func(t *testing.T) {
 			t.Parallel()
 			fake := &fakeMachines{machines: machines, err: tt.err}
-			a := newAuthenticator(fake.lookup, slog.New(slog.DiscardHandler))
+			a := newAuthenticator(fake.seen, slog.New(slog.DiscardHandler))
 			ctx, err := a.authenticate(tt.ctx, tt.method)
 			if got := status.Code(err); got != tt.want {
 				t.Fatalf("authenticate error = %v, want code %v", err, tt.want)
@@ -133,7 +140,7 @@ func TestAuthenticateCachesTheMachine(t *testing.T) {
 		fake := &fakeMachines{machines: map[string]store.Machine{
 			id: {ID: id, State: store.MachineApproved},
 		}}
-		a := newAuthenticator(fake.lookup, slog.New(slog.DiscardHandler))
+		a := newAuthenticator(fake.seen, slog.New(slog.DiscardHandler))
 		ctx := peerContext(t, cert.Leaf)
 		method := api.CertificateIssuerService_Ping_FullMethodName
 
@@ -144,6 +151,9 @@ func TestAuthenticateCachesTheMachine(t *testing.T) {
 		}
 		if fake.lookups != 1 {
 			t.Fatalf("lookups = %d in the cache time, want 1", fake.lookups)
+		}
+		if fake.lastIP != "127.0.0.1" {
+			t.Fatalf("recorded IP = %q, want 127.0.0.1", fake.lastIP)
 		}
 
 		// A revoke takes effect when the cache entry expires.
