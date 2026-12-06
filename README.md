@@ -6,8 +6,7 @@ _ACME certificates (Let's Encrypt) for machines on a private network._
 **This project is not stable yet. Contributions are welcome.**
 
 > [!WARNING]
-> Do not use intercert in production yet. An approved machine can get a certificate for each
-> name in the domain allowlist.
+> Do not use intercert in production yet.
 
 ## How it works
 
@@ -41,11 +40,15 @@ chmod 600 encryption.key
 > Keep a backup of the key file apart from the database backup. Without the key, the server
 > cannot decrypt the stored keys and must get all certificates again.
 
-Start the server with the database and the key file:
+Start the server with the database, the key file and a contact email for the ACME account:
 
 ```bash
-intercert serve --database-url 'postgres://intercert@db/intercert' --encryption-key-file encryption.key
+intercert serve --agree --email ops@example.com \
+  --database-url 'postgres://intercert@db/intercert' --encryption-key-file encryption.key
 ```
+
+If a DNS-01 validation fails because a nameserver does not have the record yet, set
+`--dns-propagation-delay`, for example `30s`. The server then waits before it checks the record.
 
 You can also set `server.database-url` and `server.encryption-key-file` in
 `~/.intercert/config.yaml`. The server applies the database migrations at start.
@@ -80,7 +83,10 @@ the machine. The server signs an identity certificate for the key after it appro
 The identity certificate is valid for 30 days. To change this time, set `--identity-lifetime`
 on the server (from `1h` to `8760h`). The client renews the certificate at 2/3 of its lifetime.
 
-The server records the hostname that the machine sent at its last enrollment. It also records
+The server records the hostname that the machine sent at its first enrollment. A later
+enrollment cannot change it. If a machine sends another hostname, the server keeps the first
+and logs the new one. A pending machine with another hostname does not become approved. The
+server also records
 the time and the source address of the last call. Behind a load balancer, the address is
 correct only if the load balancer keeps the source address.
 
@@ -99,7 +105,13 @@ correct only if the load balancer keeps the source address.
          - name: ansible-prod
            sha256: 9f2c...
            expires: 2027-06-30
+       rules:
+         - match: { keys: ["ansible-prod"], names: ["*.example.com"] }
+           action: allow
    ```
+
+   Without a rule, a known key does not approve the machine. The rule also limits the names
+   that the key can get.
 
 3. Put the key in a file on the machine, for example from Ansible Vault.
 4. Enroll the machine:
@@ -108,15 +120,99 @@ correct only if the load balancer keeps the source address.
    intercert client enroll --host intercert.example.com --enrollment-key-file /etc/intercert/enroll.key
    ```
 
-If the key is known, the server approves the machine at once. Without a key, the machine stays
-pending, and the command waits. A second run of the command does nothing. The `client` command
-also enrolls the machine if it has no valid identity.
+If a rule allows the key, the server approves the machine at once. Otherwise the machine stays
+pending, and the command waits. A second run of the command does nothing. The `client`
+command also enrolls the machine if it has no valid identity. The machine sends its DNS names
+(`--domains`) with the enrollment.
 
-Until the policy exists, approve a pending machine in the database:
+## Policy
 
-```sql
-UPDATE machines SET state = 'approved' WHERE id = '<machine ID from the client log>';
+The policy decides each enrollment and each DNS name. The server applies it at each certificate
+request and at each renewal event. Thus a change of the policy applies at the next request.
+
+1. The domain allowlist applies first. A name that is not in it is denied.
+2. The rules apply in order. The first rule that matches decides.
+3. If no rule matches, `default-with-key` or `default-without-key` decides. Both are `manual` by
+   default. Names have no owner, so a machine with `allow` can get each name in the allowlist.
+
+```yaml
+server:
+  policy:
+    default-with-key: manual      # allow | manual | deny
+    default-without-key: manual
+    keys:
+      - name: ansible-prod
+        sha256: 9f2c...
+    rules:
+      - match: { names: ["**.pci.example.com"] }
+        action: manual            # also with a key, at each depth below pci.example.com
+      - match: { names: ["*.db.example.com"], keys: ["ansible-prod"], cidrs: ["10.20.0.0/16"] }
+        action: allow
+      - match: { hostnames: ["lab-*"] }
+        action: deny
 ```
+
+- Each match field is optional. All fields that are set must match. One value in a field must
+  match.
+- `names` compares label by label. A `*` (or another glob such as `web-*`) matches exactly one
+  label. `**` as the first label matches one or more labels. `example.com` itself needs its own
+  pattern.
+
+  | Pattern | Matches | Does not match |
+  |---|---|---|
+  | `*.example.com` | `a.example.com`, `*.example.com` | `a.b.example.com`, `example.com` |
+  | `**.example.com` | `a.example.com`, `a.b.example.com`, `*.a.example.com` | `example.com` |
+  | `web-*.example.com` | `web-1.example.com` | `*.example.com`, `web-1.a.example.com` |
+
+- `hostnames` are globs on the whole hostname. A `*` also matches dots. The machine chooses its
+  hostname at its first enrollment. Thus do not use a rule with only `hostnames` and `allow`.
+- `cidrs` matches the source address of the call.
+- `keys` matches the enrollment key of the last enrollment with a key. The key must still be in
+  `server.policy.keys`. The expiry date applies only to new enrollments.
+- For an enrollment, only the rules without `names` apply. `deny` refuses the machine. `manual`
+  keeps it pending.
+- `manual` for a DNS name means that an administrator decides. Until then, the client gets no
+  certificate for that name and asks again each hour.
+
+### Wildcard names
+
+A machine can ask for a wildcard name, for example `*.example.com`. These limits apply:
+
+- `*` must be the full first label. The server refuses `w*.example.com` and `a.*.example.com`.
+- A wildcard certificate is valid for one label only. `*.example.com` is valid for
+  `a.example.com`, but not for `a.b.example.com` and not for `example.com`. For a deeper level,
+  ask for `*.b.example.com`, or ask for each name.
+- A wildcard certificate is valid for each name that it covers. Thus the policy also applies
+  each rule that matches one of these names, and the strictest action wins. If a rule denies
+  `vault.example.com`, the machine also cannot get `*.example.com`.
+- A rule that matches the wildcard itself (`*.example.com` or `**.example.com`) covers all its
+  names. The rules after that rule do not apply. Put such a rule before a `deny` rule to allow
+  the wildcard.
+- A pattern with a partial glob, such as `web-*.example.com` or `?.example.com`, does not allow
+  the wildcard, because the wildcard also covers other names.
+- The client writes `*.example.com` to `wildcard_.example.com.cer` and `.key`, because Windows
+  does not allow `*` in file names.
+- If the server gets its own certificate from the ACME CA, no machine can get the name of the
+  server or a wildcard that covers it. The server and the machine share the certificate storage,
+  so the machine would get the private key of the server.
+
+An attacker can send a false hostname and a false source address. Only an enrollment
+key and the decision of an administrator are strong signals.
+
+### Administration
+
+The `admin` commands use the database of the server directly (`--database-url`, or
+`server.database-url` in the configuration file).
+
+```bash
+intercert admin machines                                  # machines and the names that wait
+intercert admin approve <machine ID> web.example.com      # approve the machine and the name
+intercert admin deny <machine ID> other.example.com       # deny only the name
+intercert admin deny <machine ID>                         # deny the machine
+intercert admin revoke <machine ID>                       # revoke the machine
+```
+
+A decision applies to all replicas in not more than 30 seconds.
 
 ## Deployment diagram
 

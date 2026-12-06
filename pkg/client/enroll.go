@@ -67,7 +67,9 @@ func ensureIdentity(
 		return err
 	}
 	defer conn.Close()
-	return enroll(ctx, api.NewEnrollmentServiceClient(conn), id, hostname, enrollmentKey, logger)
+	return enroll(ctx, api.NewEnrollmentServiceClient(conn), id, enrollment{
+		hostname: hostname, key: enrollmentKey, dnsNames: config.Domains,
+	}, logger)
 }
 
 // readEnrollmentKey returns the key in path, or "" if path is empty.
@@ -82,28 +84,35 @@ func readEnrollmentKey(path string) (string, error) {
 	return strings.TrimSpace(string(data)), nil
 }
 
+// enrollment is what the machine sends when it enrolls.
+type enrollment struct {
+	hostname string
+	key      string // The enrollment key. Empty if none.
+	dnsNames []string
+}
+
 // enroll sends an enrollment for id. While the machine is pending, it asks the server again
 // with exponential backoff. When the server approves the machine, enroll stores the identity.
 func enroll(
 	ctx context.Context,
 	client api.EnrollmentServiceClient,
 	id *machineIdentity,
-	hostname, enrollmentKey string,
+	e enrollment,
 	logger *slog.Logger,
 ) error {
 	csr, err := x509.CreateCertificateRequest(rand.Reader,
-		&x509.CertificateRequest{Subject: pkix.Name{CommonName: hostname}}, id.key)
+		&x509.CertificateRequest{Subject: pkix.Name{CommonName: e.hostname}}, id.key)
 	if err != nil {
 		return fmt.Errorf("make the CSR: %w", err)
 	}
 	enrollCtx := ctx
-	if enrollmentKey != "" {
-		enrollCtx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+enrollmentKey)
+	if e.key != "" {
+		enrollCtx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+e.key)
 	}
-	logger.InfoContext(ctx, "enrolling the machine", "machine_id", id.id, "hostname", hostname,
-		"enrollment_key", enrollmentKey != "")
+	logger.InfoContext(ctx, "enrolling the machine", "machine_id", id.id, "hostname", e.hostname,
+		"enrollment_key", e.key != "")
 	res, err := withTimeout(enrollCtx, func(ctx context.Context) (*api.EnrollResponse, error) {
-		return client.Enroll(ctx, &api.EnrollRequest{Csr: csr, Hostname: hostname})
+		return client.Enroll(ctx, &api.EnrollRequest{Csr: csr, Hostname: e.hostname, DnsNames: e.dnsNames})
 	})
 	if err != nil {
 		return fmt.Errorf("enroll: %w", err)

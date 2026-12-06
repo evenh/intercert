@@ -100,7 +100,13 @@ func TestEnrollWaitsForApproval(t *testing.T) {
 			api.EnrollmentState_ENROLLMENT_STATE_APPROVED,
 		}}
 		start := time.Now()
-		if err = enroll(t.Context(), fake, id, "web1", "secret", slog.New(slog.DiscardHandler)); err != nil {
+		if err = enroll(
+			t.Context(),
+			fake,
+			id,
+			enrollment{hostname: "web1", key: "secret"},
+			slog.New(slog.DiscardHandler),
+		); err != nil {
 			t.Fatal(err)
 		}
 		if fake.gets != 2 || time.Since(start) != enrollPollFirst*3 {
@@ -134,7 +140,7 @@ func TestEnrollFailsWhenDenied(t *testing.T) {
 		t.Fatal(err)
 	}
 	fake := &fakeEnrollment{states: []api.EnrollmentState{api.EnrollmentState_ENROLLMENT_STATE_DENIED}}
-	if err = enroll(t.Context(), fake, id, "web1", "", slog.New(slog.DiscardHandler)); err == nil {
+	if err = enroll(t.Context(), fake, id, enrollment{hostname: "web1"}, slog.New(slog.DiscardHandler)); err == nil {
 		t.Fatal("enroll of a denied machine returned nil")
 	}
 	if len(fake.authHeader) != 0 {
@@ -197,7 +203,13 @@ func TestRenewIdentity(t *testing.T) {
 			t.Fatal(err)
 		}
 		fake := &fakeEnrollment{ca: ca, states: []api.EnrollmentState{api.EnrollmentState_ENROLLMENT_STATE_APPROVED}}
-		if err = enroll(t.Context(), fake, id, "web1", "", slog.New(slog.DiscardHandler)); err != nil {
+		if err = enroll(
+			t.Context(),
+			fake,
+			id,
+			enrollment{hostname: "web1"},
+			slog.New(slog.DiscardHandler),
+		); err != nil {
 			t.Fatal(err)
 		}
 		first := id.cert.Load().Leaf

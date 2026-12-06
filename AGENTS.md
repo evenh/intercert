@@ -18,10 +18,10 @@ TLS-ALPN-01 challenges.
 
 | Path | Contents |
 |---|---|
-| `main.go`, `cmd/` | Cobra commands: `serve`, `client`, `client enroll`, `keygen`, `version`. Viper reads the configuration from `~/.intercert/config.yaml`. |
+| `main.go`, `cmd/` | Cobra commands: `serve`, `client`, `client enroll`, `keygen`, `admin`, `version`. Viper reads the configuration from `~/.intercert/config.yaml`. |
 | `proto/api/v1alpha1/api.proto` | API definition. Run `make proto` after a change (`buf` is necessary). |
 | `pkg/api/v1alpha1/` | Generated code. Do not edit it by hand. |
-| `pkg/server/` | Issuer service (CertMagic), domain allowlist, distribution of renewal events, the auth interceptor, the server certificate sources. |
+| `pkg/server/` | Issuer service (CertMagic), policy (domain allowlist, rules, defaults), enrollment service, distribution of renewal events, the auth interceptor, the server certificate sources. |
 | `pkg/identity/` | Identity CA, `MachineID` (SHA-256 of the SPKI), enrollment keys and `TLSConfig`, which the server and the client share. |
 | `pkg/store/storetest/` | `OpenDB(t)`: a migrated test database in its own schema, for tests outside `pkg/store`. |
 | `pkg/client/` | Client run loop, worker queue, renewal stream, reconcile, certificate storage. |
@@ -46,7 +46,7 @@ GOOS=windows go build ./... && GOOS=linux go build ./...   # Cross-build check.
 
 Automated tests do not use a live ACME CA or a live DNS provider.
 
-The tests in `pkg/store` and the enrollment tests in `pkg/server` need Postgres. If `INTERCERT_TEST_DATABASE_URL` is empty, they skip.
+The tests in `pkg/store` and the enrollment and policy tests in `pkg/server` need Postgres. If `INTERCERT_TEST_DATABASE_URL` is empty, they skip.
 CI sets the variable. Each test uses its own schema.
 
 ```bash
@@ -155,8 +155,7 @@ go test -race ./pkg/store/
 
 Read this before you change the server or the client.
 
-The gRPC transport uses TLS 1.3 and client certificates. An approved machine can still get a certificate for each name in
-the domain allowlist. The server has no policy for each name yet.
+The gRPC transport uses TLS 1.3 and client certificates. The policy decides each enrollment and each DNS name.
 
 - Do not add a plaintext or `--insecure` mode.
 - Each new method needs a client certificate. If a method must work without one, add it to
@@ -164,3 +163,15 @@ the domain allowlist. The server has no policy for each name yet.
   `Enroll` and `GetEnrollment` are public.
 - Do not log enrollment keys. Log the key name only.
 - Use `identity.TLSConfig()` for each new TLS listener or client.
+- Each path that gives a certificate or a renewal event to a machine must call
+  `policy.authorize`. A policy decision is `FailedPrecondition` (pending) or `PermissionDenied`.
+  The client does not retry these codes.
+
+## Upstream issues
+
+Open issues in CertMagic can affect intercert. Obey these rules until the issues are closed:
+
+- Use `ACMEIssuer` directly. Do not wrap it in another issuer (CertMagic #424: ARI `replaces`).
+- Do not use an ACME profile without a CommonName (CertMagic #356).
+- Do not call `CleanStorage` (CertMagic #426).
+- Keep `--email` required (CertMagic #420).

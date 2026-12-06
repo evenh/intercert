@@ -20,7 +20,7 @@ func init() {
 	clientCmd.PersistentFlags().
 		StringP("storage", "s", DefaultIntercertDir+"/client-data", "Directory for certificates and other client data")
 	clientCmd.PersistentFlags().String("enrollment-key-file", "",
-		"File with the enrollment key. The client reads it only to enroll. With a known key, the server approves the machine at once")
+		"File with the enrollment key. The client reads it only to enroll. If a policy rule allows the key, the server approves the machine at once")
 	clientCmd.PersistentFlags().String("server-ca-file", "",
 		"PEM file with the CA certificates for the server certificate. Without it, the client uses the system roots")
 	clientCmd.PersistentFlags().StringArrayP("domains", "D", []string{}, "DNS names to get certificates for")

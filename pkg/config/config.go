@@ -2,6 +2,7 @@ package config
 
 import (
 	"net"
+	"net/netip"
 	"strconv"
 	"time"
 )
@@ -33,10 +34,43 @@ type ServerConfig struct {
 	// makes a CA and keeps it in the database.
 	IdentityCACertFile string
 	IdentityCAKeyFile  string
-	// EnrollmentKeys are the enrollment keys that approve a new machine at once.
-	EnrollmentKeys []EnrollmentKey
+	// Policy decides which machines and DNS names the server approves.
+	Policy Policy
+	// DNSPropagationDelay is the time that the server waits after it writes a DNS-01 record and
+	// before it starts the propagation check. Zero means no wait.
+	DNSPropagationDelay time.Duration
 	// IdentityLifetime is the lifetime of an identity certificate. The client renews it at 2/3.
 	IdentityLifetime time.Duration
+}
+
+// Action is the decision of a policy rule.
+type Action string
+
+// The actions of the policy. Manual means that an administrator must decide.
+const (
+	ActionAllow  Action = "allow"
+	ActionManual Action = "manual"
+	ActionDeny   Action = "deny"
+)
+
+// Policy is the policy of the server: enrollment keys, rules and defaults.
+type Policy struct {
+	Keys []EnrollmentKey
+	// Rules are evaluated in order. The first rule that matches decides.
+	Rules []Rule
+	// DefaultWithKey and DefaultWithoutKey decide when no rule matches.
+	DefaultWithKey    Action
+	DefaultWithoutKey Action
+}
+
+// Rule is a policy rule. Each field is optional. A rule matches if each field that is set
+// matches. A field matches if one of its values matches.
+type Rule struct {
+	Names     []string // Patterns on the DNS name, label by label. "**" first matches 1 or more labels.
+	Hostnames []string // Globs (path.Match) on the host name that the machine claims.
+	CIDRs     []netip.Prefix
+	Keys      []string // Names of enrollment keys.
+	Action    Action
 }
 
 // EnrollmentKey is a named, reusable enrollment key. The configuration holds only its hash.

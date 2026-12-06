@@ -63,6 +63,9 @@ message EnrollRequest {
     bytes csr = 1;
     // The host name that the machine claims. The identity certificate has it as CommonName.
     string hostname = 2;
+    // The DNS names that the machine will request. If the policy gives "manual" for a name, the
+    // name waits for an administrator from now on.
+    repeated string dns_names = 3;
 }
 
 // The enrollment of a machine.

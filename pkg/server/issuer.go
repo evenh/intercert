@@ -5,19 +5,26 @@ import (
 	"crypto"
 	"crypto/tls"
 	"crypto/x509"
+	"database/sql"
 	"encoding/pem"
 	"errors"
 	"fmt"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/evenh/intercert/pkg/config"
 	"github.com/evenh/intercert/pkg/dnsprovider"
 	"github.com/evenh/intercert/pkg/logging"
+	"github.com/evenh/intercert/pkg/store"
 
 	"github.com/caddyserver/certmagic"
+	"golang.org/x/sync/singleflight"
+	"golang.org/x/time/rate"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 )
@@ -26,11 +33,45 @@ import (
 type IssuerService struct {
 	api.UnimplementedCertificateIssuerServiceServer
 
-	magic     *certmagic.Config
-	cache     *certmagic.Cache
-	renewals  *renewalSubscriptions
-	allowlist *allowlist
-	logger    *slog.Logger
+	magic    *certmagic.Config
+	cache    *certmagic.Cache
+	renewals *renewalSubscriptions
+	policy   *policy
+	logger   *slog.Logger
+
+	orders  newOrders          // Limits the new ACME orders of each machine.
+	obtains singleflight.Group // Concurrent requests for one name share one ManageSync.
+}
+
+const (
+	// newOrdersPerHour and newOrdersBurst limit the new ACME orders of one machine on one
+	// replica. A new order is a name without a certificate in storage. The ACME CA limits new
+	// certificates for each registered domain, and all machines share that limit.
+	newOrdersPerHour = 10
+	newOrdersBurst   = 10
+)
+
+// newOrders limits the new ACME orders of each machine.
+// ponytail: the limit applies on each replica, and the map grows with the number of machines.
+// A table in the database would make it one limit for all replicas.
+type newOrders struct {
+	mu       sync.Mutex
+	machines map[string]*rate.Limiter
+}
+
+// allow reports whether the machine with the ID id can start a new ACME order now.
+func (o *newOrders) allow(id string) bool {
+	o.mu.Lock()
+	defer o.mu.Unlock()
+	if o.machines == nil {
+		o.machines = make(map[string]*rate.Limiter)
+	}
+	l, ok := o.machines[id]
+	if !ok {
+		l = rate.NewLimiter(rate.Every(time.Hour/newOrdersPerHour), newOrdersBurst)
+		o.machines[id] = l
+	}
+	return l.Allow()
 }
 
 // keyType is the type of the private keys of new certificates. ECDSA P-384 follows CNSA 1.0
@@ -40,9 +81,11 @@ type IssuerService struct {
 // the key type the same if the default changes again.
 const keyType = certmagic.P384
 
-// NewIssuerService returns an IssuerService for config. All replicas must use the same storage.
+// NewIssuerService returns an IssuerService for config. All replicas must use the same storage
+// and database. The policy keeps its decisions in db.
 func NewIssuerService(
 	config *config.ServerConfig,
+	db *sql.DB,
 	storage certmagic.Storage,
 	userAgent string,
 	logger *slog.Logger,
@@ -84,18 +127,28 @@ func NewIssuerService(
 			DNSProvider: dnsProvider,
 			Logger:      cmLogger.Named("dnsprovider"),
 			TTL:         time.Minute,
+			// CertMagic #427: the propagation check can pass when only one authoritative
+			// nameserver has the record. A delay gives the other nameservers time.
+			PropagationDelay: config.DNSPropagationDelay,
 		},
 	})
 	magic.Issuers = []certmagic.Issuer{acmeIssuer}
 
 	issuer := &IssuerService{
-		renewals:  renewals,
-		magic:     magic,
-		cache:     cache,
-		logger:    issuerLogger,
-		allowlist: newAllowlist(config.Domains, logger.With("component", "allowlist")),
+		renewals: renewals,
+		magic:    magic,
+		cache:    cache,
+		logger:   issuerLogger,
+		policy: &policy{
+			Policy:    config.Policy,
+			allowlist: newAllowlist(config.Domains, logger.With("component", "allowlist")),
+			db:        db,
+		},
 	}
 
+	if config.TLSCertFile == "" {
+		issuer.policy.serverName = strings.ToLower(config.Hostname)
+	}
 	issuerLogger.Info("configured the certificate issuer service",
 		slog.String("acme_directory", config.Directory),
 		slog.String("key_type", string(keyType)),
@@ -104,34 +157,64 @@ func NewIssuerService(
 	return issuer, nil
 }
 
-// IssueCert gets a certificate for an allowed DNS name and returns it with its private key.
+// IssueCert gets a certificate for a DNS name that the policy allows for the machine, and returns
+// it with its private key.
 func (s *IssuerService) IssueCert(ctx context.Context, req *api.IssueCertRequest) (*api.IssueCertResponse, error) {
-	// TODO: Authorize the machine for dnsName with the policy.
 	dnsName := req.GetDnsName()
+	if !validDNSName(dnsName) {
+		return nil, status.Errorf(codes.InvalidArgument,
+			"%q is not a valid DNS name. Only the first label can be \"*\"", dnsName)
+	}
 	reqLog := s.logger.With(slog.String("dns_name", dnsName))
+	m, ok := machineFrom(ctx)
+	if !ok {
+		return nil, status.Error(codes.Unauthenticated, "the call has no machine")
+	}
+	reqLog = reqLog.With(slog.String("machine_id", m.ID))
 	reqLog.InfoContext(ctx, "received a certificate request")
 
-	if err := s.allowlist.isDNSNameAllowed(dnsName); err != nil {
-		reqLog.WarnContext(ctx, "the DNS name is not allowed", slog.Any("error", err))
-		return nil, err
+	state, err := s.policy.authorize(ctx, m, dnsName, peerIP(ctx))
+	switch {
+	case errors.Is(err, store.ErrTooManyPending):
+		reqLog.WarnContext(ctx, "the machine has too many pending names")
+		return nil, status.Error(codes.ResourceExhausted, err.Error())
+	case err != nil:
+		reqLog.ErrorContext(ctx, "cannot authorize the DNS name", slog.Any("error", err))
+		return nil, status.Error(codes.Unavailable, "cannot authorize the DNS name")
+	case state == store.NamePending:
+		reqLog.InfoContext(ctx, "the DNS name waits for an administrator")
+		return nil, status.Errorf(codes.FailedPrecondition, "%s waits for approval by an administrator", dnsName)
+	case state != store.NameAllowed:
+		reqLog.WarnContext(ctx, "the policy denies the DNS name")
+		return nil, status.Errorf(codes.PermissionDenied, "the policy denies %s for this machine", dnsName)
 	}
 
+	// A name without a certificate in storage needs a new ACME order.
+	if _, cacheErr := s.magic.CacheManagedCertificate(ctx, dnsName); cacheErr != nil && !s.orders.allow(m.ID) {
+		reqLog.WarnContext(ctx, "the machine started too many new ACME orders")
+		return nil, status.Errorf(codes.ResourceExhausted,
+			"a machine can get at most %d new certificates in one hour", newOrdersPerHour)
+	}
 	// ManageSync gets the certificate from the CA, or from storage when it is already there.
-	if err := s.magic.ManageSync(ctx, []string{dnsName}); err != nil {
+	// Concurrent requests for one name share one call, so that each waits for one storage lock.
+	_, err, _ = s.obtains.Do(strings.ToLower(dnsName), func() (any, error) {
+		return nil, s.magic.ManageSync(ctx, []string{dnsName})
+	})
+	if err != nil {
 		reqLog.WarnContext(ctx, "cannot get the certificate", slog.Any("error", err))
-		return nil, err
+		return nil, status.Error(codes.Unavailable, "cannot get the certificate")
 	}
 
 	cert, err := s.magic.CacheManagedCertificate(ctx, dnsName)
 	if err != nil {
 		reqLog.WarnContext(ctx, "cannot load the managed certificate", slog.Any("error", err))
-		return nil, errors.New("cannot load the certificate")
+		return nil, status.Error(codes.Unavailable, "cannot load the certificate")
 	}
 
 	privateKey, err := pemEncodeKey(cert.PrivateKey)
 	if err != nil {
-		reqLog.WarnContext(ctx, "cannot encode the private key", slog.Any("error", err))
-		return nil, errors.New("cannot encode the private key")
+		reqLog.ErrorContext(ctx, "cannot encode the private key", slog.Any("error", err))
+		return nil, status.Error(codes.Internal, "cannot encode the private key")
 	}
 
 	reqLog.InfoContext(ctx, "sent the certificate and private key to the client")
@@ -154,6 +237,10 @@ func (s *IssuerService) OnCertificateRenewal(
 	res api.CertificateIssuerService_OnCertificateRenewalServer,
 ) error {
 	ctx := res.Context()
+	m, ok := machineFrom(ctx)
+	if !ok {
+		return status.Error(codes.Unauthenticated, "the call has no machine")
+	}
 	events, unsubscribe := s.renewals.subscribe(req.GetDnsNames())
 	defer unsubscribe()
 	// The header tells the client that the subscription is live before the first event.
@@ -165,6 +252,12 @@ func (s *IssuerService) OnCertificateRenewal(
 		case <-ctx.Done():
 			return ctx.Err()
 		case name := <-events:
+			// The policy applies at each event, so a change of the policy applies at once.
+			if state, err := s.policy.authorize(ctx, m, name, peerIP(ctx)); err != nil || state != store.NameAllowed {
+				s.logger.InfoContext(ctx, "did not send a renewal event for a name that is not allowed",
+					"dns_name", name, "machine_id", m.ID, "error", err)
+				continue
+			}
 			if err := res.Send(&api.OnCertificateRenewalResponse{DnsName: name}); err != nil {
 				return err
 			}

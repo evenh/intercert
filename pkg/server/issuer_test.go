@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"math/big"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/caddyserver/certmagic"
@@ -23,7 +24,7 @@ func TestCertificateMaintenanceReloadsRenewedCertificate(t *testing.T) {
 	t.Setenv("DO_AUTH_TOKEN", "unused")
 	issuer, err := NewIssuerService(&config.ServerConfig{
 		DNSProvider: "digitalocean", ExpiryCheckAt: time.Hour,
-	}, &certmagic.FileStorage{Path: t.TempDir()}, "test", slog.New(slog.DiscardHandler))
+	}, nil, &certmagic.FileStorage{Path: t.TempDir()}, "test", slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -49,8 +50,8 @@ func TestCertificateMaintenanceReloadsRenewedCertificate(t *testing.T) {
 func TestIssuerConfiguration(t *testing.T) {
 	t.Setenv("DO_AUTH_TOKEN", "unused")
 	issuer, err := NewIssuerService(&config.ServerConfig{
-		DNSProvider: "digitalocean",
-	}, &certmagic.FileStorage{Path: t.TempDir()}, "test", slog.New(slog.DiscardHandler))
+		DNSProvider: "digitalocean", DNSPropagationDelay: time.Minute,
+	}, nil, &certmagic.FileStorage{Path: t.TempDir()}, "test", slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -58,8 +59,8 @@ func TestIssuerConfiguration(t *testing.T) {
 
 	acmeIssuer := issuer.magic.Issuers[0].(*certmagic.ACMEIssuer)
 	solver := acmeIssuer.DNS01Solver.(*certmagic.DNS01Solver)
-	if solver.TTL != time.Minute {
-		t.Fatalf("DNS challenge TTL = %s, want %s", solver.TTL, time.Minute)
+	if solver.TTL != time.Minute || solver.PropagationDelay != time.Minute {
+		t.Fatalf("DNS challenge TTL = %s and delay = %s, want %s", solver.TTL, solver.PropagationDelay, time.Minute)
 	}
 	if want := (certmagic.StandardKeyGenerator{KeyType: certmagic.P384}); issuer.magic.KeySource != want {
 		t.Fatalf("KeySource = %v, want %v", issuer.magic.KeySource, want)
@@ -123,4 +124,28 @@ func TestPEMEncodingRoundTrip(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestNewOrders makes sure that each machine gets newOrdersBurst new orders at once, and one
+// more after the refill time.
+func TestNewOrders(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		var o newOrders
+		for range newOrdersBurst {
+			if !o.allow("m1") {
+				t.Fatal("refused an order in the burst")
+			}
+		}
+		if o.allow("m1") {
+			t.Fatal("allowed an order over the burst")
+		}
+		if !o.allow("m2") {
+			t.Fatal("the limit of one machine applies to another")
+		}
+		time.Sleep(time.Hour / newOrdersPerHour)
+		if !o.allow("m1") {
+			t.Fatal("refused an order after the refill time")
+		}
+	})
 }

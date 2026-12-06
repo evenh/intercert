@@ -11,6 +11,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
+	"github.com/evenh/intercert/pkg/store"
 )
 
 func TestServeStopsWithOpenRenewalStream(t *testing.T) {
@@ -20,10 +21,15 @@ func TestServeStopsWithOpenRenewalStream(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	s := grpc.NewServer()
+	// The interceptor gives each stream a machine, as the authenticator does.
+	s := grpc.NewServer(grpc.StreamInterceptor(
+		func(srv any, ss grpc.ServerStream, _ *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
+			return handler(srv, &authenticatedStream{ss, withMachine(ss.Context(), store.Machine{ID: "m1"})})
+		}))
 	api.RegisterCertificateIssuerServiceServer(s, &IssuerService{
 		renewals: &renewalSubscriptions{},
 		logger:   slog.New(slog.DiscardHandler),
+		policy:   allowAll(),
 	})
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)

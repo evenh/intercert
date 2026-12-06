@@ -42,7 +42,7 @@ func Run(ctx context.Context, config *config.ServerConfig, userAgent string, log
 		return err
 	}
 
-	issuerService, err := NewIssuerService(config, storage, userAgent, logger)
+	issuerService, err := NewIssuerService(config, db, storage, userAgent, logger)
 	if err != nil {
 		return err
 	}
@@ -70,7 +70,7 @@ func Run(ctx context.Context, config *config.ServerConfig, userAgent string, log
 	auth := newAuthenticator(func(ctx context.Context, id, ip string) (store.Machine, error) {
 		return store.SeenMachine(ctx, db, id, ip)
 	}, logger.With("component", "auth"))
-	enrollment := NewEnrollmentService(db, ca, config.EnrollmentKeys, config.IdentityLifetime,
+	enrollment := NewEnrollmentService(db, ca, issuerService.policy, config.IdentityLifetime,
 		logger.With("component", "enrollment"))
 	s := newGRPCServer(serverTLSConfig(getCertificate, ca), auth, issuerService, enrollment)
 	logger.InfoContext(ctx, "listening", "port", config.Port)
@@ -103,7 +103,7 @@ func serverCertificate(
 		wg.Go(func() { f.run(ctx, certFileReloadInterval) })
 		return f.getCertificate, nil
 	}
-	if err := issuer.allowlist.isDNSNameAllowed(config.Hostname); err != nil {
+	if err := issuer.policy.allowlist.isDNSNameAllowed(config.Hostname); err != nil {
 		return nil, fmt.Errorf("the server hostname %s is not in the domain allowlist: %w", config.Hostname, err)
 	}
 	// A client that connects with an IP address sends no server name.
