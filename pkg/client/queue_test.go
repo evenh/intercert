@@ -34,7 +34,7 @@ func TestWorkerContinuesAfterExhaustingRetries(t *testing.T) {
 			previous = call.at
 		}
 		if next := <-calls; next.name != "next.example.com" {
-			t.Fatalf("worker failed to advance to the next job: %+v", next)
+			t.Fatalf("the worker did not continue to the next job: %+v", next)
 		}
 	})
 }

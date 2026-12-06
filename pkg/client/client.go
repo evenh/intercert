@@ -24,13 +24,13 @@ const (
 	certificateQueueSize = 10
 )
 
-// StartClient runs a client until ctx is canceled.
-func StartClient(ctx context.Context, config *config.ClientConfig, userAgent string, logger *slog.Logger) error {
+// Run connects to the server and keeps the certificates of config up to date until ctx is canceled.
+func Run(ctx context.Context, config *config.ClientConfig, userAgent string, logger *slog.Logger) error {
 	if err := validateConfig(config); err != nil {
 		return fmt.Errorf("invalid client configuration: %w", err)
 	}
-	addr := config.GetDialAddr()
-	logger.InfoContext(ctx, "configuring connection to server for gRPC operations", "address", addr)
+	addr := config.DialAddr()
+	logger.InfoContext(ctx, "connecting to the server", "address", addr)
 	conn, err := grpc.NewClient(addr,
 		grpc.WithConnectParams(grpc.ConnectParams{Backoff: backoff.DefaultConfig}),
 		grpc.WithTransportCredentials(insecure.NewCredentials()),
@@ -48,11 +48,11 @@ func StartClient(ctx context.Context, config *config.ClientConfig, userAgent str
 		}
 		return fmt.Errorf("ping intercert at %s: %w", addr, err)
 	}
-	storage, err := NewCertStorage(config.GetCertStorage(), logger.With("subsystem", "storage"))
+	storage, err := NewCertStorage(config.CertDir(), logger.With("subsystem", "storage"))
 	if err != nil {
 		return err
 	}
-	logger.InfoContext(ctx, "client running", "address", addr)
+	logger.InfoContext(ctx, "the client is running", "address", addr)
 	runClient(ctx, client, storage, config.Domains, logger)
 	return nil
 }
@@ -92,7 +92,7 @@ func runClient(
 	workers.Go(func() {
 		runPeriodically(ctx, pingInterval, func() {
 			if err := pingServer(ctx, client); err != nil && ctx.Err() == nil {
-				logger.WarnContext(ctx, "could not ping intercert host", "error", err)
+				logger.WarnContext(ctx, "cannot ping the server", "error", err)
 			}
 		})
 	})

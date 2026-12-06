@@ -54,7 +54,7 @@ func processCertRequest(
 		cancel()
 		if err == nil {
 			if storeErr := storage.Store(job.DNSName, response); storeErr != nil {
-				log.WarnContext(ctx, "could not write certificate data", "error", storeErr)
+				log.WarnContext(ctx, "cannot write the certificate files", "error", storeErr)
 			}
 			return
 		}
@@ -62,10 +62,26 @@ func processCertRequest(
 			return
 		}
 		if attempt == maxAttempts {
-			log.WarnContext(ctx, "certificate request exhausted its retries", "attempts", attempt, "error", err)
+			log.WarnContext(
+				ctx,
+				"the certificate request failed after the last attempt",
+				"attempts",
+				attempt,
+				"error",
+				err,
+			)
 			return
 		}
-		log.WarnContext(ctx, "certificate request failed, retrying", "attempt", attempt, "delay", delay, "error", err)
+		log.WarnContext(
+			ctx,
+			"the certificate request failed and the client will try again",
+			"attempt",
+			attempt,
+			"delay",
+			delay,
+			"error",
+			err,
+		)
 		if !waitForRetry(ctx, delay) {
 			return
 		}

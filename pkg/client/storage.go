@@ -16,14 +16,14 @@ import (
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 )
 
-// CertStorage stores certificates and their keys in the client's certificate directory.
+// CertStorage keeps certificates and their private keys in the certificate directory of the client.
 type CertStorage struct {
 	storageDirectory string
 	log              *slog.Logger
 	mu               sync.RWMutex
 }
 
-// NewCertStorage opens or creates the client's certificate directory.
+// NewCertStorage opens the certificate directory. It creates the directory when it does not exist.
 func NewCertStorage(storageDirectory string, logger *slog.Logger) (*CertStorage, error) {
 	if err := os.MkdirAll(storageDirectory, 0o750); err != nil {
 		return nil, fmt.Errorf("create certificate directory: %w", err)
@@ -31,7 +31,7 @@ func NewCertStorage(storageDirectory string, logger *slog.Logger) (*CertStorage,
 	return &CertStorage{storageDirectory: storageDirectory, log: logger}, nil
 }
 
-// LocallyStoredDomains lists domains with a readable certificate and matching key.
+// LocallyStoredDomains returns the sorted DNS names that have a readable certificate and a matching key.
 func (c *CertStorage) LocallyStoredDomains() ([]string, error) {
 	c.mu.RLock()
 	defer c.mu.RUnlock()
@@ -73,7 +73,8 @@ func (c *CertStorage) loadCertificate(domain string) (*x509.Certificate, error) 
 	return pair.Leaf, nil
 }
 
-// Store validates a certificate pair and stages both files before replacing the installed pair.
+// Store makes sure that the certificate pair is valid. Then it writes both files to temporary
+// files and replaces the installed pair.
 func (c *CertStorage) Store(domain string, response *api.IssueCertResponse) error {
 	certFile, keyFile, err := c.paths(domain)
 	if err != nil {
@@ -103,7 +104,7 @@ func (c *CertStorage) Store(domain string, response *api.IssueCertResponse) erro
 	}
 	defer os.Remove(stagedKey)
 
-	// Keep the previous certificate available if publishing the second file fails.
+	// If the key file cannot be replaced, the backup puts the previous certificate back.
 	var backup string
 	oldCert, err := os.ReadFile(certFile)
 	if err == nil {
@@ -134,7 +135,7 @@ func (c *CertStorage) Store(domain string, response *api.IssueCertResponse) erro
 		}
 		return publishErr
 	}
-	c.log.Info("wrote certificate data", "dns_name", domain, "location", certFile)
+	c.log.Info("wrote the certificate files", "dns_name", domain, "location", certFile)
 	return nil
 }
 

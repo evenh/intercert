@@ -8,7 +8,8 @@ import (
 	"go.uber.org/zap/zapcore"
 )
 
-// CertMagicLogger forwards CertMagic's required Zap logger to the slog handler.
+// CertMagicLogger returns the zap logger that CertMagic requires.
+// The zap logger sends all records to the handler of logger.
 func CertMagicLogger(logger *slog.Logger) *zap.Logger {
 	return zap.New(&slogCore{handler: logger.Handler()})
 }

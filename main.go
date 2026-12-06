@@ -5,9 +5,9 @@ import (
 )
 
 var (
-	// Version is the human readable version of intercert.
+	// Version is the release version. The release build sets it with -ldflags.
 	Version = "DEV-SNAPSHOT"
-	// Commit is the git commit used to build this version.
+	// Commit is the git commit. The release build sets it with -ldflags.
 	Commit = "N/A"
 )
 

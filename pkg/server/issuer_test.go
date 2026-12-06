@@ -1,9 +1,12 @@
 package server
 
 import (
+	"crypto"
 	"crypto/ecdsa"
+	"crypto/ed25519"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
 	"log/slog"
@@ -25,14 +28,14 @@ func TestCertificateMaintenanceReloadsRenewedCertificate(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(issuer.cache.Stop)
-	issuer.client.DisableARI = true
+	issuer.magic.DisableARI = true
 
 	const name = "example.com"
-	storeManagedCertificate(t, issuer.client, name, 1, time.Now().Add(time.Hour))
-	if _, err = issuer.client.CacheManagedCertificate(t.Context(), name); err != nil {
+	storeManagedCertificate(t, issuer.magic, name, 1, time.Now().Add(time.Hour))
+	if _, err = issuer.magic.CacheManagedCertificate(t.Context(), name); err != nil {
 		t.Fatal(err)
 	}
-	storeManagedCertificate(t, issuer.client, name, 2, time.Now().Add(30*24*time.Hour))
+	storeManagedCertificate(t, issuer.magic, name, 2, time.Now().Add(30*24*time.Hour))
 
 	if err = issuer.cache.RenewManagedCertificates(t.Context()); err != nil {
 		t.Fatal(err)
@@ -53,7 +56,7 @@ func TestDNSChallengeTTL(t *testing.T) {
 	}
 	t.Cleanup(issuer.cache.Stop)
 
-	acmeIssuer := issuer.client.Issuers[0].(*certmagic.ACMEIssuer)
+	acmeIssuer := issuer.magic.Issuers[0].(*certmagic.ACMEIssuer)
 	solver := acmeIssuer.DNS01Solver.(*certmagic.DNS01Solver)
 	if solver.TTL != time.Minute {
 		t.Fatalf("DNS challenge TTL = %s, want %s", solver.TTL, time.Minute)
@@ -87,5 +90,34 @@ func storeManagedCertificate(t *testing.T, cfg *certmagic.Config, name string, s
 		if err = cfg.Storage.Store(t.Context(), path, contents); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestPEMEncodingRoundTrip(t *testing.T) {
+	t.Parallel()
+	for name, newKey := range map[string]func() (crypto.Signer, error){
+		"ecdsa":   func() (crypto.Signer, error) { return ecdsa.GenerateKey(elliptic.P256(), rand.Reader) },
+		"ed25519": func() (crypto.Signer, error) { _, k, err := ed25519.GenerateKey(rand.Reader); return k, err },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			key, err := newKey()
+			if err != nil {
+				t.Fatal(err)
+			}
+			tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), NotAfter: time.Now().Add(time.Hour)}
+			der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, key.Public(), key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			keyPEM, err := pemEncodeKey(key)
+			if err != nil {
+				t.Fatal(err)
+			}
+			certPEM := pemEncodeCerts(tls.Certificate{Certificate: [][]byte{der, der}})
+			if _, err = tls.X509KeyPair([]byte(certPEM), keyPEM); err != nil {
+				t.Fatalf("client cannot load the encoded pair: %v", err)
+			}
+		})
 	}
 }

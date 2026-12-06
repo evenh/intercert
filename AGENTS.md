@@ -1,92 +1,143 @@
 # AGENTS.md
 
-Guidance for coding agents (and humans) working on intercert. Keep it current: every change that
-adds a convention, command, package or config key updates this file in the same commit.
+This file gives instructions to coding agents and to humans who work on intercert.
 
-## What this is
+Update this file in the same commit as each change that adds a convention, a command, a package
+or a configuration key.
 
-intercert brings ACME (Let's Encrypt) certificates to machines that cannot answer HTTP or
-TLS-ALPN challenges. A **server** obtains certificates with DNS-01 through CertMagic and delivers
-them over gRPC to **clients**, which store them on disk and receive renewal events.
+## What intercert does
+
+intercert gets ACME certificates (Let's Encrypt) for machines that cannot answer HTTP-01 or
+TLS-ALPN-01 challenges.
+
+- The **server** gets each certificate with a DNS-01 challenge through CertMagic.
+- The server sends the certificate and its private key to **clients** over gRPC.
+- Clients write the certificates to disk and get renewal events from the server.
 
 ## Layout
 
-| Path | What |
+| Path | Contents |
 |---|---|
-| `main.go`, `cmd/` | Cobra commands: `serve`, `client`, `version`. Config through viper (`~/.intercert/config.yaml`). |
-| `proto/api/v1alpha1/api.proto` | API definition. Regenerate with `make proto` (needs `buf`). |
-| `pkg/api/v1alpha1/` | Generated code. Never edit by hand. |
-| `pkg/server/` | Issuer service (CertMagic), domain whitelist, renewal fan-out. |
-| `pkg/client/` | Client run loop, worker queue, renewal watch, reconcile, certificate storage. |
-| `pkg/dnsprovider/` | libdns provider lookup (DigitalOcean today). To add a provider, add a `case` in `GetProvider` and one constructor file. |
-| `pkg/logging/` | `NewLogger(w, debug)` and the CertMagic zap → slog bridge. `cmd/` owns the process logger and calls `slog.SetDefault`. Packages get a `*slog.Logger` injected. |
-| `.github/workflows/ci.yml` | vet, race tests, golangci-lint, no-Kubernetes guard, cross-builds. |
+| `main.go`, `cmd/` | Cobra commands: `serve`, `client`, `version`. Viper reads the configuration from `~/.intercert/config.yaml`. |
+| `proto/api/v1alpha1/api.proto` | API definition. Run `make proto` after a change (`buf` is necessary). |
+| `pkg/api/v1alpha1/` | Generated code. Do not edit it by hand. |
+| `pkg/server/` | Issuer service (CertMagic), domain allowlist, distribution of renewal events. |
+| `pkg/client/` | Client run loop, worker queue, renewal stream, reconcile, certificate storage. |
+| `pkg/dnsprovider/` | DNS providers for libdns (DigitalOcean). To add a provider, add a `case` in `New` and a constructor file. |
+| `pkg/logging/` | `NewLogger(w, debug)` and the bridge from CertMagic (zap) to slog. |
+| `.github/workflows/ci.yml` | CI: vet, race tests, golangci-lint, the Kubernetes check, cross-builds. |
+
+`cmd/` owns the logger of the process and calls `slog.SetDefault`. All other packages get a
+`*slog.Logger` as a parameter.
 
 ## Commands
 
 ```bash
-go test -race ./...      # required before every commit
+go test -race ./...      # Run before each commit.
 go vet ./...
-golangci-lint run ./...  # or `make lint`; config in .golangci.yml (see below)
-make build               # dist/intercert
-make proto               # after editing .proto
-GOOS=windows go build ./... && GOOS=linux go build ./...   # cross-build check
+golangci-lint run ./...  # Or `make lint`.
+make build               # Writes dist/intercert.
+make proto               # Run after a change to a .proto file.
+GOOS=windows go build ./... && GOOS=linux go build ./...   # Cross-build check.
 ```
 
-Live ACME and DNS are never part of automated tests.
+Automated tests do not use a live ACME CA or a live DNS provider.
 
-## Conventions
+## Go conventions
 
-- **Go version:** follow `go.mod` (currently 1.27). Use modern stdlib (`slices`, `maps`,
-  `sync.WaitGroup.Go`, `log/slog`, range-over-int).
-- **Minimal code:** take the simplest thing that works. Prefer the stdlib, then a dependency
-  already in `go.mod`, and add a new dependency only when a few lines cannot do the job. Add no
-  interface with only one implementation. Mark a deliberate shortcut with a `ponytail:` comment
-  that names its limit and the upgrade path.
-- **context.Context:** it is the first parameter and is never stored in structs. Propagate the
-  caller's ctx all the way down (gRPC handler → policy → store → CertMagic). Every client RPC
-  gets a `context.WithTimeout`. Use `context.WithoutCancel` only for work that must outlive the
-  request, such as audit writes. The authenticated caller travels in ctx (unexported key type)
-  and is set by the auth interceptor.
-- **gRPC errors:** return `status.Error` with a specific code (`Unauthenticated`,
-  `PermissionDenied`, `FailedPrecondition`, `Unavailable`, `InvalidArgument`). Raw errors reach
-  the client as `Unknown`.
-- **Logging:** use `log/slog` with structured fields (`dns_name`, `machine_id`, `error`). Never
-  log private keys, enrollment keys or tokens.
-- **Shutdown:** the server's `Run(ctx, …)` stops on ctx cancel. It calls `GracefulStop` and
-  falls back to `Stop` after 20 s, because renewal streams only end when the client leaves.
-  Long-lived handlers must return when `stream.Context()` is done.
-- **Files with key material:** write atomically (temp file + rename) with mode `0600`.
-- **No Kubernetes dependency:** never import `k8s.io/*` or `sigs.k8s.io/*`. Kubernetes support
-  comes from generic conventions only: config from env and `*_file`, `/healthz` and `/readyz`,
-  SIGTERM drain, JSON logs, Prometheus `/metrics`.
-- **Tests:**
-  - use the stdlib `testing` package and table-driven tests where they fit;
-  - use `testing/synctest` for anything time- or goroutine-dependent, never real sleeps;
-  - fake gRPC peers by implementing the generated client/server interfaces (see
-    `pkg/client/client_test.go`);
-  - always run with `-race`.
-  
-  Do not add testify. The project dropped it.
-- **Lint:** `.golangci.yml` is the maratori golden config pinned to v2.15.0, matching
-  golangci-lint 2.15.0. Bump the config and the tool together.
-  - Mark local changes with an `intercert:` comment.
-  - Do not add `//nolint` without a specific linter and a reason (nolintlint enforces this).
-    Prefer fixing the code.
-  - The tree is lint-clean, and CI keeps it so.
-  - Scoped exclusions (all marked `intercert:`) cover:
-    - cobra/ldflags globals and `init` in `cmd/` and `main.go`;
-    - the process logger in `cmd/`;
-    - `certmagic.UserAgent`;
+- **Go version.** Use the version in `go.mod` (1.27). Use the modern standard library:
+  `slices`, `maps`, `sync.WaitGroup.Go`, `log/slog`, `testing/synctest`, range over int.
+- **Idioms.** Write idiomatic Go:
+  - Do not use a `Get` prefix on getters. Write `DialAddr()`, not `GetDialAddr()`.
+    Generated protobuf getters are the exception.
+  - Name the main entry point of a package `Run(ctx, …) error`. Name constructors `New…`.
+  - Return errors. Do not call `os.Exit` or `log.Fatal` outside `cmd/` and `main.go`.
+  - Wrap errors with `fmt.Errorf("verb object: %w", err)`. Error strings start with a
+    lowercase letter and have no final period.
+  - Doc comments start with the name of the item and are full sentences.
+  - Accept interfaces and return concrete types. Do not add an interface that has only one
+    implementation.
+  - Use the standard library before a dependency. For example, use `os.UserHomeDir`, not a
+    home-directory package.
+- **Minimal code.** Use the simplest solution that works. Add a new dependency only when a few
+  lines of code cannot do the same work. If you take a shortcut deliberately, add a
+  `ponytail:` comment. The comment gives the limit and the upgrade path.
+- **context.Context.**
+  - `ctx` is the first parameter. Do not keep it in a struct.
+  - Pass the ctx of the caller to each layer: gRPC handler, policy, store, CertMagic.
+  - Give each client RPC a deadline with `context.WithTimeout`.
+  - Use `context.WithoutCancel` only for work that must continue after the request, for
+    example an audit write.
+  - The auth interceptor puts the authenticated caller in ctx with an unexported key type.
+- **gRPC errors.** Return `status.Error` with a specific code: `Unauthenticated`,
+  `PermissionDenied`, `FailedPrecondition`, `Unavailable` or `InvalidArgument`. A plain error
+  gets to the client as `Unknown`.
+- **Logging.** Use `log/slog` with structured fields: `dns_name`, `machine_id`, `error`. Use
+  the `*Context` functions when a ctx is available. Do not log private keys, enrollment keys or
+  tokens.
+- **Shutdown.** `server.Run(ctx, …)` stops when ctx is canceled.
+  - It calls `GracefulStop`. After 20 s it calls `Stop`, because renewal streams stay open
+    until the client disconnects.
+  - A handler that runs for a long time must return when `stream.Context()` is done.
+- **Files with key material.** Write the file to a temporary file, then rename it. Use mode
+  `0600`.
+- **No Kubernetes dependency.** Do not import `k8s.io/*` or `sigs.k8s.io/*`. Kubernetes
+  support comes from general conventions only: configuration from the environment and
+  files, `/healthz` and `/readyz`, a drain on SIGTERM, JSON logs and Prometheus metrics.
+- **Tests.**
+  - Use the standard `testing` package. Use table-driven tests where they apply.
+  - Use `testing/synctest` for tests that depend on time or goroutines. Do not use real sleeps.
+  - To make a fake gRPC peer, implement the generated client or server interface. Use
+    `pkg/client/client_test.go` as an example.
+  - Run the tests with `-race`.
+  - Do not add testify. The project removed it.
+- **Lint.** `.golangci.yml` is the golden configuration of maratori, pinned to v2.15.0.
+  - Use golangci-lint 2.15.0. Update the configuration and the tool together.
+  - Mark each local change in the configuration with an `intercert:` comment.
+  - Correct the code before you add `//nolint`. A `//nolint` must name the linter and give a
+    reason. nolintlint makes sure that it does.
+  - The tree has no lint issues. CI keeps it that way.
+  - Scoped exclusions (marked `intercert:`) cover these items:
+    - Cobra and `-ldflags` globals and `init` in `cmd/` and `main.go`.
+    - The logger of the process in `cmd/`.
+    - `certmagic.UserAgent`.
     - `testpackage`.
-  - The four "Skipped 0 issues" warnings come from upstream rules that match nothing yet.
-    Leave them as upstream wrote them.
-- **Docs:** `README.md` describes what the code does **now**, not what is planned. Update it in
-  the same commit as the behaviour change.
-- **Commits:** a short imperative subject (≤ 50 characters, e.g. "Keep certificate retries
-  inside each worker") and a body that explains why. One logical change per commit.
+  - golangci-lint shows four "Skipped 0 issues" warnings. They come from upstream rules that
+    do not match code yet. Do not change these rules.
 
-## Security status (read before touching the server or the client)
+## Writing conventions
 
-The gRPC transport is currently **plaintext and unauthenticated** (finding #1). Do not add
-features that widen this exposure.
+- Write all prose in Simplified Technical English (ASD-STE100), pragmatic mode. This
+  applies to:
+  - `README.md`, `AGENTS.md` and the files in `docs/`.
+  - Doc comments and code comments.
+  - Error strings, log messages and command help text.
+  - Commit messages.
+- Use the rules of STE:
+  - Procedures: imperative, not more than 20 words in each sentence.
+  - Descriptions: not more than 25 words in each sentence.
+  - Use only these modal verbs: can, will, must.
+  - Do not use semicolons or contractions.
+  - Put a condition before the command: "If X, do Y."
+- Use one word for one concept:
+
+  | Concept | Use | Do not use |
+  |---|---|---|
+  | settings of a program | configuration | config, settings (in prose) |
+  | make sure that something is true | make sure that | check, verify, ensure, confirm |
+  | list of allowed domains | domain allowlist | whitelist |
+  | a host that runs the client | machine | node, host (for a client) |
+  | a server pod | replica | instance |
+  | secret for enrollment | enrollment key | token |
+
+- `README.md` tells what the code does now, not the future work. Update it in the same
+  commit as the change in behavior.
+- Commits: the subject is an imperative sentence of 50 characters or fewer. The body tells why.
+  Make one commit for each logical change.
+
+## Security status
+
+Read this before you change the server or the client.
+
+The gRPC transport has no encryption and no authentication (finding #1). Do not add features
+that make this exposure larger.
