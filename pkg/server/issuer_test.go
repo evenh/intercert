@@ -39,6 +39,20 @@ func TestCertificateMaintenanceReloadsRenewedCertificate(t *testing.T) {
 	}
 }
 
+func TestDNSChallengeTTL(t *testing.T) {
+	t.Setenv("DO_AUTH_TOKEN", "unused")
+	issuer := NewIssuerService(&config.ServerConfig{
+		DNSProvider: "digitalocean", Storage: t.TempDir(),
+	}, "test", slog.New(slog.DiscardHandler))
+	t.Cleanup(issuer.cache.Stop)
+
+	acmeIssuer := issuer.client.Issuers[0].(*certmagic.ACMEIssuer)
+	solver := acmeIssuer.DNS01Solver.(*certmagic.DNS01Solver)
+	if solver.TTL != time.Minute {
+		t.Fatalf("DNS challenge TTL = %s, want %s", solver.TTL, time.Minute)
+	}
+}
+
 func storeManagedCertificate(t *testing.T, cfg *certmagic.Config, name string, serial int64, expires time.Time) {
 	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
