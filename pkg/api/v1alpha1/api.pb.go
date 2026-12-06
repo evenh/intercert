@@ -21,6 +21,63 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
+// The enrollment state of a machine.
+type EnrollmentState int32
+
+const (
+	EnrollmentState_ENROLLMENT_STATE_UNSPECIFIED EnrollmentState = 0
+	// An administrator must approve the machine.
+	EnrollmentState_ENROLLMENT_STATE_PENDING  EnrollmentState = 1
+	EnrollmentState_ENROLLMENT_STATE_APPROVED EnrollmentState = 2
+	EnrollmentState_ENROLLMENT_STATE_DENIED   EnrollmentState = 3
+	EnrollmentState_ENROLLMENT_STATE_REVOKED  EnrollmentState = 4
+)
+
+// Enum value maps for EnrollmentState.
+var (
+	EnrollmentState_name = map[int32]string{
+		0: "ENROLLMENT_STATE_UNSPECIFIED",
+		1: "ENROLLMENT_STATE_PENDING",
+		2: "ENROLLMENT_STATE_APPROVED",
+		3: "ENROLLMENT_STATE_DENIED",
+		4: "ENROLLMENT_STATE_REVOKED",
+	}
+	EnrollmentState_value = map[string]int32{
+		"ENROLLMENT_STATE_UNSPECIFIED": 0,
+		"ENROLLMENT_STATE_PENDING":     1,
+		"ENROLLMENT_STATE_APPROVED":    2,
+		"ENROLLMENT_STATE_DENIED":      3,
+		"ENROLLMENT_STATE_REVOKED":     4,
+	}
+)
+
+func (x EnrollmentState) Enum() *EnrollmentState {
+	p := new(EnrollmentState)
+	*p = x
+	return p
+}
+
+func (x EnrollmentState) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (EnrollmentState) Descriptor() protoreflect.EnumDescriptor {
+	return file_api_v1alpha1_api_proto_enumTypes[0].Descriptor()
+}
+
+func (EnrollmentState) Type() protoreflect.EnumType {
+	return &file_api_v1alpha1_api_proto_enumTypes[0]
+}
+
+func (x EnrollmentState) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use EnrollmentState.Descriptor instead.
+func (EnrollmentState) EnumDescriptor() ([]byte, []int) {
+	return file_api_v1alpha1_api_proto_rawDescGZIP(), []int{0}
+}
+
 // Request for a certificate to be issued
 type IssueCertRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
@@ -312,6 +369,251 @@ func (x *OnCertificateRenewalResponse) GetDnsName() string {
 	return ""
 }
 
+// A request to enroll a machine. The enrollment key, if any, is in the metadata
+// "authorization: Bearer <key>".
+type EnrollRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// DER-encoded PKCS #10 request. Its signature proves that the machine has the private key.
+	Csr []byte `protobuf:"bytes,1,opt,name=csr,proto3" json:"csr,omitempty"`
+	// The host name that the machine claims. The identity certificate has it as CommonName.
+	Hostname      string `protobuf:"bytes,2,opt,name=hostname,proto3" json:"hostname,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EnrollRequest) Reset() {
+	*x = EnrollRequest{}
+	mi := &file_api_v1alpha1_api_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EnrollRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EnrollRequest) ProtoMessage() {}
+
+func (x *EnrollRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_api_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EnrollRequest.ProtoReflect.Descriptor instead.
+func (*EnrollRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_api_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *EnrollRequest) GetCsr() []byte {
+	if x != nil {
+		return x.Csr
+	}
+	return nil
+}
+
+func (x *EnrollRequest) GetHostname() string {
+	if x != nil {
+		return x.Hostname
+	}
+	return ""
+}
+
+// The enrollment of a machine.
+type EnrollResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Hex SHA-256 of the public key of the machine.
+	MachineId string          `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
+	State     EnrollmentState `protobuf:"varint,2,opt,name=state,proto3,enum=api.v1alpha1.EnrollmentState" json:"state,omitempty"`
+	// DER-encoded client certificate. Only set if the state is approved.
+	IdentityCertificate []byte `protobuf:"bytes,3,opt,name=identity_certificate,json=identityCertificate,proto3" json:"identity_certificate,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *EnrollResponse) Reset() {
+	*x = EnrollResponse{}
+	mi := &file_api_v1alpha1_api_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EnrollResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EnrollResponse) ProtoMessage() {}
+
+func (x *EnrollResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_api_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EnrollResponse.ProtoReflect.Descriptor instead.
+func (*EnrollResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_api_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *EnrollResponse) GetMachineId() string {
+	if x != nil {
+		return x.MachineId
+	}
+	return ""
+}
+
+func (x *EnrollResponse) GetState() EnrollmentState {
+	if x != nil {
+		return x.State
+	}
+	return EnrollmentState_ENROLLMENT_STATE_UNSPECIFIED
+}
+
+func (x *EnrollResponse) GetIdentityCertificate() []byte {
+	if x != nil {
+		return x.IdentityCertificate
+	}
+	return nil
+}
+
+type GetEnrollmentRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	MachineId     string                 `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetEnrollmentRequest) Reset() {
+	*x = GetEnrollmentRequest{}
+	mi := &file_api_v1alpha1_api_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetEnrollmentRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetEnrollmentRequest) ProtoMessage() {}
+
+func (x *GetEnrollmentRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_api_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetEnrollmentRequest.ProtoReflect.Descriptor instead.
+func (*GetEnrollmentRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_api_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *GetEnrollmentRequest) GetMachineId() string {
+	if x != nil {
+		return x.MachineId
+	}
+	return ""
+}
+
+// A request for a new identity certificate for the same key. It needs mTLS.
+type RenewIdentityRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RenewIdentityRequest) Reset() {
+	*x = RenewIdentityRequest{}
+	mi := &file_api_v1alpha1_api_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RenewIdentityRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RenewIdentityRequest) ProtoMessage() {}
+
+func (x *RenewIdentityRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_api_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RenewIdentityRequest.ProtoReflect.Descriptor instead.
+func (*RenewIdentityRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_api_proto_rawDescGZIP(), []int{9}
+}
+
+type RenewIdentityResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// DER-encoded client certificate.
+	IdentityCertificate []byte `protobuf:"bytes,1,opt,name=identity_certificate,json=identityCertificate,proto3" json:"identity_certificate,omitempty"`
+	unknownFields       protoimpl.UnknownFields
+	sizeCache           protoimpl.SizeCache
+}
+
+func (x *RenewIdentityResponse) Reset() {
+	*x = RenewIdentityResponse{}
+	mi := &file_api_v1alpha1_api_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RenewIdentityResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RenewIdentityResponse) ProtoMessage() {}
+
+func (x *RenewIdentityResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_api_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RenewIdentityResponse.ProtoReflect.Descriptor instead.
+func (*RenewIdentityResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_api_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *RenewIdentityResponse) GetIdentityCertificate() []byte {
+	if x != nil {
+		return x.IdentityCertificate
+	}
+	return nil
+}
+
 var File_api_v1alpha1_api_proto protoreflect.FileDescriptor
 
 const file_api_v1alpha1_api_proto_rawDesc = "" +
@@ -331,11 +633,35 @@ const file_api_v1alpha1_api_proto_rawDesc = "" +
 	"\x1bOnCertificateRenewalRequest\x12\x1b\n" +
 	"\tdns_names\x18\x01 \x03(\tR\bdnsNames\"9\n" +
 	"\x1cOnCertificateRenewalResponse\x12\x19\n" +
-	"\bdns_name\x18\x01 \x01(\tR\adnsName2\x9e\x02\n" +
+	"\bdns_name\x18\x01 \x01(\tR\adnsName\"=\n" +
+	"\rEnrollRequest\x12\x10\n" +
+	"\x03csr\x18\x01 \x01(\fR\x03csr\x12\x1a\n" +
+	"\bhostname\x18\x02 \x01(\tR\bhostname\"\x97\x01\n" +
+	"\x0eEnrollResponse\x12\x1d\n" +
+	"\n" +
+	"machine_id\x18\x01 \x01(\tR\tmachineId\x123\n" +
+	"\x05state\x18\x02 \x01(\x0e2\x1d.api.v1alpha1.EnrollmentStateR\x05state\x121\n" +
+	"\x14identity_certificate\x18\x03 \x01(\fR\x13identityCertificate\"5\n" +
+	"\x14GetEnrollmentRequest\x12\x1d\n" +
+	"\n" +
+	"machine_id\x18\x01 \x01(\tR\tmachineId\"\x16\n" +
+	"\x14RenewIdentityRequest\"J\n" +
+	"\x15RenewIdentityResponse\x121\n" +
+	"\x14identity_certificate\x18\x01 \x01(\fR\x13identityCertificate*\xab\x01\n" +
+	"\x0fEnrollmentState\x12 \n" +
+	"\x1cENROLLMENT_STATE_UNSPECIFIED\x10\x00\x12\x1c\n" +
+	"\x18ENROLLMENT_STATE_PENDING\x10\x01\x12\x1d\n" +
+	"\x19ENROLLMENT_STATE_APPROVED\x10\x02\x12\x1b\n" +
+	"\x17ENROLLMENT_STATE_DENIED\x10\x03\x12\x1c\n" +
+	"\x18ENROLLMENT_STATE_REVOKED\x10\x042\x9e\x02\n" +
 	"\x18CertificateIssuerService\x12N\n" +
 	"\tIssueCert\x12\x1e.api.v1alpha1.IssueCertRequest\x1a\x1f.api.v1alpha1.IssueCertResponse\"\x00\x12?\n" +
 	"\x04Ping\x12\x19.api.v1alpha1.PingRequest\x1a\x1a.api.v1alpha1.PingResponse\"\x00\x12q\n" +
-	"\x14OnCertificateRenewal\x12).api.v1alpha1.OnCertificateRenewalRequest\x1a*.api.v1alpha1.OnCertificateRenewalResponse\"\x000\x01B\xaa\x01\n" +
+	"\x14OnCertificateRenewal\x12).api.v1alpha1.OnCertificateRenewalRequest\x1a*.api.v1alpha1.OnCertificateRenewalResponse\"\x000\x012\x8b\x02\n" +
+	"\x11EnrollmentService\x12E\n" +
+	"\x06Enroll\x12\x1b.api.v1alpha1.EnrollRequest\x1a\x1c.api.v1alpha1.EnrollResponse\"\x00\x12S\n" +
+	"\rGetEnrollment\x12\".api.v1alpha1.GetEnrollmentRequest\x1a\x1c.api.v1alpha1.EnrollResponse\"\x00\x12Z\n" +
+	"\rRenewIdentity\x12\".api.v1alpha1.RenewIdentityRequest\x1a#.api.v1alpha1.RenewIdentityResponse\"\x00B\xaa\x01\n" +
 	"\x10com.api.v1alpha1B\bApiProtoP\x01Z;github.com/evenh/intercert/pkg/api/api/v1alpha1;apiv1alpha1\xa2\x02\x03AXX\xaa\x02\fApi.V1alpha1\xca\x02\fApi\\V1alpha1\xe2\x02\x18Api\\V1alpha1\\GPBMetadata\xea\x02\rApi::V1alpha1b\x06proto3"
 
 var (
@@ -350,27 +676,41 @@ func file_api_v1alpha1_api_proto_rawDescGZIP() []byte {
 	return file_api_v1alpha1_api_proto_rawDescData
 }
 
-var file_api_v1alpha1_api_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_api_v1alpha1_api_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
+var file_api_v1alpha1_api_proto_msgTypes = make([]protoimpl.MessageInfo, 11)
 var file_api_v1alpha1_api_proto_goTypes = []any{
-	(*IssueCertRequest)(nil),             // 0: api.v1alpha1.IssueCertRequest
-	(*IssueCertResponse)(nil),            // 1: api.v1alpha1.IssueCertResponse
-	(*PingRequest)(nil),                  // 2: api.v1alpha1.PingRequest
-	(*PingResponse)(nil),                 // 3: api.v1alpha1.PingResponse
-	(*OnCertificateRenewalRequest)(nil),  // 4: api.v1alpha1.OnCertificateRenewalRequest
-	(*OnCertificateRenewalResponse)(nil), // 5: api.v1alpha1.OnCertificateRenewalResponse
+	(EnrollmentState)(0),                 // 0: api.v1alpha1.EnrollmentState
+	(*IssueCertRequest)(nil),             // 1: api.v1alpha1.IssueCertRequest
+	(*IssueCertResponse)(nil),            // 2: api.v1alpha1.IssueCertResponse
+	(*PingRequest)(nil),                  // 3: api.v1alpha1.PingRequest
+	(*PingResponse)(nil),                 // 4: api.v1alpha1.PingResponse
+	(*OnCertificateRenewalRequest)(nil),  // 5: api.v1alpha1.OnCertificateRenewalRequest
+	(*OnCertificateRenewalResponse)(nil), // 6: api.v1alpha1.OnCertificateRenewalResponse
+	(*EnrollRequest)(nil),                // 7: api.v1alpha1.EnrollRequest
+	(*EnrollResponse)(nil),               // 8: api.v1alpha1.EnrollResponse
+	(*GetEnrollmentRequest)(nil),         // 9: api.v1alpha1.GetEnrollmentRequest
+	(*RenewIdentityRequest)(nil),         // 10: api.v1alpha1.RenewIdentityRequest
+	(*RenewIdentityResponse)(nil),        // 11: api.v1alpha1.RenewIdentityResponse
 }
 var file_api_v1alpha1_api_proto_depIdxs = []int32{
-	0, // 0: api.v1alpha1.CertificateIssuerService.IssueCert:input_type -> api.v1alpha1.IssueCertRequest
-	2, // 1: api.v1alpha1.CertificateIssuerService.Ping:input_type -> api.v1alpha1.PingRequest
-	4, // 2: api.v1alpha1.CertificateIssuerService.OnCertificateRenewal:input_type -> api.v1alpha1.OnCertificateRenewalRequest
-	1, // 3: api.v1alpha1.CertificateIssuerService.IssueCert:output_type -> api.v1alpha1.IssueCertResponse
-	3, // 4: api.v1alpha1.CertificateIssuerService.Ping:output_type -> api.v1alpha1.PingResponse
-	5, // 5: api.v1alpha1.CertificateIssuerService.OnCertificateRenewal:output_type -> api.v1alpha1.OnCertificateRenewalResponse
-	3, // [3:6] is the sub-list for method output_type
-	0, // [0:3] is the sub-list for method input_type
-	0, // [0:0] is the sub-list for extension type_name
-	0, // [0:0] is the sub-list for extension extendee
-	0, // [0:0] is the sub-list for field type_name
+	0,  // 0: api.v1alpha1.EnrollResponse.state:type_name -> api.v1alpha1.EnrollmentState
+	1,  // 1: api.v1alpha1.CertificateIssuerService.IssueCert:input_type -> api.v1alpha1.IssueCertRequest
+	3,  // 2: api.v1alpha1.CertificateIssuerService.Ping:input_type -> api.v1alpha1.PingRequest
+	5,  // 3: api.v1alpha1.CertificateIssuerService.OnCertificateRenewal:input_type -> api.v1alpha1.OnCertificateRenewalRequest
+	7,  // 4: api.v1alpha1.EnrollmentService.Enroll:input_type -> api.v1alpha1.EnrollRequest
+	9,  // 5: api.v1alpha1.EnrollmentService.GetEnrollment:input_type -> api.v1alpha1.GetEnrollmentRequest
+	10, // 6: api.v1alpha1.EnrollmentService.RenewIdentity:input_type -> api.v1alpha1.RenewIdentityRequest
+	2,  // 7: api.v1alpha1.CertificateIssuerService.IssueCert:output_type -> api.v1alpha1.IssueCertResponse
+	4,  // 8: api.v1alpha1.CertificateIssuerService.Ping:output_type -> api.v1alpha1.PingResponse
+	6,  // 9: api.v1alpha1.CertificateIssuerService.OnCertificateRenewal:output_type -> api.v1alpha1.OnCertificateRenewalResponse
+	8,  // 10: api.v1alpha1.EnrollmentService.Enroll:output_type -> api.v1alpha1.EnrollResponse
+	8,  // 11: api.v1alpha1.EnrollmentService.GetEnrollment:output_type -> api.v1alpha1.EnrollResponse
+	11, // 12: api.v1alpha1.EnrollmentService.RenewIdentity:output_type -> api.v1alpha1.RenewIdentityResponse
+	7,  // [7:13] is the sub-list for method output_type
+	1,  // [1:7] is the sub-list for method input_type
+	1,  // [1:1] is the sub-list for extension type_name
+	1,  // [1:1] is the sub-list for extension extendee
+	0,  // [0:1] is the sub-list for field type_name
 }
 
 func init() { file_api_v1alpha1_api_proto_init() }
@@ -383,13 +723,14 @@ func file_api_v1alpha1_api_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_api_v1alpha1_api_proto_rawDesc), len(file_api_v1alpha1_api_proto_rawDesc)),
-			NumEnums:      0,
-			NumMessages:   6,
+			NumEnums:      1,
+			NumMessages:   11,
 			NumExtensions: 0,
-			NumServices:   1,
+			NumServices:   2,
 		},
 		GoTypes:           file_api_v1alpha1_api_proto_goTypes,
 		DependencyIndexes: file_api_v1alpha1_api_proto_depIdxs,
+		EnumInfos:         file_api_v1alpha1_api_proto_enumTypes,
 		MessageInfos:      file_api_v1alpha1_api_proto_msgTypes,
 	}.Build()
 	File_api_v1alpha1_api_proto = out.File

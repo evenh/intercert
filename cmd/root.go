@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -41,7 +42,8 @@ func initConfig() {
 	viper.SetConfigName("config")
 	viper.SetConfigType("yaml")
 	viper.AddConfigPath(DefaultIntercertDir)
-	if err := viper.ReadInConfig(); err != nil {
+	// Without a configuration file, the flags and their defaults apply.
+	if err := viper.ReadInConfig(); err != nil && !errors.As(err, &viper.ConfigFileNotFoundError{}) {
 		PrintErrorAndExit(fmt.Errorf("read configuration: %w", err))
 	}
 }

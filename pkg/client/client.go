@@ -2,13 +2,11 @@ package client
 
 import (
 	"context"
-	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"fmt"
 	"log/slog"
 	"os"
-	"path/filepath"
 	"runtime"
 	"sync"
 	"time"
@@ -34,19 +32,21 @@ func Run(ctx context.Context, config *config.ClientConfig, userAgent string, log
 	if err := validateConfig(config); err != nil {
 		return fmt.Errorf("invalid client configuration: %w", err)
 	}
-	creds, err := transportCredentials(config)
+	id, err := loadIdentity(config.IdentityDir())
 	if err != nil {
 		return err
 	}
+	if err = ensureIdentity(ctx, config, id, userAgent, logger); err != nil {
+		if ctx.Err() != nil {
+			return nil
+		}
+		return err
+	}
 	addr := config.DialAddr()
-	logger.InfoContext(ctx, "connecting to the server", "address", addr)
-	conn, err := grpc.NewClient(addr,
-		grpc.WithConnectParams(grpc.ConnectParams{Backoff: backoff.DefaultConfig}),
-		grpc.WithTransportCredentials(creds),
-		grpc.WithUserAgent(userAgent+";"),
-	)
+	logger.InfoContext(ctx, "connecting to the server", "address", addr, "machine_id", id.id)
+	conn, err := dial(config, id, userAgent)
 	if err != nil {
-		return fmt.Errorf("configure connection to %s: %w", addr, err)
+		return err
 	}
 	defer conn.Close()
 
@@ -62,31 +62,40 @@ func Run(ctx context.Context, config *config.ClientConfig, userAgent string, log
 		return err
 	}
 	logger.InfoContext(ctx, "the client is running", "address", addr)
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		renewIdentity(ctx, api.NewEnrollmentServiceClient(conn), id, logger.With("subsystem", "identity"))
+	})
 	runClient(ctx, client, storage, config.Domains, logger)
+	wg.Wait()
 	return nil
 }
 
-// transportCredentials returns mTLS credentials with the identity of the machine. The client
+// dial returns a connection to the server with mTLS and the identity of the machine. The client
 // trusts the CA certificates in ServerCAFile, or the system roots if ServerCAFile is empty.
-func transportCredentials(config *config.ClientConfig) (credentials.TransportCredentials, error) {
-	dir := config.IdentityDir()
-	cert, err := tls.LoadX509KeyPair(filepath.Join(dir, "cert.pem"), filepath.Join(dir, "key.pem"))
-	if err != nil {
-		return nil, fmt.Errorf("load the machine identity from %s (the machine must be enrolled): %w", dir, err)
-	}
+func dial(config *config.ClientConfig, id *machineIdentity, userAgent string) (*grpc.ClientConn, error) {
 	tlsConfig := identity.TLSConfig()
-	tlsConfig.Certificates = []tls.Certificate{cert}
+	tlsConfig.GetClientCertificate = id.clientCertificate
 	if config.ServerCAFile != "" {
-		caPEM, readErr := os.ReadFile(config.ServerCAFile)
-		if readErr != nil {
-			return nil, fmt.Errorf("read the server CA file: %w", readErr)
+		caPEM, err := os.ReadFile(config.ServerCAFile)
+		if err != nil {
+			return nil, fmt.Errorf("read the server CA file: %w", err)
 		}
 		tlsConfig.RootCAs = x509.NewCertPool()
 		if !tlsConfig.RootCAs.AppendCertsFromPEM(caPEM) {
 			return nil, fmt.Errorf("the server CA file %s has no PEM certificates", config.ServerCAFile)
 		}
 	}
-	return credentials.NewTLS(tlsConfig), nil
+	addr := config.DialAddr()
+	conn, err := grpc.NewClient(addr,
+		grpc.WithConnectParams(grpc.ConnectParams{Backoff: backoff.DefaultConfig}),
+		grpc.WithTransportCredentials(credentials.NewTLS(tlsConfig)),
+		grpc.WithUserAgent(userAgent+";"),
+	)
+	if err != nil {
+		return nil, fmt.Errorf("configure connection to %s: %w", addr, err)
+	}
+	return conn, nil
 }
 
 func validateConfig(c *config.ClientConfig) error {

@@ -67,10 +67,12 @@ func Run(ctx context.Context, config *config.ServerConfig, userAgent string, log
 		return fmt.Errorf("listen on port %d: %w", config.Port, err)
 	}
 
-	auth := newAuthenticator(func(ctx context.Context, id string) (store.Machine, error) {
-		return store.LookupMachine(ctx, db, id)
+	auth := newAuthenticator(func(ctx context.Context, id, ip string) (store.Machine, error) {
+		return store.SeenMachine(ctx, db, id, ip)
 	}, logger.With("component", "auth"))
-	s := newGRPCServer(serverTLSConfig(getCertificate, ca), auth, issuerService)
+	enrollment := NewEnrollmentService(db, ca, config.EnrollmentKeys, config.IdentityLifetime,
+		logger.With("component", "enrollment"))
+	s := newGRPCServer(serverTLSConfig(getCertificate, ca), auth, issuerService, enrollment)
 	logger.InfoContext(ctx, "listening", "port", config.Port)
 	return serve(ctx, s, ln, shutdownTimeout)
 }
@@ -127,12 +129,13 @@ func serverTLSConfig(
 	return c
 }
 
-// newGRPCServer returns a gRPC server with TLS, authentication, the issuer API and the health
-// service. Reflection stays off.
+// newGRPCServer returns a gRPC server with TLS, authentication, the issuer and enrollment APIs
+// and the health service. Reflection stays off.
 func newGRPCServer(
 	tlsConfig *tls.Config,
 	auth *authenticator,
 	issuer api.CertificateIssuerServiceServer,
+	enrollment api.EnrollmentServiceServer,
 ) *grpc.Server {
 	s := grpc.NewServer(
 		grpc.Creds(credentials.NewTLS(tlsConfig)),
@@ -140,6 +143,7 @@ func newGRPCServer(
 		grpc.ChainStreamInterceptor(auth.stream),
 	)
 	api.RegisterCertificateIssuerServiceServer(s, issuer)
+	api.RegisterEnrollmentServiceServer(s, enrollment)
 	healthpb.RegisterHealthServer(s, health.NewServer())
 	return s
 }

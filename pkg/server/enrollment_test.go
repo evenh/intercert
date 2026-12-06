@@ -1,0 +1,254 @@
+package server
+
+import (
+	"context"
+	"crypto"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"log/slog"
+	"net"
+	"testing"
+	"time"
+
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
+
+	api "github.com/evenh/intercert/pkg/api/v1alpha1"
+	"github.com/evenh/intercert/pkg/config"
+	"github.com/evenh/intercert/pkg/identity"
+	"github.com/evenh/intercert/pkg/store"
+	"github.com/evenh/intercert/pkg/store/storetest"
+)
+
+const testEnrollmentKey = "test-enrollment-key"
+
+func testEnrollmentKeys() []config.EnrollmentKey {
+	return []config.EnrollmentKey{
+		{Name: "ansible", SHA256: identity.HashEnrollmentKey(testEnrollmentKey)},
+		{Name: "old", SHA256: identity.HashEnrollmentKey("old-key"), Expires: time.Now().Add(-time.Hour)},
+	}
+}
+
+func withEnrollmentKey(ctx context.Context, key string) context.Context {
+	return metadata.NewIncomingContext(ctx, metadata.Pairs("authorization", "Bearer "+key))
+}
+
+func newCSR(t *testing.T, key crypto.Signer) []byte {
+	t.Helper()
+	csr, err := x509.CreateCertificateRequest(rand.Reader,
+		&x509.CertificateRequest{Subject: pkix.Name{CommonName: "web1"}}, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return csr
+}
+
+func newKey(t *testing.T) *ecdsa.PrivateKey {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return key
+}
+
+func TestEnrollmentKey(t *testing.T) {
+	t.Parallel()
+	s := &EnrollmentService{keys: testEnrollmentKeys()}
+	tests := []struct {
+		name    string
+		ctx     context.Context //nolint:containedctx // Each case has its own metadata.
+		want    string
+		wantErr bool
+	}{
+		{"no key", t.Context(), "", false},
+		{"known key", withEnrollmentKey(t.Context(), testEnrollmentKey), "ansible", false},
+		{"unknown key", withEnrollmentKey(t.Context(), "wrong"), "", true},
+		{"expired key", withEnrollmentKey(t.Context(), "old-key"), "", true},
+		{"not a bearer value", metadata.NewIncomingContext(t.Context(),
+			metadata.Pairs("authorization", testEnrollmentKey)), "", true},
+	}
+	for _, tt := range tests {
+		got, err := s.enrollmentKey(tt.ctx, time.Now())
+		if got != tt.want || (err != nil) != tt.wantErr {
+			t.Errorf("%s: enrollmentKey = %q, %v, want %q, error %v", tt.name, got, err, tt.want, tt.wantErr)
+		}
+	}
+}
+
+func TestEnroll(t *testing.T) {
+	t.Parallel()
+	ca := testCA(t)
+	const lifetime = 24 * time.Hour
+	s := NewEnrollmentService(storetest.OpenDB(t), ca, testEnrollmentKeys(), lifetime, slog.New(slog.DiscardHandler))
+	ctx := t.Context()
+	key := newKey(t)
+	req := &api.EnrollRequest{Csr: newCSR(t, key), Hostname: "web1.example.com"}
+
+	// Without a key, the machine is pending and gets no certificate.
+	res, err := s.Enroll(ctx, req)
+	if err != nil || res.GetState() != api.EnrollmentState_ENROLLMENT_STATE_PENDING ||
+		res.GetIdentityCertificate() != nil {
+		t.Fatalf("Enroll without a key = %v, %v, want pending without a certificate", res, err)
+	}
+	wantID, _ := identity.MachineID(key.Public())
+	if res.GetMachineId() != wantID {
+		t.Fatalf("machine ID = %s, want %s", res.GetMachineId(), wantID)
+	}
+	if got, getErr := s.GetEnrollment(ctx, &api.GetEnrollmentRequest{MachineId: wantID}); getErr != nil ||
+		got.GetState() != api.EnrollmentState_ENROLLMENT_STATE_PENDING {
+		t.Fatalf("GetEnrollment = %v, %v, want pending", got, getErr)
+	}
+
+	// The same machine with a valid key becomes approved.
+	res, err = s.Enroll(withEnrollmentKey(ctx, testEnrollmentKey), req)
+	if err != nil || res.GetState() != api.EnrollmentState_ENROLLMENT_STATE_APPROVED {
+		t.Fatalf("Enroll with a key = %v, %v, want approved", res, err)
+	}
+	cert, err := x509.ParseCertificate(res.GetIdentityCertificate())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = cert.Verify(x509.VerifyOptions{
+		Roots: ca.Pool(), KeyUsages: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+	}); err != nil {
+		t.Fatalf("the identity certificate does not verify: %v", err)
+	}
+	if cert.Subject.CommonName != "web1.example.com" {
+		t.Errorf("CommonName = %q", cert.Subject.CommonName)
+	}
+	if got := time.Until(cert.NotAfter).Round(time.Hour); got != lifetime {
+		t.Errorf("the identity certificate is valid for %v, want %v", got, lifetime)
+	}
+
+	// RenewIdentity signs the key of the authenticated machine.
+	m, err := store.LookupMachine(ctx, s.db, wantID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	renewed, err := s.RenewIdentity(context.WithValue(ctx, machineKey{}, m), &api.RenewIdentityRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if renewedCert, parseErr := x509.ParseCertificate(renewed.GetIdentityCertificate()); parseErr != nil ||
+		!renewedCert.PublicKey.(*ecdsa.PublicKey).Equal(key.Public()) {
+		t.Fatalf("RenewIdentity gave a certificate for another key: %v", parseErr)
+	}
+}
+
+func TestEnrollRefusesBadRequests(t *testing.T) {
+	t.Parallel()
+	s := NewEnrollmentService(storetest.OpenDB(t), testCA(t), testEnrollmentKeys(), time.Hour,
+		slog.New(slog.DiscardHandler))
+	ctx := t.Context()
+	csr := newCSR(t, newKey(t))
+	broken := append([]byte{}, csr...)
+	broken[len(broken)-1] ^= 0xff // breaks the signature
+
+	tests := []struct {
+		name string
+		ctx  context.Context //nolint:containedctx // Each case has its own metadata.
+		req  *api.EnrollRequest
+		want codes.Code
+	}{
+		{"not a CSR", ctx, &api.EnrollRequest{Csr: []byte("x"), Hostname: "h"}, codes.InvalidArgument},
+		{"bad signature", ctx, &api.EnrollRequest{Csr: broken, Hostname: "h"}, codes.InvalidArgument},
+		{"no hostname", ctx, &api.EnrollRequest{Csr: csr}, codes.InvalidArgument},
+		{"unknown key", withEnrollmentKey(ctx, "wrong"), &api.EnrollRequest{Csr: csr, Hostname: "h"},
+			codes.Unauthenticated},
+	}
+	for _, tt := range tests {
+		if _, err := s.Enroll(tt.ctx, tt.req); status.Code(err) != tt.want {
+			t.Errorf("%s: Enroll error = %v, want code %v", tt.name, err, tt.want)
+		}
+	}
+	if _, err := s.GetEnrollment(
+		ctx,
+		&api.GetEnrollmentRequest{MachineId: "unknown"},
+	); status.Code(
+		err,
+	) != codes.NotFound {
+		t.Errorf("GetEnrollment(unknown) error = %v, want NotFound", err)
+	}
+	if _, err := s.RenewIdentity(ctx, &api.RenewIdentityRequest{}); status.Code(err) != codes.Unauthenticated {
+		t.Errorf("RenewIdentity without a machine = %v, want Unauthenticated", err)
+	}
+}
+
+// TestEnrollOverTLS makes sure that a new machine enrolls without a client certificate and then
+// uses the API with its identity certificate.
+func TestEnrollOverTLS(t *testing.T) {
+	t.Parallel()
+	db := storetest.OpenDB(t)
+	ca := testCA(t)
+	logger := slog.New(slog.DiscardHandler)
+	certPEM, keyPEM := newServerCertPEM(t, 1)
+	serverCert, err := tls.X509KeyPair(certPEM, keyPEM)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AppendCertsFromPEM(certPEM)
+	auth := newAuthenticator(func(ctx context.Context, id, ip string) (store.Machine, error) {
+		return store.SeenMachine(ctx, db, id, ip)
+	}, logger)
+	getCert := func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &serverCert, nil }
+	s := newGRPCServer(serverTLSConfig(getCert, ca), auth,
+		&IssuerService{renewals: &renewalSubscriptions{}, logger: logger},
+		NewEnrollmentService(db, ca, testEnrollmentKeys(), time.Hour, logger))
+	var lc net.ListenConfig
+	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, s, ln, time.Second) }()
+	t.Cleanup(func() {
+		cancel()
+		<-done
+	})
+	connect := func(certs ...tls.Certificate) *grpc.ClientConn {
+		c := identity.TLSConfig()
+		c.RootCAs, c.Certificates = roots, certs
+		conn, dialErr := grpc.NewClient(ln.Addr().String(), grpc.WithTransportCredentials(credentials.NewTLS(c)))
+		if dialErr != nil {
+			t.Fatal(dialErr)
+		}
+		t.Cleanup(func() { _ = conn.Close() })
+		return conn
+	}
+
+	key := newKey(t)
+	enrollCtx := metadata.AppendToOutgoingContext(t.Context(), "authorization", "Bearer "+testEnrollmentKey)
+	res, err := api.NewEnrollmentServiceClient(connect()).
+		Enroll(enrollCtx, &api.EnrollRequest{Csr: newCSR(t, key), Hostname: "web1"})
+	if err != nil || res.GetState() != api.EnrollmentState_ENROLLMENT_STATE_APPROVED {
+		t.Fatalf("Enroll = %v, %v, want approved", res, err)
+	}
+
+	conn := connect(tls.Certificate{Certificate: [][]byte{res.GetIdentityCertificate()}, PrivateKey: key})
+	if _, err = api.NewCertificateIssuerServiceClient(conn).Ping(t.Context(), &api.PingRequest{}); err != nil {
+		t.Fatalf("Ping with the new identity: %v", err)
+	}
+	if _, err = api.NewEnrollmentServiceClient(conn).
+		RenewIdentity(t.Context(), &api.RenewIdentityRequest{}); err != nil {
+		t.Fatalf("RenewIdentity: %v", err)
+	}
+
+	// The database knows the hostname, the address and the time of the last call.
+	m, err := store.LookupMachine(t.Context(), db, res.GetMachineId())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if m.Hostname != "web1" || m.LastIP != "127.0.0.1" || time.Since(m.LastSeen) > time.Minute {
+		t.Fatalf("machine = %+v, want hostname web1, IP 127.0.0.1 and a recent LastSeen", m)
+	}
+}

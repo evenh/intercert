@@ -76,8 +76,8 @@ func TestMutualTLS(t *testing.T) {
 	}}
 	logger := slog.New(slog.DiscardHandler)
 	getCert := func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &serverCert, nil }
-	s := newGRPCServer(serverTLSConfig(getCert, ca), newAuthenticator(fake.lookup, logger),
-		&IssuerService{renewals: &renewalSubscriptions{}, logger: logger})
+	s := newGRPCServer(serverTLSConfig(getCert, ca), newAuthenticator(fake.seen, logger),
+		&IssuerService{renewals: &renewalSubscriptions{}, logger: logger}, &EnrollmentService{logger: logger})
 
 	var lc net.ListenConfig
 	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net"
 	"sync"
 	"time"
 
@@ -14,6 +15,7 @@ import (
 	"google.golang.org/grpc/peer"
 	"google.golang.org/grpc/status"
 
+	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 	"github.com/evenh/intercert/pkg/identity"
 	"github.com/evenh/intercert/pkg/store"
 )
@@ -25,7 +27,9 @@ const machineCacheTTL = 30 * time.Second
 // isPublic reports whether a caller without a client certificate can use method.
 func isPublic(method string) bool {
 	switch method {
-	case healthpb.Health_Check_FullMethodName, healthpb.Health_Watch_FullMethodName:
+	case healthpb.Health_Check_FullMethodName, healthpb.Health_Watch_FullMethodName,
+		// A new machine has no certificate yet. The CSR proves that it has the key.
+		api.EnrollmentService_Enroll_FullMethodName, api.EnrollmentService_GetEnrollment_FullMethodName:
 		return true
 	default:
 		return false
@@ -44,7 +48,9 @@ func machineFrom(ctx context.Context) (store.Machine, bool) {
 // authenticator finds the machine of each call from its verified client certificate. Only an
 // approved machine can call a method that is not public.
 type authenticator struct {
-	lookup func(ctx context.Context, id string) (store.Machine, error)
+	// seen records the call of machine id from ip and returns the machine. It is store.SeenMachine
+	// on the database of the server.
+	seen   func(ctx context.Context, id, ip string) (store.Machine, error)
 	logger *slog.Logger
 
 	mu    sync.Mutex
@@ -57,10 +63,10 @@ type cachedMachine struct {
 }
 
 func newAuthenticator(
-	lookup func(ctx context.Context, id string) (store.Machine, error),
+	seen func(ctx context.Context, id, ip string) (store.Machine, error),
 	logger *slog.Logger,
 ) *authenticator {
-	return &authenticator{lookup: lookup, logger: logger, cache: map[string]cachedMachine{}}
+	return &authenticator{seen: seen, logger: logger, cache: map[string]cachedMachine{}}
 }
 
 // unary is the gRPC interceptor for unary calls.
@@ -121,12 +127,14 @@ func (a *authenticator) authenticate(ctx context.Context, method string) (contex
 			"machine_id", id, "state", m.State, "method", method)
 		return nil, status.Error(codes.PermissionDenied, "the machine is "+string(m.State))
 	}
-	a.logger.DebugContext(ctx, "client call", "machine_id", id, "hostname", m.Hostname, "method", method)
+	a.logger.DebugContext(ctx, "client call",
+		"machine_id", id, "hostname", m.Hostname, "ip", peerIP(ctx), "method", method)
 	return context.WithValue(ctx, machineKey{}, m), nil
 }
 
-// machine returns the machine with ID id from the cache, or from lookup if the cache entry is
-// missing or expired. It does not cache errors.
+// machine returns the machine with ID id from the cache. If the cache entry is missing or
+// expired, it calls seen, so the database records the time and address of the call at most once
+// for each cache time. It does not cache errors.
 func (a *authenticator) machine(ctx context.Context, id string) (store.Machine, error) {
 	now := time.Now()
 	a.mu.Lock()
@@ -135,7 +143,7 @@ func (a *authenticator) machine(ctx context.Context, id string) (store.Machine, 
 	if ok && now.Before(cached.expires) {
 		return cached.machine, nil
 	}
-	m, err := a.lookup(ctx, id)
+	m, err := a.seen(ctx, id, peerIP(ctx))
 	if err != nil {
 		return store.Machine{}, err
 	}
@@ -145,6 +153,21 @@ func (a *authenticator) machine(ctx context.Context, id string) (store.Machine, 
 	a.cache[id] = cachedMachine{machine: m, expires: now.Add(machineCacheTTL)}
 	a.mu.Unlock()
 	return m, nil
+}
+
+// peerIP returns the IP address of the peer of the call, or "" if it is not known. Behind a
+// layer-4 load balancer, this is the address of the machine only if the load balancer keeps the
+// source address.
+func peerIP(ctx context.Context) string {
+	p, ok := peer.FromContext(ctx)
+	if !ok || p.Addr == nil {
+		return ""
+	}
+	host, _, err := net.SplitHostPort(p.Addr.String())
+	if err != nil {
+		return ""
+	}
+	return host
 }
 
 // peerMachineID returns the machine ID of the verified client certificate of the call.
