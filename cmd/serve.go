@@ -111,10 +111,8 @@ var serveCmd = &cobra.Command{
 			return err
 		}
 		c.Policy = policy
-		if err = viper.UnmarshalKey("server.oidc", &c.OIDC, func(dc *mapstructure.DecoderConfig) {
-			dc.ErrorUnused = true
-		}); err != nil {
-			return fmt.Errorf("read server.oidc: %w", err)
+		if c.OIDC, err = oidcConfig(); err != nil {
+			return err
 		}
 		if c.OIDC.Issuer != "" && c.OIDC.ClientID == "" {
 			return errors.New("server.oidc.client-id must be set with server.oidc.issuer")
@@ -124,6 +122,28 @@ var serveCmd = &cobra.Command{
 		}
 		return server.Run(ctx, &c, UserAgent(), logger)
 	},
+}
+
+// oidcConfig reads server.oidc. An unknown key is an error. Each key can also come from the
+// environment, for example INTERCERT_SERVER_OIDC_CLIENT_ID.
+func oidcConfig() (config.OIDC, error) {
+	var c config.OIDC
+	if err := viper.UnmarshalKey("server.oidc", &c, func(dc *mapstructure.DecoderConfig) {
+		dc.ErrorUnused = true
+	}); err != nil {
+		return config.OIDC{}, fmt.Errorf("read server.oidc: %w", err)
+	}
+	// UnmarshalKey does not read the environment. Get does.
+	c.Issuer = viper.GetString("server.oidc.issuer")
+	c.ClientID = viper.GetString("server.oidc.client-id")
+	c.Audience = viper.GetString("server.oidc.audience")
+	c.Scope = viper.GetString("server.oidc.scope")
+	c.ClientSecretFile = viper.GetString("server.oidc.client-secret-file")
+	c.PublicURL = viper.GetString("server.oidc.public-url")
+	c.RoleClaim = viper.GetString("server.oidc.role-claim")
+	c.AdminRoles = viper.GetStringSlice("server.oidc.admin-roles")
+	c.ViewerRoles = viper.GetStringSlice("server.oidc.viewer-roles")
+	return c, nil
 }
 
 // validateServerConfig returns an error that tells the first missing or inconsistent setting.

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -42,6 +43,7 @@ func init() {
 // initConfig reads the configuration file of --config, or config.yaml from DefaultIntercertDir.
 func initConfig() {
 	viper.SetConfigType("yaml")
+	readEnv()
 	if file, _ := rootCmd.PersistentFlags().GetString("config"); file != "" {
 		viper.SetConfigFile(file)
 	} else {
@@ -52,6 +54,14 @@ func initConfig() {
 	if err := viper.ReadInConfig(); err != nil && !errors.As(err, &viper.ConfigFileNotFoundError{}) {
 		PrintErrorAndExit(fmt.Errorf("read configuration: %w", err))
 	}
+}
+
+// readEnv lets each key come from the environment, for example INTERCERT_SERVER_DATABASE_URL
+// for server.database-url.
+func readEnv() {
+	viper.SetEnvPrefix("intercert")
+	viper.SetEnvKeyReplacer(strings.NewReplacer(".", "_", "-", "_"))
+	viper.AutomaticEnv()
 }
 
 // Execute runs the root command.

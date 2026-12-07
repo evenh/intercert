@@ -57,6 +57,12 @@ If a DNS-01 validation fails because a nameserver does not have the record yet, 
 You can also set `server.database-url` and `server.encryption-key-file` in
 `~/.intercert/config.yaml`. The server applies the database migrations at start.
 
+Each configuration key can also come from an environment variable. The name is the key in
+uppercase with the prefix `INTERCERT_`, and `_` in place of `.` and `-`. For example,
+`INTERCERT_SERVER_DATABASE_URL` sets `server.database-url`. A flag has priority over the
+environment, and the environment has priority over the configuration file. The lists
+`server.policy` and `client.certificates` come only from the file.
+
 ### TLS
 
 The connection uses TLS 1.3 with P-384 key exchange (CNSA 1.0). The server gets its certificate
