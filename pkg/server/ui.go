@@ -133,7 +133,7 @@ func loadOrCreateKey(ctx context.Context, storage certmagic.Storage) ([]byte, er
 		return nil, fmt.Errorf("load the session key: %w", err)
 	}
 	key = make([]byte, sessionKeySize)
-	_, _ = rand.Read(key)
+	_, _ = rand.Read(key) // rand.Read never returns an error.
 	if err = storage.Store(ctx, sessionKeyName, key); err != nil {
 		return nil, fmt.Errorf("store the session key: %w", err)
 	}

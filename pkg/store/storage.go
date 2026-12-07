@@ -7,7 +7,6 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"encoding/base64"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -36,8 +35,6 @@ const (
 	unlistenTimeout = 5 * time.Second
 	// encryptionKeySize is the size of an AES-256 key in bytes.
 	encryptionKeySize = 32
-	// ownerIDSize is the number of random bytes in the lock owner ID of a storage.
-	ownerIDSize = 16
 	// refreshesPerLease is the number of lease refreshes in each lease time.
 	refreshesPerLease = 3
 )
@@ -80,14 +77,10 @@ func NewPostgresStorage(db *sql.DB, encryptionKey []byte, logger *slog.Logger) (
 	if err != nil {
 		return nil, err
 	}
-	owner := make([]byte, ownerIDSize)
-	if _, err = rand.Read(owner); err != nil {
-		return nil, err
-	}
 	return &PostgresStorage{
 		db:     db,
 		aead:   aead,
-		owner:  hex.EncodeToString(owner),
+		owner:  rand.Text(),
 		logger: logger,
 		lease:  leaseDuration,
 		leases: map[string]context.CancelFunc{},
@@ -119,9 +112,7 @@ func ReadEncryptionKey(path string) ([]byte, error) {
 // Store encrypts value and puts it at key.
 func (s *PostgresStorage) Store(ctx context.Context, key string, value []byte) error {
 	nonce := make([]byte, s.aead.NonceSize())
-	if _, err := rand.Read(nonce); err != nil {
-		return err
-	}
+	_, _ = rand.Read(nonce) // rand.Read never returns an error.
 	sealed := s.aead.Seal(nonce, nonce, value, []byte(key))
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO certmagic_data (key, value, size, modified) VALUES ($1, $2, $3, now())
