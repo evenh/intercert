@@ -302,27 +302,65 @@ func (s *IssuerService) OnCertificateRenewal(
 		case <-ctx.Done():
 			return ctx.Err()
 		case event := <-events:
-			if event.GetCheckId() != "" {
-				if err := res.Send(event); err != nil {
-					return err
-				}
-				s.logger.InfoContext(ctx, "sent a check request to the client", "dns_name", event.GetDnsName(),
-					"machine_id", m.ID)
-				continue
-			}
-			name := event.GetDnsName()
-			// The policy applies at each event, so a change of the policy applies at once.
-			if state, err := s.policy.authorize(ctx, m, name, peerIP(ctx)); err != nil || state != store.NameAllowed {
-				s.logger.InfoContext(ctx, "did not send a renewal event for a name that is not allowed",
-					"dns_name", name, "machine_id", m.ID, "error", err)
-				continue
-			}
-			if err := res.Send(event); err != nil {
+			if err := s.sendEvent(ctx, res, m, event); err != nil {
 				return err
 			}
-			s.logger.InfoContext(ctx, "sent a renewal event to the client", "dns_name", name)
 		}
 	}
+}
+
+// sendEvent sends event to the machine m if the machine is still approved and the policy
+// allows the name of a renewal event.
+func (s *IssuerService) sendEvent(
+	ctx context.Context,
+	res api.CertificateIssuerService_OnCertificateRenewalServer,
+	m store.Machine,
+	event *api.OnCertificateRenewalResponse,
+) error {
+	// A revoke does not close the stream, so each event reads the state again.
+	if err := s.approved(ctx, m.ID); err != nil {
+		s.logger.WarnContext(ctx, "closed the renewal stream of a machine that is not approved",
+			"machine_id", m.ID, "error", err)
+		return err
+	}
+	if event.GetCheckId() != "" {
+		if err := res.Send(event); err != nil {
+			return err
+		}
+		s.logger.InfoContext(ctx, "sent a check request to the client", "dns_name", event.GetDnsName(),
+			"machine_id", m.ID)
+		return nil
+	}
+	name := event.GetDnsName()
+	// The policy applies at each event, so a change of the policy applies at once.
+	if state, err := s.policy.authorize(ctx, m, name, peerIP(ctx)); err != nil || state != store.NameAllowed {
+		s.logger.InfoContext(ctx, "did not send a renewal event for a name that is not allowed",
+			"dns_name", name, "machine_id", m.ID, "error", err)
+		return nil
+	}
+	if err := res.Send(event); err != nil {
+		return err
+	}
+	s.logger.InfoContext(ctx, "sent a renewal event to the client", "dns_name", name)
+	return nil
+}
+
+// approved returns PermissionDenied if the machine id is not approved now, for example after
+// an administrator revoked it.
+func (s *IssuerService) approved(ctx context.Context, id string) error {
+	if s.db == nil {
+		return nil
+	}
+	m, err := store.LookupMachine(ctx, s.db, id)
+	switch {
+	case errors.Is(err, store.ErrMachineNotFound):
+		return status.Error(codes.PermissionDenied, "the machine is not enrolled")
+	case err != nil:
+		return status.Error(codes.Unavailable, "cannot look up the machine")
+	case m.State != store.MachineApproved:
+		return status.Error(codes.PermissionDenied, "the machine is "+string(m.State))
+	}
+	return nil
 }
 
 // pemEncodeKey encodes key as a PKCS #8 PEM block. PKCS #8 covers RSA, ECDSA and Ed25519 keys.

@@ -235,6 +235,32 @@ func TestIssueCertAppliesPolicy(t *testing.T) {
 	}
 }
 
+// TestApprovedAfterRevoke makes sure that the renewal stream sees a revoke that comes after the
+// stream started.
+func TestApprovedAfterRevoke(t *testing.T) {
+	t.Parallel()
+	db := storetest.OpenDB(t)
+	ctx := t.Context()
+	if _, err := store.EnrollMachine(ctx, db, store.Machine{
+		ID: "m1", Hostname: "web1", State: store.MachineApproved, PublicKey: []byte{1},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	s := &IssuerService{db: db}
+	if err := s.approved(ctx, "m1"); err != nil {
+		t.Fatalf("approved before the revoke = %v", err)
+	}
+	if err := store.SetMachineState(ctx, db, "m1", store.MachineRevoked); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.approved(ctx, "m1"); status.Code(err) != codes.PermissionDenied {
+		t.Errorf("approved after the revoke = %v, want PermissionDenied", err)
+	}
+	if err := s.approved(ctx, "none"); status.Code(err) != codes.PermissionDenied {
+		t.Errorf("approved of an unknown machine = %v, want PermissionDenied", err)
+	}
+}
+
 // TestRenewalStreamAppliesPolicy makes sure that a machine gets no renewal event for a name that
 // the policy does not allow.
 func TestRenewalStreamAppliesPolicy(t *testing.T) {

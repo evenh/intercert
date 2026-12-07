@@ -82,7 +82,8 @@ Each machine authenticates with a client certificate from the **identity CA** of
   database, encrypted.
 
 The server accepts calls only from approved machines. A revoke takes effect on all replicas in
-30 seconds. The gRPC health service works without a client certificate.
+30 seconds. An open renewal stream reads the state of the machine at each event, and closes if
+the machine is not approved. The gRPC health service works without a client certificate.
 
 The client trusts the system roots. If the server certificate comes from a private CA, set
 `--server-ca-file` on the client.
