@@ -2,7 +2,6 @@ package cmd
 
 import (
 	"context"
-	"crypto/x509"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -268,13 +267,8 @@ func withAdmin(cmd *cobra.Command, run func(context.Context, api.AdminServiceCli
 	}
 	tlsConfig := identity.TLSConfig()
 	if file := viper.GetString("admin.server-ca-file"); file != "" {
-		caPEM, readErr := os.ReadFile(file)
-		if readErr != nil {
-			return fmt.Errorf("read the server CA file: %w", readErr)
-		}
-		tlsConfig.RootCAs = x509.NewCertPool()
-		if !tlsConfig.RootCAs.AppendCertsFromPEM(caPEM) {
-			return fmt.Errorf("the server CA file %s has no PEM certificates", file)
+		if tlsConfig.RootCAs, err = identity.LoadRoots(file); err != nil {
+			return err
 		}
 	}
 	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(credentials.NewTLS(tlsConfig)),
