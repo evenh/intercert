@@ -38,6 +38,17 @@ const (
 	caLockName       = "intercert_identity_ca"
 )
 
+// The server and the client send keepalive pings on the gRPC connection. Without traffic, a
+// load balancer can close the renewal stream after its idle timeout. The pings also show a
+// connection that is broken.
+const (
+	// KeepaliveInterval is the time without traffic before a side sends a ping. It is less than
+	// the idle timeout of most load balancers.
+	KeepaliveInterval = time.Minute
+	// KeepaliveTimeout is the time to wait for the answer to a ping. Then the connection closes.
+	KeepaliveTimeout = 20 * time.Second
+)
+
 // TLSConfig returns the TLS settings that the server and the client share. They follow CNSA 1.0:
 // TLS 1.3 only, and key exchange with P-384. The hybrid SecP384r1MLKEM1024 adds post-quantum
 // protection. Go does not let a program select TLS 1.3 cipher suites.

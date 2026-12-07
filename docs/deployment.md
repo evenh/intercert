@@ -37,9 +37,10 @@ The machines authenticate with client certificates, so TLS must end in the serve
 
 - Use a TCP (layer 4) load balancer, or TLS passthrough with SNI. A load balancer that
   terminates TLS removes the client certificate, and the server refuses the machine.
-- The renewal stream of each machine stays open. Set a long idle timeout. If the load balancer
-  closes an idle stream, the client connects again. The hourly reconcile of the client gets
-  each certificate that it did not get while the stream was closed.
+- The renewal stream of each machine stays open. The server and the client send a keepalive
+  ping after one minute without traffic. Set the idle timeout of the load balancer to more than
+  one minute. If the load balancer closes a stream, the client connects again. The hourly
+  reconcile of the client gets each certificate that it did not get while the stream was closed.
 - No sticky sessions are necessary. A renewal event gets to the stream on each replica.
 
 ### The address of the machine
