@@ -91,6 +91,24 @@ type ClientConfig struct {
 	// ServerCAFile holds the CA certificates that the client trusts for the server certificate.
 	// If it is empty, the client uses the system roots.
 	ServerCAFile string
+	// Certificates gives the outputs and the hooks of DNS names. A name in Domains without an
+	// entry here gets the default output.
+	Certificates []Certificate
+}
+
+// Certificate gives where the client writes the certificate for a DNS name, and what it runs
+// after a change.
+type Certificate struct {
+	Name    string           `mapstructure:"name"`
+	Outputs []map[string]any `mapstructure:"outputs"` // Each has a "type" field.
+	Hooks   []Hook           `mapstructure:"hooks"`
+}
+
+// Hook is a command that the client runs after a certificate changes. The client runs it
+// without a shell.
+type Hook struct {
+	Command []string      `mapstructure:"command"`
+	Timeout time.Duration `mapstructure:"timeout"` // The default is one minute.
 }
 
 // DialAddr returns the host:port address of the server.

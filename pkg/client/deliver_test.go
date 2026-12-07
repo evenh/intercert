@@ -1,0 +1,186 @@
+package client
+
+import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/pem"
+	"log/slog"
+	"math/big"
+	"os"
+	"path/filepath"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	api "github.com/evenh/intercert/pkg/api/v1alpha1"
+	"github.com/evenh/intercert/pkg/config"
+)
+
+// TestDeliverDefaultOutput makes sure that a name without outputs gets PEM files in the
+// certificate directory, also for a wildcard name, and that an invalid response changes nothing.
+func TestDeliverDefaultOutput(t *testing.T) {
+	t.Parallel()
+	storage := t.TempDir()
+	d := newTestDelivery(t, &config.ClientConfig{Storage: storage, Domains: []string{"Example.com", "*.example.com"}})
+	if got := d.names(); !slices.Equal(got, []string{"*.example.com", "example.com"}) {
+		t.Fatalf("names = %v", got)
+	}
+	now := time.Now()
+	original := testCertificate(t, now, now.Add(48*time.Hour))
+	for _, name := range d.names() {
+		if err := d.deliver(t.Context(), name, original); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, base := range []string{"example.com", "wildcard_.example.com"} {
+		cert, key := filepath.Join(storage, "certs", base+".cer"), filepath.Join(storage, "certs", base+".key")
+		if _, err := tls.LoadX509KeyPair(cert, key); err != nil {
+			t.Fatalf("pair %s: %v", base, err)
+		}
+		if info, err := os.Stat(key); err != nil || runtime.GOOS != "windows" && info.Mode().Perm() != 0o600 {
+			t.Fatalf("key file %s: %v, %v, want mode 0600", base, info, err)
+		}
+	}
+
+	other := testCertificate(t, now, now.Add(72*time.Hour))
+	bad := &api.IssueCertResponse{Certificate: other.GetCertificate(), PrivateKey: original.GetPrivateKey()}
+	if err := d.deliver(t.Context(), "example.com", bad); err == nil {
+		t.Fatal("deliver accepted a pair that does not match")
+	}
+	if err := d.deliver(t.Context(), "other.com", original); err == nil {
+		t.Fatal("deliver accepted a name that is not in the configuration")
+	}
+	data, err := os.ReadFile(filepath.Join(storage, "certs", "example.com.cer"))
+	if err != nil || string(data) != original.GetCertificate() {
+		t.Fatalf("an invalid response changed the certificate: %v", err)
+	}
+}
+
+// TestHooks makes sure that a hook runs once for each certificate, gets the environment, and
+// runs again after a failure, also with a new delivery as after a restart.
+func TestHooks(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the test hook is a shell command")
+	}
+	storage := t.TempDir()
+	log := filepath.Join(storage, "hook.log")
+	fail := filepath.Join(storage, "fail")
+	c := &config.ClientConfig{Storage: storage, Certificates: []config.Certificate{{
+		Name: "example.com",
+		Hooks: []config.Hook{{Command: []string{"sh", "-c",
+			`test ! -e "$1" && echo "$INTERCERT_NAME $INTERCERT_THUMBPRINT $INTERCERT_CERT_PATH" >> "$2"`,
+			"hook", fail, log}}},
+	}}}
+	runs := func() []string {
+		data, _ := os.ReadFile(log)
+		return strings.Fields(string(data))
+	}
+	now := time.Now()
+	first, second := testCertificate(t, now, now.Add(48*time.Hour)), testCertificate(t, now, now.Add(72*time.Hour))
+
+	if err := os.WriteFile(fail, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := newTestDelivery(t, c).deliver(t.Context(), "example.com", first); err == nil {
+		t.Fatal("deliver did not report the failed hook")
+	}
+	if err := os.Remove(fail); err != nil {
+		t.Fatal(err)
+	}
+	d := newTestDelivery(t, c) // As after a restart.
+	for range 2 {
+		if err := d.deliver(t.Context(), "example.com", first); err != nil {
+			t.Fatal(err)
+		}
+	}
+	got := runs()
+	if len(got) != 3 || got[0] != "example.com" || len(got[1]) != 40 ||
+		got[2] != filepath.Join(storage, "certs", "example.com.cer") {
+		t.Fatalf("hook runs = %v, want one run with the name, the thumbprint and the path", got)
+	}
+	if err := d.deliver(t.Context(), "example.com", second); err != nil {
+		t.Fatal(err)
+	}
+	if len(runs()) != 6 {
+		t.Fatalf("hook runs = %v, want a second run for the new certificate", runs())
+	}
+}
+
+func TestHookTimeout(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("the test hook is a shell command")
+	}
+	d := newTestDelivery(t, &config.ClientConfig{Storage: t.TempDir(), Certificates: []config.Certificate{{
+		Name: "example.com", Hooks: []config.Hook{{Command: []string{"sleep", "10"}, Timeout: 50 * time.Millisecond}},
+	}}})
+	now := time.Now()
+	start := time.Now()
+	if err := d.deliver(t.Context(), "example.com", testCertificate(t, now, now.Add(time.Hour))); err == nil {
+		t.Fatal("deliver did not report the timeout")
+	}
+	if time.Since(start) > 5*time.Second {
+		t.Fatal("the client did not stop the hook at the timeout")
+	}
+}
+
+func TestNewDeliveryRejectsBadConfiguration(t *testing.T) {
+	t.Parallel()
+	tests := map[string][]config.Certificate{
+		"two entries":   {{Name: "a.example.com"}, {Name: "A.example.com"}},
+		"unknown type":  {{Name: "a.example.com", Outputs: []map[string]any{{"type": "jks"}}}},
+		"no type":       {{Name: "a.example.com", Outputs: []map[string]any{{"path": "a.pem"}}}},
+		"unknown field": {{Name: "a.example.com", Outputs: []map[string]any{{"type": "pem-bundle", "pth": "a"}}}},
+		"empty hook":    {{Name: "a.example.com", Hooks: []config.Hook{{}}}},
+		"bad name":      {{Name: "../a"}},
+	}
+	for name, certs := range tests {
+		c := &config.ClientConfig{Storage: t.TempDir(), Certificates: certs}
+		if _, err := newDelivery(c, slog.New(slog.DiscardHandler)); err == nil {
+			t.Errorf("%s: newDelivery = nil error", name)
+		}
+	}
+}
+
+func newTestDelivery(t *testing.T, c *config.ClientConfig) *delivery {
+	t.Helper()
+	d, err := newDelivery(c, slog.New(slog.DiscardHandler))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return d
+}
+
+func testCertificate(t *testing.T, now, expires time.Time) *api.IssueCertResponse {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serial, err := rand.Int(rand.Reader, big.NewInt(1<<62))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cert := &x509.Certificate{
+		SerialNumber: serial, DNSNames: []string{"example.com", "*.example.com"},
+		NotBefore: now.Add(-time.Hour), NotAfter: expires,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, cert, cert, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	privateKey, err := x509.MarshalECPrivateKey(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &api.IssueCertResponse{
+		Certificate: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})),
+		PrivateKey:  string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: privateKey})),
+	}
+}

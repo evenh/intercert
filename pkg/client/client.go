@@ -35,6 +35,13 @@ func Run(ctx context.Context, config *config.ClientConfig, userAgent string, log
 	if err := validateConfig(config); err != nil {
 		return fmt.Errorf("invalid client configuration: %w", err)
 	}
+	d, err := newDelivery(config, logger.With("subsystem", "delivery"))
+	if err != nil {
+		return fmt.Errorf("invalid client configuration: %w", err)
+	}
+	if err = makeStorage(config.Storage); err != nil {
+		return err
+	}
 	id, err := loadIdentity(config.IdentityDir())
 	if err != nil {
 		return err
@@ -60,16 +67,12 @@ func Run(ctx context.Context, config *config.ClientConfig, userAgent string, log
 		}
 		return fmt.Errorf("ping intercert at %s: %w", addr, err)
 	}
-	storage, err := NewCertStorage(config.CertDir(), logger.With("subsystem", "storage"))
-	if err != nil {
-		return err
-	}
 	logger.InfoContext(ctx, "the client is running", "address", addr)
 	var wg sync.WaitGroup
 	wg.Go(func() {
 		renewIdentity(ctx, api.NewEnrollmentServiceClient(conn), id, logger.With("subsystem", "identity"))
 	})
-	runClient(ctx, client, storage, config.Domains, logger)
+	runClient(ctx, client, d, logger)
 	wg.Wait()
 	return nil
 }
@@ -116,7 +119,7 @@ func dial(
 }
 
 func validateConfig(c *config.ClientConfig) error {
-	if len(c.Domains) == 0 {
+	if len(c.Domains) == 0 && len(c.Certificates) == 0 {
 		return errors.New("no domains specified")
 	}
 	if c.Hostname == "" {
@@ -128,15 +131,15 @@ func validateConfig(c *config.ClientConfig) error {
 func runClient(
 	ctx context.Context,
 	client api.CertificateIssuerServiceClient,
-	storage *CertStorage,
-	domains []string,
+	d *delivery,
 	logger *slog.Logger,
 ) {
+	domains := d.names()
 	jobs := make(chan certReq, certificateQueueSize)
 	var workers sync.WaitGroup
 	for id := range runtime.NumCPU() {
 		workers.Go(func() {
-			runCertWorker(ctx, jobs, client, storage, logger.With("subsystem", "queue.worker", "worker_id", id+1))
+			runCertWorker(ctx, jobs, client, d, logger.With("subsystem", "queue.worker", "worker_id", id+1))
 		})
 	}
 	workers.Go(func() {

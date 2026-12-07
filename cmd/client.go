@@ -1,10 +1,13 @@
 package cmd
 
 import (
+	"context"
+	"fmt"
 	"os"
 	"os/signal"
 	"syscall"
 
+	"github.com/go-viper/mapstructure/v2"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 
@@ -24,6 +27,8 @@ func init() {
 	clientCmd.PersistentFlags().String("server-ca-file", "",
 		"PEM file with the CA certificates for the server certificate. Without it, the client uses the system roots")
 	clientCmd.PersistentFlags().StringArrayP("domains", "D", []string{}, "DNS names to get certificates for")
+	clientCmd.Flags().Bool("service", false,
+		"Run under the Windows service control manager. The log goes to client.log in the storage directory")
 
 	// The configuration file can also set each flag, under the "client" key.
 	bindPrefixedFlags(
@@ -44,10 +49,17 @@ var clientCmd = &cobra.Command{
 	Short: "Start a client",
 	Long:  `Start a client. The client connects to the server, gets certificates and writes them to disk.`,
 	RunE: func(cmd *cobra.Command, _ []string) error {
+		c, err := clientConfig()
+		if err != nil {
+			return err
+		}
+		if service, _ := cmd.Flags().GetBool("service"); service {
+			return runService(cmd.Context(), c.Storage, func(ctx context.Context) error {
+				return client.Run(ctx, c, UserAgent(), logger.With("component", "client"))
+			})
+		}
 		ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-
-		c := clientConfig()
 		return client.Run(ctx, c, UserAgent(), logger.With("component", "client"))
 	},
 }
@@ -61,18 +73,30 @@ Ansible play.`,
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		return client.Enroll(ctx, clientConfig(), UserAgent(), logger.With("component", "client"))
+		c, err := clientConfig()
+		if err != nil {
+			return err
+		}
+		return client.Enroll(ctx, c, UserAgent(), logger.With("component", "client"))
 	},
 }
 
-// clientConfig returns the client configuration from the flags and the configuration file.
-func clientConfig() *config.ClientConfig {
+// clientConfig returns the client configuration from the flags and the configuration file. An
+// unknown field in client.certificates is an error.
+func clientConfig() (*config.ClientConfig, error) {
+	var certs []config.Certificate
+	if err := viper.UnmarshalKey("client.certificates", &certs, func(dc *mapstructure.DecoderConfig) {
+		dc.ErrorUnused = true
+	}); err != nil {
+		return nil, fmt.Errorf("read client.certificates: %w", err)
+	}
 	return &config.ClientConfig{
+		Certificates:      certs,
 		Hostname:          viper.GetString("client.host"),
 		Port:              viper.GetInt("client.port"),
 		Storage:           viper.GetString("client.storage"),
 		Domains:           viper.GetStringSlice("client.domains"),
 		ServerCAFile:      viper.GetString("client.server-ca-file"),
 		EnrollmentKeyFile: viper.GetString("client.enrollment-key-file"),
-	}
+	}, nil
 }

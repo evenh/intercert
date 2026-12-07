@@ -11,11 +11,12 @@ import (
 	"google.golang.org/grpc"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
+	"github.com/evenh/intercert/pkg/config"
 )
 
 func TestClientWaitsForActiveRPCsDuringShutdown(t *testing.T) {
 	t.Parallel()
-	storage := newTestStorage(t, t.TempDir())
+	d := newTestDelivery(t, &config.ClientConfig{Storage: t.TempDir(), Domains: []string{"example.com"}})
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
@@ -25,7 +26,7 @@ func TestClientWaitsForActiveRPCsDuringShutdown(t *testing.T) {
 		}
 		done := make(chan struct{})
 		go func() {
-			runClient(ctx, client, storage, []string{"example.com"}, slog.New(slog.DiscardHandler))
+			runClient(ctx, client, d, slog.New(slog.DiscardHandler))
 			close(done)
 		}()
 		<-client.issueStarted

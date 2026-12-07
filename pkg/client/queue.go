@@ -26,7 +26,7 @@ func runCertWorker(
 	ctx context.Context,
 	jobs <-chan certReq,
 	client api.CertificateIssuerServiceClient,
-	storage *CertStorage,
+	d *delivery,
 	log *slog.Logger,
 ) {
 	for ctx.Err() == nil {
@@ -37,7 +37,7 @@ func runCertWorker(
 			if !ok {
 				return
 			}
-			processCertRequest(ctx, job, client, storage, log.With("dns_name", job.DNSName, "renewal", job.Renewal))
+			processCertRequest(ctx, job, client, d, log.With("dns_name", job.DNSName, "renewal", job.Renewal))
 		}
 	}
 }
@@ -46,7 +46,7 @@ func processCertRequest(
 	ctx context.Context,
 	job certReq,
 	client api.CertificateIssuerServiceClient,
-	storage *CertStorage,
+	d *delivery,
 	log *slog.Logger,
 ) {
 	request := &api.IssueCertRequest{DnsName: job.DNSName}
@@ -56,8 +56,8 @@ func processCertRequest(
 		response, err := client.IssueCert(attemptCtx, request)
 		cancel()
 		if err == nil {
-			if _, storeErr := storage.Store(job.DNSName, response); storeErr != nil {
-				log.WarnContext(ctx, "cannot write the certificate files", "error", storeErr)
+			if deliverErr := d.deliver(ctx, job.DNSName, response); deliverErr != nil {
+				log.WarnContext(ctx, "cannot deliver the certificate", "error", deliverErr)
 			}
 			return
 		}

@@ -18,13 +18,14 @@ TLS-ALPN-01 challenges.
 
 | Path | Contents |
 |---|---|
-| `main.go`, `cmd/` | Cobra commands: `serve`, `client`, `client enroll`, `keygen`, `admin`, `version`. Viper reads the configuration from `~/.intercert/config.yaml`. |
+| `main.go`, `cmd/` | Cobra commands: `serve`, `client`, `client enroll`, `keygen`, `admin`, `version`. Viper reads the configuration from `--config` or `~/.intercert/config.yaml`. `client --service` runs under the Windows service control manager. |
 | `proto/api/v1alpha1/api.proto` | API definition. Run `make proto` after a change (`buf` is necessary). |
 | `pkg/api/v1alpha1/` | Generated code. Do not edit it by hand. |
 | `pkg/server/` | Issuer service (CertMagic), policy (domain allowlist, rules, defaults), enrollment service, distribution of renewal events, the audit and auth interceptors, the server certificate sources. |
 | `pkg/identity/` | Identity CA, `MachineID` (SHA-256 of the SPKI), enrollment keys and `TLSConfig`, which the server and the client share. |
 | `pkg/store/storetest/` | `OpenDB(t)`: a migrated test database in its own schema, for tests outside `pkg/store`. |
-| `pkg/client/` | Client run loop, worker queue, renewal stream, reconcile, certificate storage. |
+| `pkg/client/` | Client run loop, worker queue, renewal stream, reconcile, delivery to the outputs and the hooks. |
+| `pkg/client/output/` | Output types (`pem`, `pem-bundle`, `pkcs12`, `windows-store`). To add a type, add a file with its `Factory`, a line in `factories`, and a row in `TestOutputs`. |
 | `pkg/store/` | Postgres: `Open` (pgx, embedded migrations under an advisory lock), `PostgresStorage`, the CertMagic storage (AES-256-GCM values, lease locks, `LISTEN`/`NOTIFY` on unlock), and `NotifyRenewed`/`ListenRenewed`, the renewal fan-out to all replicas. |
 | `pkg/dnsprovider/` | DNS providers for libdns (DigitalOcean). To add a provider, add a `case` in `New` and a constructor file. |
 | `pkg/logging/` | `NewLogger(w, debug)` and the bridge from CertMagic (zap) to slog. |
