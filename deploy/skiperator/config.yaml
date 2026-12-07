@@ -1,0 +1,54 @@
+# The configuration of the server. docs/configuration.md gives all keys. The secrets come from
+# the environment and from files, see application.yaml.
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: intercert-config
+  namespace: intercert
+data:
+  config.yaml: |
+    server:
+      agree: true
+      email: ops@corp.example
+      directory: https://acme-v02.api.letsencrypt.org/directory
+      dns-provider: digitalocean
+      domains: [corp.example]
+      hostname: intercert.corp.example
+      # The pod network of the gateway. The server reads a PROXY header only from it.
+      trusted-proxies: [10.0.0.0/8]
+      # The password comes from PGPASSWORD. If a private CA signs the certificate of the
+      # database, mount the CA and add sslrootcert=<file>.
+      database-url: postgres://intercert@intercert-db.corp.example:5432/intercert?sslmode=verify-full
+      encryption-key-file: /secrets/encryption.key
+      policy:
+        keys:
+          - name: ansible-prod
+            sha256: "<64 hex characters from intercert keygen>"
+        rules:
+          - match: { keys: [ansible-prod], names: ["*.corp.example"] }
+            action: allow
+      oidc:
+        public-url: https://intercert.corp.example
+        client-secret-file: /azure/AZURE_APP_CLIENT_SECRET
+        admin-roles: [intercert.admin]
+        viewer-roles: [intercert.read]
+---
+# The secret values come from the secret store of the platform. Change the store and the keys.
+apiVersion: external-secrets.io/v1
+kind: ExternalSecret
+metadata:
+  name: intercert
+  namespace: intercert
+spec:
+  secretStoreRef:
+    kind: ClusterSecretStore
+    name: vault
+  target:
+    name: intercert
+  data:
+    - secretKey: encryption.key # openssl rand -base64 32
+      remoteRef: {key: intercert, property: encryption-key}
+    - secretKey: do-auth-token
+      remoteRef: {key: intercert, property: do-auth-token}
+    - secretKey: db-password
+      remoteRef: {key: intercert, property: db-password}

@@ -175,3 +175,7 @@ dist/
 coverage.txt
 
 # End of https://www.gitignore.io/api/linux,macos,windows,jetbrains+all
+
+# Secrets of the Compose example
+deploy/compose/secrets/
+deploy/compose/.env

@@ -30,6 +30,10 @@ TLS-ALPN-01 challenges.
 | `pkg/store/` | Postgres: `Open` (pgx, embedded migrations under an advisory lock), `PostgresStorage`, the CertMagic storage (AES-256-GCM values, lease locks, `LISTEN`/`NOTIFY` on unlock), and `Notify`/`Listen`, the fan-out of renewals and check requests to all replicas, and the certificate status of the machines. |
 | `pkg/dnsprovider/` | DNS providers for libdns (DigitalOcean). To add a provider, add a `case` in `New` and a constructor file. |
 | `pkg/logging/` | `NewLogger(w, debug)` and the bridge from CertMagic (zap) to slog. |
+| `deploy/skiperator/`, `deploy/compose/` | Example deployments: Skiperator and Istio, and Docker Compose with Postgres. Do not make Skiperator or Kubernetes a requirement. |
+| `docs/configuration.md` | The configuration reference. Add each new key in the same commit. |
+| `docs/deployment.md` | What each platform must supply: Postgres, the ports, the load balancer, the PROXY header. |
+| `docs/ansible.md`, `docs/hooks/` | The Ansible role skeleton for the client, and hook examples. |
 | `.github/workflows/ci.yml` | CI: vet, race tests, golangci-lint, the Kubernetes check, cross-builds. |
 
 `cmd/` owns the logger of the process and calls `slog.SetDefault`. All other packages get a

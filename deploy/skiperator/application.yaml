@@ -1,0 +1,76 @@
+# The intercert server on Skiperator. Change the names that end in .example and the image.
+# README.md in this directory gives the items to make sure of before the first deployment.
+apiVersion: skiperator.kartverket.no/v1alpha1
+kind: Application
+metadata:
+  name: intercert
+  namespace: intercert
+spec:
+  image: ghcr.io/evenh/intercert:latest
+  command: ["/intercert", "serve", "--config", "/etc/intercert/config.yaml"]
+  # The HTTP listener: the web UI, /healthz, /readyz and /metrics.
+  port: 6301
+  # The ingress of the web UI uses the Gateway API. istio.yaml adds the gRPC port.
+  routingProvider: Standard
+  ingresses:
+    - intercert.corp.example
+  replicas:
+    min: 2
+    max: 2
+  resources:
+    requests: {cpu: 50m, memory: 128Mi}
+    limits: {memory: 256Mi}
+  liveness: {path: /healthz, port: 6301}
+  readiness: {path: /readyz, port: 6301}
+  startup: {path: /healthz, port: 6301, failureThreshold: 30}
+  prometheus: {port: 6301, path: /metrics}
+  filesFrom:
+    - configMap: intercert-config
+      mountPath: /etc/intercert
+    - secret: intercert
+      mountPath: /secrets
+      defaultMode: 0400
+    # The secret of Azurerator. The UI reads the client secret from a file.
+    - secret: intercert-azure
+      mountPath: /azure
+      defaultMode: 0400
+  env:
+    # pgx reads the password of server.database-url from PGPASSWORD.
+    - name: PGPASSWORD
+      valueFrom:
+        secretKeyRef: {name: intercert, key: db-password}
+    - name: INTERCERT_SERVER_OIDC_ISSUER
+      valueFrom:
+        secretKeyRef: {name: intercert-azure, key: AZURE_OPENID_CONFIG_ISSUER}
+    - name: INTERCERT_SERVER_OIDC_CLIENT_ID
+      valueFrom:
+        secretKeyRef: {name: intercert-azure, key: AZURE_APP_CLIENT_ID}
+    - name: DO_AUTH_TOKEN
+      valueFrom:
+        secretKeyRef: {name: intercert, key: do-auth-token}
+    - name: GOMEMLIMIT
+      valueFrom:
+        resourceFieldRef: {resource: limits.memory}
+  podSettings:
+    terminationGracePeriodSeconds: 30
+    annotations:
+      # The PROXY header comes before the TLS of intercert, so no sidecar can be on the port.
+      traffic.sidecar.istio.io/excludeInboundPorts: "6300"
+  accessPolicy:
+    inbound:
+      rules:
+        # Only the gateway can connect to the gRPC port. The PROXY header has no protection.
+        - application: istio-ingress-external
+          namespace: istio-gateways
+          ports:
+            - port: 6300
+    outbound:
+      external:
+        # The database is outside the cluster. A TCP rule needs the IP address.
+        - host: intercert-db.corp.example
+          ip: 192.0.2.10
+          ports:
+            - {name: postgres, port: 5432, protocol: TCP}
+        - host: acme-v02.api.letsencrypt.org
+        - host: api.digitalocean.com
+        - host: login.microsoftonline.com

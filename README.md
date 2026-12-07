@@ -6,7 +6,8 @@ _ACME certificates (Let's Encrypt) for machines on a private network._
 **This project is not stable yet. Contributions are welcome.**
 
 > [!WARNING]
-> Do not use intercert in production yet.
+> intercert has no release yet. Test it with the staging directory of Let's Encrypt (the
+> default) before you use real certificates.
 
 ## How it works
 
@@ -92,12 +93,13 @@ ID of the identity CA. Thus the logs of the machine show who controls the server
 
 ### PROXY protocol
 
-A TLS passthrough load balancer, for example an Istio gateway, hides the address of the
-machine. Then the policy rules with `cidrs` and the last address of a machine do not work. Thus
+A TLS passthrough load balancer, for example HAProxy or an Istio gateway, hides the address of
+the machine. Then the policy rules with `cidrs` and the last address of a machine do not work. Thus
 the server reads a PROXY v2 header at the start of each gRPC connection, if the connection has
 one. Configure the load balancer to send a v2 header, and set `server.trusted-proxies` to the
 networks of the load balancers. Without `server.trusted-proxies`, the server refuses each
 header.
+[docs/deployment.md](docs/deployment.md) gives the configuration for some load balancers.
 
 - The header is optional. Machines can connect through the load balancer with a header and
   directly without one. A connection without a header keeps its own address.
@@ -209,6 +211,19 @@ If a rule allows the key, the server approves the machine at once. Otherwise the
 pending, and the command waits. A second run of the command does nothing. The `client`
 command also enrolls the machine if it has no valid identity. The machine sends its DNS names
 (`--domains`) with the enrollment.
+
+Enrollment needs no client certificate, so the server limits it. At most 1000 machines can be
+pending. Then the server refuses a new machine that stays pending (`ResourceExhausted`). A
+machine with a key that approves it can still enroll. A refused enrollment key always gives
+the same error. The log of the server tells why.
+
+The server also limits each machine:
+
+- At most 100 DNS names wait for an administrator. Then a new name gets `ResourceExhausted`.
+- At most 10 new certificates in one hour on each replica, with a burst of 10. A name that
+  has a certificate in storage does not count.
+- At most 4 renewal streams, each with at most 100 names.
+- A status report counts only for the names that the machine can have.
 
 ## Client outputs and hooks
 
@@ -386,7 +401,8 @@ key and the decision of an administrator are strong signals.
 ### Administration
 
 Administration goes through the admin API on the gRPC port. Each call needs an OIDC access
-token. The server needs an OIDC configuration:
+token with the scope `admin`. An ID token has no scope, so the server refuses it. The server
+needs an OIDC configuration:
 
 ```yaml
 server:
@@ -394,6 +410,7 @@ server:
     issuer: https://login.microsoftonline.com/<tenant ID>/v2.0
     client-id: <client ID of intercert>
     audience: <client ID>           # The "aud" of the access tokens. The default is client-id.
+    scope: admin                    # Each access token must have it. The default is "admin".
     role-claim: roles               # The default is "roles".
     admin-roles: [intercert.admin]  # Can decide.
     viewer-roles: [intercert.read]  # Can read.
@@ -448,8 +465,8 @@ server:
 - The session is a signed cookie for 8 hours. The key is in the database, so the session is
   valid on all replicas. A changed role applies at the next login.
 - Each action and each login goes to the audit log on stdout with `event=ui`. The address
-  comes from `X-Envoy-External-Address` (the Istio gateway), or from the TCP peer. The address
-  is only for the log.
+  comes from `X-Envoy-External-Address` (set by Envoy and Istio), or from the TCP peer. The
+  address is only for the log. If the proxy is not Envoy, remove this header from the requests.
 - The UI needs no JavaScript. A Content-Security-Policy allows scripts and styles only from
   the server. The CSS is a pinned copy of Bootstrap 5.3.9 with a small theme.
 
@@ -477,7 +494,17 @@ UPDATE machines SET state = 'revoked' WHERE id = '<machine ID>';
 INSERT INTO admin_audit (actor, action, machine_id) VALUES ('<your name> (SQL)', 'revoke_machine', '<machine ID>');
 ```
 
-## Deployment diagram
+## Deployment
+
+- [docs/deployment.md](docs/deployment.md) tells what each platform must supply: Postgres, the
+  ports, the load balancer, the PROXY header and the reverse proxy of the web UI.
+- [deploy/compose](deploy/compose) starts the server and Postgres with Docker Compose.
+- [deploy/skiperator](deploy/skiperator) is an example for Kubernetes with
+  [Skiperator](https://github.com/kartverket/skiperator) and Istio. Skiperator is not necessary.
+- [docs/ansible.md](docs/ansible.md) installs the client on Linux and Windows with Ansible.
+- [docs/configuration.md](docs/configuration.md) gives all configuration keys.
+
+### Deployment diagram
 
 ```
                                                                                         

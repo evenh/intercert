@@ -1,0 +1,11 @@
+# The configuration of the server. docs/configuration.md gives all keys.
+server:
+  agree: true
+  email: ops@example.com
+  # The staging directory of Let's Encrypt. For real certificates, use
+  # https://acme-v02.api.letsencrypt.org/directory.
+  directory: https://acme-staging-v02.api.letsencrypt.org/directory
+  dns-provider: digitalocean
+  domains: [example.com]
+  hostname: intercert.example.com
+  encryption-key-file: /run/secrets/encryption_key

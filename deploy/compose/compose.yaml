@@ -1,0 +1,51 @@
+# The intercert server and Postgres, for a machine without Kubernetes and for local development.
+# README.md in this directory gives the steps.
+name: intercert
+
+services:
+  postgres:
+    image: postgres:18
+    environment:
+      POSTGRES_USER: intercert
+      POSTGRES_DB: intercert
+      POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
+    secrets: [postgres_password]
+    volumes:
+      - postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD", "pg_isready", "-U", "intercert"]
+      interval: 5s
+    restart: unless-stopped
+
+  intercert:
+    build: ../..
+    command: ["serve", "--config", "/etc/intercert/config.yaml"]
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      # Postgres reads the password from PGPASSFILE, so the URL has no password.
+      INTERCERT_SERVER_DATABASE_URL: postgres://intercert@postgres/intercert?sslmode=disable
+      PGPASSFILE: /run/secrets/pgpass
+      DO_AUTH_TOKEN: ${DO_AUTH_TOKEN:?set DO_AUTH_TOKEN in .env}
+    secrets: [encryption_key, pgpass]
+    volumes:
+      - ./config.yaml:/etc/intercert/config.yaml:ro
+    ports:
+      - "6300:6300" # gRPC
+      # The web UI, /healthz, /readyz and /metrics. /metrics has the DNS names, so the port is
+      # only on the loopback address. Put a reverse proxy with TLS in front of the UI.
+      - "127.0.0.1:6301:6301"
+    stop_grace_period: 30s
+    restart: unless-stopped
+
+secrets:
+  postgres_password:
+    file: ./secrets/postgres_password
+  pgpass:
+    file: ./secrets/pgpass
+  encryption_key:
+    file: ./secrets/encryption.key
+
+volumes:
+  postgres:
