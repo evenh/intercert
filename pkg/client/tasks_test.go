@@ -21,7 +21,14 @@ func TestWatchRenewalsReconnectsAfterEOF(t *testing.T) {
 		defer cancel()
 		jobs := make(chan certReq, 1)
 		client := &renewalTestClient{}
-		go watchRenewals(ctx, []string{"example.com"}, client, jobs, slog.New(slog.DiscardHandler))
+		go watchRenewals(
+			ctx,
+			[]string{"example.com"},
+			client,
+			jobs,
+			emptyDelivery().metrics.stream,
+			slog.New(slog.DiscardHandler),
+		)
 		synctest.Wait()
 		if client.calls.Load() != 1 || len(jobs) != 0 {
 			t.Fatalf(

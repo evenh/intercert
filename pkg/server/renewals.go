@@ -15,6 +15,13 @@ type renewalSubscriptions struct {
 	notify func(ctx context.Context, dnsName string) error
 }
 
+// count returns the number of open streams.
+func (s *renewalSubscriptions) count() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return len(s.subscribers)
+}
+
 func (s *renewalSubscriptions) subscribe(names []string) (<-chan string, func()) {
 	wanted := make(map[string]struct{}, len(names))
 	for _, name := range names {

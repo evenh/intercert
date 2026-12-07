@@ -10,6 +10,11 @@ import (
 // ServerConfig is the configuration of a server.
 type ServerConfig struct {
 	Port int // TCP port for the gRPC API.
+	// HTTPAddr is the address of the HTTP listener for /healthz, /readyz and /metrics.
+	HTTPAddr string
+	// ShutdownDelay is the time between the start of the shutdown and GracefulStop. In this time
+	// /readyz gives 503, so load balancers stop sending new connections.
+	ShutdownDelay time.Duration
 	// Agree is true when the operator accepts the Terms of Service of the ACME CA.
 	Agree       bool
 	Directory   string // URL of the ACME directory.
@@ -91,6 +96,8 @@ type ClientConfig struct {
 	// ServerCAFile holds the CA certificates that the client trusts for the server certificate.
 	// If it is empty, the client uses the system roots.
 	ServerCAFile string
+	// MetricsAddr is the address of the /metrics listener. If it is empty, the listener is off.
+	MetricsAddr string
 	// Certificates gives the outputs and the hooks of DNS names. A name in Domains without an
 	// entry here gets the default output.
 	Certificates []Certificate

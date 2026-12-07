@@ -7,6 +7,8 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 )
 
@@ -26,10 +28,11 @@ func watchRenewals(
 	domains []string,
 	client api.CertificateIssuerServiceClient,
 	jobs chan<- certReq,
+	connected prometheus.Gauge,
 	log *slog.Logger,
 ) {
 	for ctx.Err() == nil {
-		err := receiveRenewals(ctx, domains, client, jobs, log)
+		err := receiveRenewals(ctx, domains, client, jobs, connected, log)
 		if ctx.Err() != nil {
 			return
 		}
@@ -47,6 +50,7 @@ func receiveRenewals(
 	domains []string,
 	client api.CertificateIssuerServiceClient,
 	jobs chan<- certReq,
+	connected prometheus.Gauge,
 	log *slog.Logger,
 ) error {
 	ctx, cancel := context.WithCancel(ctx)
@@ -56,6 +60,8 @@ func receiveRenewals(
 		return err
 	}
 	log.InfoContext(ctx, "waiting for renewal events")
+	connected.Set(1)
+	defer connected.Set(0)
 	for {
 		event, recvErr := stream.Recv()
 		if recvErr != nil {

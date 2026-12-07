@@ -19,6 +19,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -219,9 +220,14 @@ func TestEnrollOverTLS(t *testing.T) {
 	}, logger)
 	getCert := func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &serverCert, nil }
 	var auditJSON syncBuffer
-	s := newGRPCServer(serverTLSConfig(getCert, ca), newAuditLog(slog.New(slog.NewJSONHandler(&auditJSON, nil))), auth,
+	s := newGRPCServer(
+		serverTLSConfig(getCert, ca),
+		newGRPCMetrics(prometheus.NewRegistry()),
+		newAuditLog(slog.New(slog.NewJSONHandler(&auditJSON, nil))),
+		auth,
 		&IssuerService{renewals: &renewalSubscriptions{}, logger: logger, policy: testPolicy(db)},
-		NewEnrollmentService(db, ca, testPolicy(db), time.Hour, logger))
+		NewEnrollmentService(db, ca, testPolicy(db), time.Hour, logger),
+	)
 	var lc net.ListenConfig
 	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
 	if err != nil {

@@ -78,7 +78,7 @@ func (a *auditLog) record(
 ) {
 	attrs := []any{
 		"event", event,
-		"method", path.Base(method),
+		methodKey, path.Base(method),
 		"ip", peerIP(ctx),
 		"code", status.Code(err).String(),
 	}

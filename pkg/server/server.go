@@ -60,6 +60,20 @@ func Run(ctx context.Context, config *config.ServerConfig, userAgent string, log
 	wg.Go(func() {
 		store.ListenRenewed(ctx, db, logger.With("component", "renewals"), issuerService.renewals.deliver)
 	})
+	// The HTTP listener starts first, so the liveness probe works while CertMagic gets the
+	// server certificate.
+	reg := newRegistry()
+	reg.MustRegister(issuerService.collectors()...)
+	reg.MustRegister(newDBCollector(db, logger.With("component", "metrics")))
+	grpcMetrics := newGRPCMetrics(reg)
+	health := &readiness{db: db}
+	var httpLC net.ListenConfig
+	httpLn, err := httpLC.Listen(ctx, "tcp", config.HTTPAddr)
+	if err != nil {
+		return fmt.Errorf("listen on %s: %w", config.HTTPAddr, err)
+	}
+	wg.Go(func() { serveHTTP(ctx, httpLn, newHTTPHandler(reg, health), logger.With("component", "http")) })
+
 	getCertificate, err := serverCertificate(ctx, &wg, config, issuerService, logger)
 	if err != nil {
 		return err
@@ -70,16 +84,26 @@ func Run(ctx context.Context, config *config.ServerConfig, userAgent string, log
 	if err != nil {
 		return fmt.Errorf("listen on port %d: %w", config.Port, err)
 	}
+	health.serving.Store(true)
 
 	auth := newAuthenticator(func(ctx context.Context, id, ip string) (store.Machine, error) {
 		return store.SeenMachine(ctx, db, id, ip)
 	}, logger.With("component", "auth"))
 	enrollment := NewEnrollmentService(db, ca, issuerService.policy, config.IdentityLifetime,
 		logger.With("component", "enrollment"))
-	s := newGRPCServer(serverTLSConfig(getCertificate, ca), newAuditLog(logger.With("component", "audit")), auth,
-		issuerService, enrollment)
-	logger.InfoContext(ctx, "listening", "port", config.Port)
-	return serve(ctx, s, ln, shutdownTimeout)
+	s := newGRPCServer(serverTLSConfig(getCertificate, ca), grpcMetrics,
+		newAuditLog(logger.With("component", "audit")), auth, issuerService, enrollment)
+	logger.InfoContext(ctx, "listening", "port", config.Port, "http_addr", config.HTTPAddr)
+
+	// At shutdown, /readyz gives 503 at once. GracefulStop comes after ShutdownDelay, so load
+	// balancers have time to stop sending new connections.
+	stopCtx, stopServing := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopServing()
+	context.AfterFunc(ctx, func() {
+		health.draining.Store(true)
+		time.AfterFunc(config.ShutdownDelay, stopServing)
+	})
+	return serve(stopCtx, s, ln, shutdownTimeout)
 }
 
 // identityCA returns the identity CA from files, or from storage if no files are configured.
@@ -138,6 +162,7 @@ func serverTLSConfig(
 // enrollment APIs and the health service. Reflection stays off.
 func newGRPCServer(
 	tlsConfig *tls.Config,
+	metrics *grpcMetrics,
 	audit *auditLog,
 	auth *authenticator,
 	issuer api.CertificateIssuerServiceServer,
@@ -146,8 +171,8 @@ func newGRPCServer(
 	s := grpc.NewServer(
 		grpc.Creds(credentials.NewTLS(tlsConfig)),
 		// The audit log comes first, so it also records the calls that the authenticator refuses.
-		grpc.ChainUnaryInterceptor(audit.unary, auth.unary),
-		grpc.ChainStreamInterceptor(audit.stream, auth.stream),
+		grpc.ChainUnaryInterceptor(metrics.unary, audit.unary, auth.unary),
+		grpc.ChainStreamInterceptor(metrics.stream, audit.stream, auth.stream),
 	)
 	api.RegisterCertificateIssuerServiceServer(s, issuer)
 	api.RegisterEnrollmentServiceServer(s, enrollment)

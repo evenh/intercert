@@ -23,7 +23,7 @@ func TestWorkerContinuesAfterExhaustingRetries(t *testing.T) {
 		jobs := make(chan certReq, 1)
 		jobs <- certReq{DNSName: "first.example.com"}
 		calls := make(chan issueCall)
-		go runCertWorker(ctx, jobs, &failingIssuer{calls: calls}, nil, slog.New(slog.DiscardHandler))
+		go runCertWorker(ctx, jobs, &failingIssuer{calls: calls}, emptyDelivery(), slog.New(slog.DiscardHandler))
 
 		first := <-calls
 		jobs <- certReq{DNSName: "next.example.com"}
@@ -54,7 +54,7 @@ func TestWorkerDoesNotRetryPolicyDecisions(t *testing.T) {
 			jobs <- certReq{DNSName: "next.example.com"}
 			calls := make(chan issueCall)
 			issuer := &failingIssuer{calls: calls, err: status.Error(code, "policy")}
-			go runCertWorker(ctx, jobs, issuer, nil, slog.New(slog.DiscardHandler))
+			go runCertWorker(ctx, jobs, issuer, emptyDelivery(), slog.New(slog.DiscardHandler))
 			first := <-calls
 			if next := <-calls; next.name != "next.example.com" || next.at != first.at {
 				t.Fatalf("%v: the worker retried %s, want the next job at once: %+v", code, first.name, next)
@@ -74,7 +74,7 @@ func TestWorkerCancelsDuringRetryBackoff(t *testing.T) {
 		done := make(chan struct{})
 		go func() {
 			defer close(done)
-			runCertWorker(ctx, jobs, &failingIssuer{calls: calls}, nil, slog.New(slog.DiscardHandler))
+			runCertWorker(ctx, jobs, &failingIssuer{calls: calls}, emptyDelivery(), slog.New(slog.DiscardHandler))
 		}()
 		first := <-calls
 		synctest.Wait()
