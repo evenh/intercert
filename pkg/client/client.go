@@ -2,7 +2,10 @@ package client
 
 import (
 	"context"
+	"crypto/sha256"
+	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -44,7 +47,7 @@ func Run(ctx context.Context, config *config.ClientConfig, userAgent string, log
 	}
 	addr := config.DialAddr()
 	logger.InfoContext(ctx, "connecting to the server", "address", addr, "machine_id", id.id)
-	conn, err := dial(config, id, userAgent)
+	conn, err := dial(config, id, userAgent, logger)
 	if err != nil {
 		return err
 	}
@@ -72,10 +75,24 @@ func Run(ctx context.Context, config *config.ClientConfig, userAgent string, log
 }
 
 // dial returns a connection to the server with mTLS and the identity of the machine. The client
-// trusts the CA certificates in ServerCAFile, or the system roots if ServerCAFile is empty.
-func dial(config *config.ClientConfig, id *machineIdentity, userAgent string) (*grpc.ClientConn, error) {
+// trusts the CA certificates in ServerCAFile, or the system roots if ServerCAFile is empty. Each
+// TLS handshake logs the certificate of the server, so the log shows who controls the server.
+func dial(
+	config *config.ClientConfig,
+	id *machineIdentity,
+	userAgent string,
+	logger *slog.Logger,
+) (*grpc.ClientConn, error) {
 	tlsConfig := identity.TLSConfig()
 	tlsConfig.GetClientCertificate = id.clientCertificate
+	tlsConfig.VerifyConnection = func(cs tls.ConnectionState) error {
+		leaf := cs.PeerCertificates[0]
+		fingerprint := sha256.Sum256(leaf.Raw)
+		logger.Info("connected to the server", "server_name", cs.ServerName,
+			"subject", leaf.Subject.String(), "issuer", leaf.Issuer.String(),
+			"sha256", hex.EncodeToString(fingerprint[:]), "not_after", leaf.NotAfter)
+		return nil
+	}
 	if config.ServerCAFile != "" {
 		caPEM, err := os.ReadFile(config.ServerCAFile)
 		if err != nil {

@@ -127,8 +127,6 @@ func (a *authenticator) authenticate(ctx context.Context, method string) (contex
 			"machine_id", id, "state", m.State, "method", method)
 		return nil, status.Error(codes.PermissionDenied, "the machine is "+string(m.State))
 	}
-	a.logger.DebugContext(ctx, "client call",
-		"machine_id", id, "hostname", m.Hostname, "ip", peerIP(ctx), "method", method)
 	return context.WithValue(ctx, machineKey{}, m), nil
 }
 

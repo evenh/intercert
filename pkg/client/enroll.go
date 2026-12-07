@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -50,8 +51,7 @@ func ensureIdentity(
 	logger *slog.Logger,
 ) error {
 	if id.valid(time.Now()) {
-		logger.InfoContext(ctx, "the machine has a valid identity",
-			"machine_id", id.id, "not_after", id.cert.Load().Leaf.NotAfter)
+		logger.InfoContext(ctx, "the machine has a valid identity", id.attrs()...)
 		return nil
 	}
 	enrollmentKey, err := readEnrollmentKey(config.EnrollmentKeyFile)
@@ -62,7 +62,7 @@ func ensureIdentity(
 	if err != nil {
 		return fmt.Errorf("read the hostname: %w", err)
 	}
-	conn, err := dial(config, id, userAgent)
+	conn, err := dial(config, id, userAgent, logger)
 	if err != nil {
 		return err
 	}
@@ -142,8 +142,7 @@ func enroll(
 	if err = id.setCertificate(res.GetIdentityCertificate()); err != nil {
 		return err
 	}
-	logger.InfoContext(ctx, "the server approved the machine",
-		"machine_id", id.id, "not_after", id.cert.Load().Leaf.NotAfter)
+	logger.InfoContext(ctx, "the server approved the machine", id.attrs()...)
 	return nil
 }
 
@@ -168,8 +167,17 @@ func renewIdentity(ctx context.Context, client api.EnrollmentServiceClient, id *
 			}
 			continue
 		}
-		logger.InfoContext(ctx, "renewed the identity",
-			"machine_id", id.id, "not_after", id.cert.Load().Leaf.NotAfter)
+		logger.InfoContext(ctx, "renewed the identity", id.attrs()...)
+	}
+}
+
+// attrs returns the log attributes of the identity: the machine ID, the end of validity and the
+// identity CA that signed it. The CA shows who controls the server.
+func (id *machineIdentity) attrs() []any {
+	leaf := id.cert.Load().Leaf
+	return []any{
+		"machine_id", id.id, "not_after", leaf.NotAfter,
+		"identity_ca", leaf.Issuer.String(), "identity_ca_key_id", hex.EncodeToString(leaf.AuthorityKeyId),
 	}
 }
 
