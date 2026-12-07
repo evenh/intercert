@@ -1,0 +1,64 @@
+syntax = "proto3";
+package api.v1alpha1;
+
+import "api/v1alpha1/certificate.proto";
+
+// Request for a certificate to be issued
+message IssueCertRequest {
+    // Example: foo.bar.com
+    string dns_name = 1;
+}
+
+// A successful response containing a issued certificate
+message IssueCertResponse {
+    // A blob containing the cert
+    string certificate = 1;
+    // A blob containing the private key
+    string private_key = 2;
+    // The DNS names this certificate is valid for
+    repeated string names = 3;
+}
+
+// A request for ping
+message PingRequest {
+    string msg = 1;
+}
+
+// A response for ping
+message PingResponse {
+    string msg = 2;
+}
+
+message OnCertificateRenewalRequest {
+    // A list of DNS names to monitor for renewals
+    repeated string dns_names = 1;
+}
+
+// An event on the renewal stream. Without check_id, the server renewed the certificate for
+// dns_name. With check_id, an administrator asks the client to check dns_name now.
+message OnCertificateRenewalResponse {
+    // Example: foo.bar.com
+    string dns_name = 1;
+    // The client sends this ID back in ReportStatus.
+    string check_id = 2;
+}
+
+message ReportStatusRequest {
+    repeated CertificateStatus statuses = 1;
+    // The check_id of the event, if the report answers a check request.
+    string check_id = 2;
+}
+
+message ReportStatusResponse {
+}
+
+service CertificateIssuerService {
+    rpc IssueCert (IssueCertRequest) returns (IssueCertResponse) {
+    }
+    rpc Ping (PingRequest) returns (PingResponse) {
+    }
+    rpc OnCertificateRenewal (OnCertificateRenewalRequest) returns (stream OnCertificateRenewalResponse) {}
+    // ReportStatus records the state of certificates on the machine. The client calls it after
+    // each delivery and after each check request.
+    rpc ReportStatus (ReportStatusRequest) returns (ReportStatusResponse) {}
+}
