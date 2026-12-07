@@ -14,6 +14,13 @@ The lists `server.policy.keys`, `server.policy.rules` and `client.certificates` 
 the configuration file. A key that ends in `-file` holds the path of a file with a secret. The
 secret itself is never a key.
 
+## All commands
+
+| Key | Flag | Default | Description |
+|---|---|---|---|
+| | `--config` | `~/.intercert/config.yaml` | The configuration file. |
+| `debug` | `--debug` | `false` | Write debug messages to the log. |
+
 ## Server (`intercert serve`)
 
 | Key | Flag | Default | Description |
