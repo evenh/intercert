@@ -18,7 +18,7 @@ TLS-ALPN-01 challenges.
 
 | Path | Contents |
 |---|---|
-| `main.go`, `cmd/` | Cobra commands: `serve`, `client`, `client enroll`, `keygen`, `admin`, `version`. Viper reads the configuration from `--config` or `~/.intercert/config.yaml`. `client --service` runs under the Windows service control manager. |
+| `main.go`, `cmd/` | Cobra commands: `serve`, `client`, `client enroll`, `keygen`, `admin` (the admin API with a device login), `version`. Viper reads the configuration from `--config` or `~/.intercert/config.yaml`. `client --service` runs under the Windows service control manager. |
 | `proto/api/v1alpha1/api.proto` | API definition. Run `make proto` after a change (`buf` is necessary). |
 | `pkg/api/v1alpha1/` | Generated code. Do not edit it by hand. |
 | `pkg/server/` | Issuer service (CertMagic), policy (domain allowlist, rules, defaults), enrollment service, distribution of renewal events, the audit, metrics and auth interceptors, the HTTP listener (`/healthz`, `/readyz`, `/metrics`), the server certificate sources. |

@@ -330,18 +330,54 @@ key and the decision of an administrator are strong signals.
 
 ### Administration
 
-The `admin` commands use the database of the server directly (`--database-url`, or
-`server.database-url` in the configuration file).
+Administration goes through the admin API on the gRPC port. Each call needs an OIDC access
+token. The server needs an OIDC configuration:
+
+```yaml
+server:
+  oidc:
+    issuer: https://login.microsoftonline.com/<tenant ID>/v2.0
+    client-id: <client ID of intercert>
+    audience: <client ID>           # The "aud" of the access tokens. The default is client-id.
+    role-claim: roles               # The default is "roles".
+    admin-roles: [intercert.admin]  # Can decide.
+    viewer-roles: [intercert.read]  # Can read.
+```
+
+For Entra ID, use app roles, not groups. Set `requestedAccessTokenVersion: 2` on the app
+registration, or the issuer of the tokens does not match. Without `server.oidc`, the admin API
+is off.
+
+The `admin` commands do a device login at the first call and keep the token in
+`~/.intercert/admin-token.json` (mode 0600). To log out, remove the file.
+
+```yaml
+admin:
+  server: intercert.example.com:6300
+  issuer: https://login.microsoftonline.com/<tenant ID>/v2.0
+  client-id: <client ID with public client flows>
+  scopes: [openid, profile, offline_access, api://<client ID>/admin]
+```
 
 ```bash
-intercert admin machines                                  # machines and the names that wait
+intercert admin whoami                                    # the user and the role
+intercert admin machines                                  # machines and their names
 intercert admin approve <machine ID> web.example.com      # approve the machine and the name
 intercert admin deny <machine ID> other.example.com       # deny only the name
 intercert admin deny <machine ID>                         # deny the machine
 intercert admin revoke <machine ID>                       # revoke the machine
+intercert admin audit                                     # the newest decisions
 ```
 
-A decision applies to all replicas in not more than 30 seconds.
+A decision applies to all replicas in not more than 30 seconds. Each decision goes to the
+`admin_audit` table with the name and the subject of the user, in the same transaction.
+
+**Break-glass.** If the OIDC provider is not available, change the state in the database:
+
+```sql
+UPDATE machines SET state = 'revoked' WHERE id = '<machine ID>';
+INSERT INTO admin_audit (actor, action, machine_id) VALUES ('<your name> (SQL)', 'revoke_machine', '<machine ID>');
+```
 
 ## Deployment diagram
 
