@@ -16,6 +16,7 @@ import (
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
+	"google.golang.org/grpc/keepalive"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 	"github.com/evenh/intercert/pkg/config"
@@ -218,6 +219,19 @@ func serverTLSConfig(
 	return c
 }
 
+// minClientPing is the shortest interval of client pings that the server accepts. The client
+// pings at identity.KeepaliveInterval. A client that pings more often gets GOAWAY.
+const minClientPing = identity.KeepaliveInterval / 2
+
+const (
+	// maxRecvMsgSize is the largest request. The largest valid request is a status report with
+	// 100 statuses, which needs much less.
+	maxRecvMsgSize = 256 << 10
+	// maxConcurrentStreams is the largest number of open calls on one connection. A client
+	// needs one renewal stream and a few unary calls.
+	maxConcurrentStreams = 32
+)
+
 // newGRPCServer returns a gRPC server with TLS, an audit log, authentication, the issuer and
 // enrollment APIs and the health service. Reflection stays off.
 func newGRPCServer(
@@ -231,6 +245,16 @@ func newGRPCServer(
 ) *grpc.Server {
 	s := grpc.NewServer(
 		grpc.Creds(credentials.NewTLS(tlsConfig)),
+		grpc.MaxRecvMsgSize(maxRecvMsgSize),
+		grpc.MaxConcurrentStreams(maxConcurrentStreams),
+		grpc.KeepaliveParams(keepalive.ServerParameters{
+			Time:    identity.KeepaliveInterval,
+			Timeout: identity.KeepaliveTimeout,
+		}),
+		grpc.KeepaliveEnforcementPolicy(keepalive.EnforcementPolicy{
+			MinTime:             minClientPing,
+			PermitWithoutStream: true,
+		}),
 		// The audit log comes first, so it also records the calls that the authenticator refuses.
 		grpc.ChainUnaryInterceptor(metrics.unary, audit.unary, auth.unary),
 		grpc.ChainStreamInterceptor(metrics.stream, audit.stream, auth.stream),

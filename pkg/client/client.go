@@ -19,6 +19,7 @@ import (
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/keepalive"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 	"github.com/evenh/intercert/pkg/config"
@@ -123,6 +124,10 @@ func dial(
 	addr := config.DialAddr()
 	conn, err := grpc.NewClient(addr,
 		grpc.WithConnectParams(grpc.ConnectParams{Backoff: backoff.DefaultConfig}),
+		grpc.WithKeepaliveParams(keepalive.ClientParameters{
+			Time:    identity.KeepaliveInterval,
+			Timeout: identity.KeepaliveTimeout,
+		}),
 		grpc.WithTransportCredentials(credentials.NewTLS(tlsConfig)),
 		grpc.WithUserAgent(userAgent+";"),
 	)
