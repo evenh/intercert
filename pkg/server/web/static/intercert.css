@@ -108,6 +108,12 @@ dl.fields dt {
   font-weight: 500;
 }
 
+td.label {
+  color: var(--bs-secondary-color);
+  white-space: nowrap;
+  width: 1%;
+}
+
 .narrow {
   max-width: 36rem;
 }

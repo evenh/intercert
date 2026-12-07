@@ -367,6 +367,7 @@ intercert admin deny <machine ID> other.example.com       # deny only the name
 intercert admin deny <machine ID>                         # deny the machine
 intercert admin revoke <machine ID>                       # revoke the machine
 intercert admin audit                                     # the newest decisions
+intercert admin check web.example.com [port]              # compare the certificate of the host
 ```
 
 A decision applies to all replicas in not more than 30 seconds. Each decision goes to the
@@ -375,8 +376,9 @@ A decision applies to all replicas in not more than 30 seconds. Each decision go
 ### Web UI
 
 The server serves a web UI on the HTTP listener if `server.oidc.public-url` is set. The UI has
-pages for the machines, each machine with its DNS names, and the audit. An admin can approve,
-deny and revoke machines, and allow or deny names. A viewer can only read.
+pages for the machines, each machine with its DNS names, the audit, and a certificate check.
+An admin can approve, deny and revoke machines, and allow or deny names. A viewer can only read
+and check.
 
 ```yaml
 server:
@@ -394,6 +396,19 @@ server:
   is only for the log.
 - The UI needs no JavaScript. A Content-Security-Policy allows scripts and styles only from
   the server. The CSS is a pinned copy of Bootstrap 5.3.9 with a small theme.
+
+### Certificate check
+
+The Check page and `intercert admin check` make sure that a host shows the certificate that
+intercert has now. The server connects to the host with TLS (port 443 by default). Then it
+compares the leaf certificate of the host with the certificate in storage. The result shows the
+serial, the SHA-256 fingerprint and the validity of both certificates.
+
+- The fingerprint has the format of `openssl x509 -noout -fingerprint -sha256`.
+- If the host shows an older serial, the machine did not install the renewal.
+- The server connects only to a name that has a certificate in storage, or to a name under a
+  wildcard in storage. The server must be able to reach the host.
+- If the host shows another certificate, or the server cannot connect, the CLI command fails.
 
 **Break-glass.** If the OIDC provider is not available, change the state in the database:
 

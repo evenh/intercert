@@ -1,9 +1,12 @@
 package server
 
 import (
+	"context"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/hex"
 	"io"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -38,8 +41,15 @@ func newUITest(t *testing.T) *uiTest {
 	c.PublicURL = "https://intercert.example.com"
 	tokens := testVerifier(t, f)
 	logger := slog.New(slog.DiscardHandler)
-	u, err := newUI(t.Context(), c, tokens, NewAdminService(db, logger), &certmagic.FileStorage{Path: t.TempDir()},
-		newAuditLog(logger), logger)
+	u, err := newUI(
+		t.Context(),
+		c,
+		tokens,
+		NewAdminService(db, noCertificate, logger),
+		&certmagic.FileStorage{Path: t.TempDir()},
+		newAuditLog(logger),
+		logger,
+	)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -185,20 +195,26 @@ func TestUIActions(t *testing.T) {
 	if res, _ = u.request(http.MethodGet, "/machines/none", viewer, nil); res.StatusCode != http.StatusNotFound {
 		t.Errorf("/machines/none = %d, want 404", res.StatusCode)
 	}
+	res, body = u.request(http.MethodGet, "/check?dns_name=web1.example.com", viewer, nil)
+	if res.StatusCode != http.StatusNotFound || !strings.Contains(body, "no certificate for web1.example.com") {
+		t.Errorf("/check of an unknown name = %d, want 404 with the reason", res.StatusCode)
+	}
 }
+
+func noCertificate(context.Context, string) (*x509.Certificate, error) { return nil, fs.ErrNotExist }
 
 // TestLocalPath makes sure that the login goes back only to a path on the server.
 func TestLocalPath(t *testing.T) {
 	t.Parallel()
 	for in, want := range map[string]string{
-		"/machines?q=web1":         "/machines?q=web1",
-		"":                         "/machines",
-		"https://evil.example.com": "/machines",
-		"//evil.example.com":       "/machines",
-		`/\evil.example.com`:       "/machines",
-		"/\t/evil.example.com":     "/machines",
-		"/\n/evil.example.com":     "/machines",
-		"/%09/evil.example.com":    "/%09/evil.example.com",
+		"/check?dns_name=a.example.com": "/check?dns_name=a.example.com",
+		"":                              "/machines",
+		"https://evil.example.com":      "/machines",
+		"//evil.example.com":            "/machines",
+		`/\evil.example.com`:            "/machines",
+		"/\t/evil.example.com":          "/machines",
+		"/\n/evil.example.com":          "/machines",
+		"/%09/evil.example.com":         "/%09/evil.example.com",
 	} {
 		if got := localPath(in); got != want {
 			t.Errorf("localPath(%q) = %q, want %q", in, got, want)

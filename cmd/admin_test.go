@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"golang.org/x/oauth2"
+
+	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 )
 
 // fakeProvider serves the discovery document, a device endpoint and a token endpoint. The token
@@ -80,5 +82,30 @@ func TestAdminToken(t *testing.T) {
 	l.issuer = provider.URL
 	if token, err = adminToken(t.Context(), l); err != nil || token != "access-2" || calls.Load() != 2 {
 		t.Fatalf("refreshed token = %q, %v after %d calls", token, err, calls.Load())
+	}
+}
+
+// TestPrintCheck makes sure that the check command fails if the host does not show the
+// certificate of intercert.
+func TestPrintCheck(t *testing.T) {
+	t.Parallel()
+	cert := &api.CertificateInfo{Serial: "0A", Sha256: "AA:BB"}
+	tests := []struct {
+		name    string
+		res     *api.CheckCertificateResponse
+		wantErr bool
+	}{
+		{"match", &api.CheckCertificateResponse{Expected: cert, Presented: cert, Match: true}, false},
+		{"other", &api.CheckCertificateResponse{Expected: cert, Presented: &api.CertificateInfo{Serial: "09"}}, true},
+		{"no connection", &api.CheckCertificateResponse{Expected: cert, Error: "connection refused"}, true},
+	}
+	for _, tt := range tests {
+		var out strings.Builder
+		if err := printCheck(&out, tt.res); (err != nil) != tt.wantErr {
+			t.Errorf("%s: printCheck = %v, want an error: %v", tt.name, err, tt.wantErr)
+		}
+		if !strings.Contains(out.String(), "0A") {
+			t.Errorf("%s: output %q has no serial", tt.name, out.String())
+		}
 	}
 }

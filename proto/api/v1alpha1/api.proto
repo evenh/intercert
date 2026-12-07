@@ -190,10 +190,47 @@ message WhoAmIResponse {
     string role = 3;
 }
 
+// A certificate, as the check shows it.
+message CertificateInfo {
+    // The serial number in uppercase hex, as "openssl x509 -serial" shows it.
+    string serial = 1;
+    // The SHA-256 fingerprint of the certificate in uppercase hex with colons, as
+    // "openssl x509 -fingerprint -sha256" shows it.
+    string sha256 = 2;
+    // In Unix seconds.
+    int64 not_before = 3;
+    int64 not_after = 4;
+    repeated string dns_names = 5;
+    // The common name of the issuer, for example "E7".
+    string issuer = 6;
+}
+
+message CheckCertificateRequest {
+    // The host name to connect to. The server must have a certificate for it, or for its wildcard.
+    string dns_name = 1;
+    // The TCP port. The default is 443.
+    uint32 port = 2;
+}
+
+// The result of a check. The server connects to the host with TLS and compares the certificate
+// that the host shows with the certificate that intercert has now.
+message CheckCertificateResponse {
+    // The address that the server connected to.
+    string address = 1;
+    // The certificate that intercert has now for the name.
+    CertificateInfo expected = 2;
+    // The certificate that the host shows. Not set if the connection failed.
+    CertificateInfo presented = 3;
+    // Why the server did not get a certificate from the host. Empty if it got one.
+    string error = 4;
+    // True if the host shows the certificate that intercert has now.
+    bool match = 5;
+}
+
 // AdminService manages machines and DNS names. Each call needs an OIDC access token in the
 // metadata "authorization: Bearer <token>". A client certificate does not authorize a call.
-// The viewer role can call the List and Get methods and WhoAmI. The admin role can call all
-// methods.
+// The viewer role can call the List and Get methods, CheckCertificate and WhoAmI. The admin
+// role can call all methods.
 service AdminService {
     rpc WhoAmI (WhoAmIRequest) returns (WhoAmIResponse) {}
     rpc ListMachines (ListMachinesRequest) returns (ListMachinesResponse) {}
@@ -203,4 +240,5 @@ service AdminService {
     rpc RevokeMachine (DecideMachineRequest) returns (Machine) {}
     rpc DecideNames (DecideNamesRequest) returns (Machine) {}
     rpc ListAudit (ListAuditRequest) returns (ListAuditResponse) {}
+    rpc CheckCertificate (CheckCertificateRequest) returns (CheckCertificateResponse) {}
 }

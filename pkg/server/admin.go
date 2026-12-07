@@ -2,6 +2,7 @@ package server
 
 import (
 	"context"
+	"crypto/x509"
 	"database/sql"
 	"errors"
 	"log/slog"
@@ -24,13 +25,21 @@ const (
 type AdminService struct {
 	api.UnimplementedAdminServiceServer
 
-	db     *sql.DB
-	logger *slog.Logger
+	db *sql.DB
+	// certificate returns the leaf certificate that intercert has now for a DNS name, or
+	// fs.ErrNotExist.
+	certificate func(ctx context.Context, dnsName string) (*x509.Certificate, error)
+	logger      *slog.Logger
 }
 
-// NewAdminService returns an AdminService on db.
-func NewAdminService(db *sql.DB, logger *slog.Logger) *AdminService {
-	return &AdminService{db: db, logger: logger}
+// NewAdminService returns an AdminService on db. certificate returns the certificate that
+// intercert has now for a DNS name, or [fs.ErrNotExist].
+func NewAdminService(
+	db *sql.DB,
+	certificate func(ctx context.Context, dnsName string) (*x509.Certificate, error),
+	logger *slog.Logger,
+) *AdminService {
+	return &AdminService{db: db, certificate: certificate, logger: logger}
 }
 
 // require returns the principal of the call if it has at least role r.
