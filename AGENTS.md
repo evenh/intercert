@@ -34,7 +34,7 @@ TLS-ALPN-01 challenges.
 | `docs/configuration.md` | The configuration reference. Add each new key in the same commit. |
 | `docs/deployment.md` | What each platform must supply: Postgres, the ports, the load balancer, the PROXY header. |
 | `docs/ansible.md`, `docs/hooks/` | The Ansible role skeleton for the client, and hook examples. |
-| `.github/workflows/ci.yml` | CI: vet, race tests, golangci-lint, the Kubernetes check, cross-builds. |
+| `.github/workflows/ci.yml` | CI: vet, race tests, golangci-lint, buf lint, the Kubernetes check, cross-builds. |
 
 `cmd/` owns the logger of the process and calls `slog.SetDefault`. All other packages get a
 `*slog.Logger` as a parameter.
@@ -44,7 +44,8 @@ TLS-ALPN-01 challenges.
 ```bash
 go test -race ./...      # Run before each commit.
 go vet ./...
-golangci-lint run ./...  # Or `make lint`.
+golangci-lint run ./...  # Or `make lint`, which also runs buf lint.
+buf lint                 # Run after a change to a .proto file.
 make build               # Writes dist/intercert.
 make proto               # Run after a change to a .proto file.
 GOOS=windows go build ./... && GOOS=linux go build ./...   # Cross-build check.
@@ -119,6 +120,8 @@ go test -race ./pkg/store/
   - Correct the code before you add `//nolint`. A `//nolint` must name the linter and give a
     reason. nolintlint makes sure that it does.
   - The tree has no lint issues. CI keeps it that way.
+  - `buf lint` uses the STANDARD rules in `buf.yaml`, with buf 1.75.0. Give each RPC its own
+    request and response message. To return a shared message, put it in a field of the response.
   - Scoped exclusions (marked `intercert:`) cover these items:
     - Cobra and `-ldflags` globals and `init` in `cmd/` and `main.go`.
     - The logger of the process in `cmd/`.
