@@ -20,10 +20,10 @@ var (
 
 	// DefaultIntercertDir is the default directory for all intercert data.
 	DefaultIntercertDir = constructDir()
-	// Version is the release version of this binary.
-	Version string
-	// Commit is the git commit of this binary.
-	Commit string
+	// Version is the release version of this binary. The release build sets it with -ldflags.
+	Version = "DEV-SNAPSHOT"
+	// Commit is the git commit of this binary. The release build sets it with -ldflags.
+	Commit = "N/A"
 )
 
 var rootCmd = &cobra.Command{
@@ -72,10 +72,7 @@ func readEnv() {
 }
 
 // Execute runs the root command.
-func Execute(version string, commit string) {
-	Version = version
-	Commit = commit
-
+func Execute() {
 	if err := rootCmd.Execute(); err != nil {
 		PrintErrorAndExit(err)
 	}
