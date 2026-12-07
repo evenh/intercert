@@ -43,7 +43,6 @@ client:
   storage: {{ intercert_storage }}
   enrollment-key-file: {{ intercert_key_file }}
   metrics-addr: 127.0.0.1:6302
-  domains: {{ intercert_certificates | map(attribute='name') | list | to_json }}
   certificates: {{ intercert_certificates | to_json }}
 ```
 

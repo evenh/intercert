@@ -211,7 +211,7 @@ correct only if the load balancer keeps the source address or sends a PROXY head
 If a rule allows the key, the server approves the machine at once. Otherwise the machine stays
 pending, and the command waits. A second run of the command does nothing. The `client`
 command also enrolls the machine if it has no valid identity. The machine sends its DNS names
-(`--domains`) with the enrollment.
+(the names in `certificates`) with the enrollment.
 
 Enrollment needs no client certificate, so the server limits it. At most 1000 machines can be
 pending. Then the server refuses a new machine that stays pending (`ResourceExhausted`). A
@@ -228,9 +228,8 @@ The server also limits each machine:
 
 ## Client outputs and hooks
 
-Each DNS name of the client has a list of outputs and hooks in the configuration file. A name in
-`--domains` without an entry gets the default output: `<storage>/certs/<name>.cer` and
-`<storage>/certs/<name>.key`. A wildcard name gets the file name `wildcard_.<domain>`.
+Each DNS name of the client has an entry in `certificates`, with its outputs and hooks. Each
+entry must have at least one output.
 
 ```yaml
 client:
@@ -390,8 +389,6 @@ A machine can ask for a wildcard name, for example `*.example.com`. These limits
   the wildcard.
 - A pattern with a partial glob, such as `web-*.example.com` or `?.example.com`, does not allow
   the wildcard, because the wildcard also covers other names.
-- The client writes `*.example.com` to `wildcard_.example.com.cer` and `.key`, because Windows
-  does not allow `*` in file names.
 - If the server gets its own certificate from the ACME CA, no machine can get the name of the
   server or a wildcard that covers it. The server and the machine share the certificate storage,
   so the machine would get the private key of the server.

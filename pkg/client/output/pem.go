@@ -24,13 +24,6 @@ func newPEM(fields map[string]any) (Output, error) {
 	return &o, o.resolve()
 }
 
-// NewPEM returns a pem output with mode 0600. The client uses it if a certificate has no outputs.
-func NewPEM(cert, key string) Output {
-	o := &pemFiles{Cert: cert, Key: key}
-	_ = o.resolve() // No mode and no group: resolve sets the defaults.
-	return o
-}
-
 func (o *pemFiles) Write(b Bundle) (bool, []string, error) {
 	env := []string{"INTERCERT_CERT_PATH=" + o.Cert, "INTERCERT_KEY_PATH=" + o.Key}
 	if pair, err := tls.LoadX509KeyPair(o.Cert, o.Key); err == nil && isLeaf(pair.Leaf, b) {

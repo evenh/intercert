@@ -71,7 +71,7 @@ func ensureIdentity(
 	}
 	defer conn.Close()
 	return enroll(ctx, api.NewEnrollmentServiceClient(conn), id, enrollment{
-		hostname: hostname, key: enrollmentKey, dnsNames: config.Domains,
+		hostname: hostname, key: enrollmentKey, dnsNames: config.Names(),
 	}, logger)
 }
 

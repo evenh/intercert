@@ -137,9 +137,12 @@ func testOutput(t *testing.T, tt outputCase) {
 func TestPEMWritesAPairThatDoesNotMatch(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
-	o := NewPEM(filepath.Join(dir, "a.crt"), filepath.Join(dir, "a.key"))
+	o, err := New("pem", map[string]any{"cert": filepath.Join(dir, "a.crt"), "key": filepath.Join(dir, "a.key")})
+	if err != nil {
+		t.Fatal(err)
+	}
 	b := testBundle(t)
-	if _, _, err := o.Write(b); err != nil {
+	if _, _, err = o.Write(b); err != nil {
 		t.Fatal(err)
 	}
 	other, err := testBundle(t).keyPEM()
