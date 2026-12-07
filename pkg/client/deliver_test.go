@@ -24,12 +24,14 @@ import (
 	"github.com/evenh/intercert/pkg/config"
 )
 
-// TestDeliverDefaultOutput makes sure that a name without outputs gets PEM files in the
-// certificate directory, also for a wildcard name, and that an invalid response changes nothing.
-func TestDeliverDefaultOutput(t *testing.T) {
+// TestDeliverPEM makes sure that a delivery writes a pair with mode 0600, also for a wildcard
+// name, and that an invalid response changes nothing.
+func TestDeliverPEM(t *testing.T) {
 	t.Parallel()
-	storage := t.TempDir()
-	d := newTestDelivery(t, &config.ClientConfig{Storage: storage, Domains: []string{"Example.com", "*.example.com"}})
+	dir := t.TempDir()
+	d := newTestDelivery(t, &config.ClientConfig{Storage: t.TempDir(), Certificates: []config.Certificate{
+		pemCertificate(dir, "Example.com", "example.com"), pemCertificate(dir, "*.example.com", "wildcard.example.com"),
+	}})
 	if got := d.names(); !slices.Equal(got, []string{"*.example.com", "example.com"}) {
 		t.Fatalf("names = %v", got)
 	}
@@ -40,8 +42,8 @@ func TestDeliverDefaultOutput(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	for _, base := range []string{"example.com", "wildcard_.example.com"} {
-		cert, key := filepath.Join(storage, "certs", base+".cer"), filepath.Join(storage, "certs", base+".key")
+	for _, base := range []string{"example.com", "wildcard.example.com"} {
+		cert, key := filepath.Join(dir, base+".cer"), filepath.Join(dir, base+".key")
 		if _, err := tls.LoadX509KeyPair(cert, key); err != nil {
 			t.Fatalf("pair %s: %v", base, err)
 		}
@@ -58,7 +60,7 @@ func TestDeliverDefaultOutput(t *testing.T) {
 	if err := d.deliver(t.Context(), "other.com", original); err == nil {
 		t.Fatal("deliver accepted a name that is not in the configuration")
 	}
-	data, err := os.ReadFile(filepath.Join(storage, "certs", "example.com.cer"))
+	data, err := os.ReadFile(filepath.Join(dir, "example.com.cer"))
 	if err != nil || string(data) != original.GetCertificate() {
 		t.Fatalf("an invalid response changed the certificate: %v", err)
 	}
@@ -74,12 +76,11 @@ func TestHooks(t *testing.T) {
 	storage := t.TempDir()
 	log := filepath.Join(storage, "hook.log")
 	fail := filepath.Join(storage, "fail")
-	c := &config.ClientConfig{Storage: storage, Certificates: []config.Certificate{{
-		Name: "example.com",
-		Hooks: []config.Hook{{Command: []string{"sh", "-c",
-			`test ! -e "$1" && echo "$INTERCERT_NAME $INTERCERT_THUMBPRINT $INTERCERT_CERT_PATH" >> "$2"`,
-			"hook", fail, log}}},
-	}}}
+	cert := pemCertificate(storage, "example.com", "example.com")
+	cert.Hooks = []config.Hook{{Command: []string{"sh", "-c",
+		`test ! -e "$1" && echo "$INTERCERT_NAME $INTERCERT_THUMBPRINT $INTERCERT_CERT_PATH" >> "$2"`,
+		"hook", fail, log}}}
+	c := &config.ClientConfig{Storage: storage, Certificates: []config.Certificate{cert}}
 	runs := func() []string {
 		data, _ := os.ReadFile(log)
 		return strings.Fields(string(data))
@@ -104,7 +105,7 @@ func TestHooks(t *testing.T) {
 	}
 	got := runs()
 	if len(got) != 3 || got[0] != "example.com" || len(got[1]) != 40 ||
-		got[2] != filepath.Join(storage, "certs", "example.com.cer") {
+		got[2] != filepath.Join(storage, "example.com.cer") {
 		t.Fatalf("hook runs = %v, want one run with the name, the thumbprint and the path", got)
 	}
 	if err := d.deliver(t.Context(), "example.com", second); err != nil {
@@ -126,9 +127,9 @@ func TestHookTimeout(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("the test hook is a shell command")
 	}
-	d := newTestDelivery(t, &config.ClientConfig{Storage: t.TempDir(), Certificates: []config.Certificate{{
-		Name: "example.com", Hooks: []config.Hook{{Command: []string{"sleep", "10"}, Timeout: 50 * time.Millisecond}},
-	}}})
+	cert := pemCertificate(t.TempDir(), "example.com", "example.com")
+	cert.Hooks = []config.Hook{{Command: []string{"sleep", "10"}, Timeout: 50 * time.Millisecond}}
+	d := newTestDelivery(t, &config.ClientConfig{Storage: t.TempDir(), Certificates: []config.Certificate{cert}})
 	now := time.Now()
 	start := time.Now()
 	if err := d.deliver(t.Context(), "example.com", testCertificate(t, now, now.Add(time.Hour))); err == nil {
@@ -155,6 +156,15 @@ func TestNewDeliveryRejectsBadConfiguration(t *testing.T) {
 			t.Errorf("%s: newDelivery = nil error", name)
 		}
 	}
+}
+
+// pemCertificate returns the configuration of name with a pem output to dir/file.cer and
+// dir/file.key.
+func pemCertificate(dir, name, file string) config.Certificate {
+	base := filepath.Join(dir, file)
+	return config.Certificate{Name: name, Outputs: []map[string]any{
+		{"type": "pem", "cert": base + ".cer", "key": base + ".key"},
+	}}
 }
 
 func newTestDelivery(t *testing.T, c *config.ClientConfig) *delivery {
@@ -224,8 +234,11 @@ func TestStatus(t *testing.T) {
 			_ = conn.Close()
 		}
 	}()
-	d := newTestDelivery(t, &config.ClientConfig{Storage: t.TempDir(), Domains: []string{"other.example.com"},
-		Certificates: []config.Certificate{{Name: "example.com", Check: ln.Addr().String()}}})
+	cert := pemCertificate(t.TempDir(), "example.com", "example.com")
+	cert.Check = ln.Addr().String()
+	d := newTestDelivery(t, &config.ClientConfig{Storage: t.TempDir(), Certificates: []config.Certificate{
+		cert, pemCertificate(t.TempDir(), "other.example.com", "other.example.com"),
+	}})
 
 	st := d.status(t.Context(), "example.com")
 	if st.GetDelivered() != nil || st.GetServed() == nil || st.GetCheckError() != "" {

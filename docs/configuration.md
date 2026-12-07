@@ -85,12 +85,11 @@ Without `server.oidc.issuer`, the admin API and the web UI are off.
 |---|---|---|---|
 | `client.host` | `-H`, `--host` | `localhost` | Host name of the server. |
 | `client.port` | `-p`, `--port` | `6300` | gRPC port of the server. |
-| `client.storage` | `-s`, `--storage` | `~/.intercert/client-data` | Directory for the identity, the certificates and the state. |
-| `client.domains` | `-D`, `--domains` | | DNS names to get certificates for. |
+| `client.storage` | `-s`, `--storage` | `~/.intercert/client-data` | Directory for the identity and the state. |
 | `client.enrollment-key-file` | `--enrollment-key-file` | | File with the enrollment key. The client reads it only to enroll. |
 | `client.server-ca-file` | `--server-ca-file` | the system roots | PEM file with the CA certificates for the server certificate. |
 | `client.metrics-addr` | `--metrics-addr` | | Address of the `/metrics` listener, for example `127.0.0.1:6302`. Off if empty. |
-| `client.certificates` | | | Outputs, hooks and the check address of each DNS name. See "Client outputs and hooks" in the README. |
+| `client.certificates` | | | Required. The DNS names, each with at least one output, hooks and a check address. See "Client outputs and hooks" in the README. |
 
 `intercert client --service` runs the client under the Windows service control manager.
 

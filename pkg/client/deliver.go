@@ -52,8 +52,7 @@ type delivery struct {
 	metrics *metrics
 }
 
-// newDelivery makes the outputs of all names in c. A name without outputs gets the default
-// output: PEM files in the certificate directory.
+// newDelivery makes the outputs of all names in c.
 func newDelivery(c *config.ClientConfig, m *metrics, logger *slog.Logger) (*delivery, error) {
 	d := &delivery{
 		certs: map[string]*certificate{}, hookDir: filepath.Join(c.Storage, "hooks"), log: logger, metrics: m,
@@ -68,28 +67,18 @@ func newDelivery(c *config.ClientConfig, m *metrics, logger *slog.Logger) (*deli
 		}
 		d.certs[cert.name] = cert
 	}
-	for _, name := range c.Domains {
-		name = strings.ToLower(name)
-		if _, ok := d.certs[name]; !ok {
-			d.certs[name] = &certificate{name: name}
-		}
-	}
-	for _, cert := range d.certs {
-		file, err := fileName(cert.name)
-		if err != nil {
-			return nil, err
-		}
-		if len(cert.outputs) == 0 {
-			base := filepath.Join(c.CertDir(), file)
-			cert.outputs = []output.Output{output.NewPEM(base+".cer", base+".key")}
-		}
-	}
 	return d, nil
 }
 
 // newCertificate makes the outputs of cc and makes sure that its hooks have a command.
 func newCertificate(cc config.Certificate) (*certificate, error) {
 	cert := &certificate{name: strings.ToLower(cc.Name), hooks: cc.Hooks, check: cc.Check}
+	if _, err := fileName(cert.name); err != nil {
+		return nil, err
+	}
+	if len(cc.Outputs) == 0 {
+		return nil, fmt.Errorf("certificate %s has no outputs", cc.Name)
+	}
 	if cc.Check != "" {
 		if _, _, err := net.SplitHostPort(cc.Check); err != nil {
 			return nil, fmt.Errorf("certificate %s: the check address %q is not host:port", cc.Name, cc.Check)

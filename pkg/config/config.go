@@ -4,7 +4,9 @@ import (
 	"net"
 	"net/netip"
 	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -114,10 +116,9 @@ type EnrollmentKey struct {
 
 // ClientConfig is the configuration of a client.
 type ClientConfig struct {
-	Hostname string   // Host name of the server.
-	Port     int      // gRPC port of the server.
-	Storage  string   // Directory for the data that the client keeps.
-	Domains  []string // DNS names to get certificates for.
+	Hostname string // Host name of the server.
+	Port     int    // gRPC port of the server.
+	Storage  string // Directory for the data that the client keeps.
 	// EnrollmentKeyFile holds the enrollment key. The client reads it only to enroll.
 	EnrollmentKeyFile string
 	// ServerCAFile holds the CA certificates that the client trusts for the server certificate.
@@ -125,8 +126,7 @@ type ClientConfig struct {
 	ServerCAFile string
 	// MetricsAddr is the address of the /metrics listener. If it is empty, the listener is off.
 	MetricsAddr string
-	// Certificates gives the outputs and the hooks of DNS names. A name in Domains without an
-	// entry here gets the default output.
+	// Certificates gives the DNS names of the client, each with its outputs and hooks.
 	Certificates []Certificate
 }
 
@@ -159,7 +159,12 @@ func (c *ClientConfig) IdentityDir() string {
 	return filepath.Join(c.Storage, "identity")
 }
 
-// CertDir returns the directory where the client writes certificates.
-func (c *ClientConfig) CertDir() string {
-	return filepath.Join(c.Storage, "certs")
+// Names returns the DNS names of Certificates, in lowercase, sorted and without duplicates.
+func (c *ClientConfig) Names() []string {
+	names := make([]string, 0, len(c.Certificates))
+	for _, cc := range c.Certificates {
+		names = append(names, strings.ToLower(cc.Name))
+	}
+	slices.Sort(names)
+	return slices.Compact(names)
 }

@@ -16,7 +16,9 @@ import (
 
 func TestClientWaitsForActiveRPCsDuringShutdown(t *testing.T) {
 	t.Parallel()
-	d := newTestDelivery(t, &config.ClientConfig{Storage: t.TempDir(), Domains: []string{"example.com"}})
+	d := newTestDelivery(t, &config.ClientConfig{Storage: t.TempDir(), Certificates: []config.Certificate{
+		pemCertificate(t.TempDir(), "example.com", "example.com"),
+	}})
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
@@ -131,7 +133,9 @@ func (c *reportTestClient) ReportStatus(
 // the check ID and does not ask for a certificate.
 func TestCheckRequest(t *testing.T) {
 	t.Parallel()
-	d := newTestDelivery(t, &config.ClientConfig{Storage: t.TempDir(), Domains: []string{"example.com"}})
+	d := newTestDelivery(t, &config.ClientConfig{Storage: t.TempDir(), Certificates: []config.Certificate{
+		pemCertificate(t.TempDir(), "example.com", "example.com"),
+	}})
 	client := &reportTestClient{} // IssueCert is not implemented, so a call panics.
 	processCertRequest(t.Context(), certReq{DNSName: "example.com", CheckID: "c1"}, client, d,
 		slog.New(slog.DiscardHandler))

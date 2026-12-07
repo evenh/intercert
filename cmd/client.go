@@ -26,7 +26,6 @@ func init() {
 		"File with the enrollment key. The client reads it only to enroll. If a policy rule allows the key, the server approves the machine at once")
 	clientCmd.PersistentFlags().String("server-ca-file", "",
 		"PEM file with the CA certificates for the server certificate. Without it, the client uses the system roots")
-	clientCmd.PersistentFlags().StringArrayP("domains", "D", []string{}, "DNS names to get certificates for")
 	clientCmd.PersistentFlags().String("metrics-addr", "",
 		"Address of the /metrics listener, for example 127.0.0.1:6302. If empty, the listener is off")
 	clientCmd.Flags().Bool("service", false,
@@ -39,7 +38,6 @@ func init() {
 		"host",
 		"port",
 		"storage",
-		"domains",
 		"server-ca-file",
 		"enrollment-key-file",
 		"metrics-addr",
@@ -98,7 +96,6 @@ func clientConfig() (*config.ClientConfig, error) {
 		Hostname:          viper.GetString("client.host"),
 		Port:              viper.GetInt("client.port"),
 		Storage:           viper.GetString("client.storage"),
-		Domains:           viper.GetStringSlice("client.domains"),
 		ServerCAFile:      viper.GetString("client.server-ca-file"),
 		EnrollmentKeyFile: viper.GetString("client.enrollment-key-file"),
 		MetricsAddr:       viper.GetString("client.metrics-addr"),

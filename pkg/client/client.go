@@ -132,11 +132,11 @@ func dial(
 }
 
 func validateConfig(c *config.ClientConfig) error {
-	if len(c.Domains) == 0 && len(c.Certificates) == 0 {
-		return errors.New("no domains specified")
+	if len(c.Certificates) == 0 {
+		return errors.New("the configuration has no certificates")
 	}
 	if c.Hostname == "" {
-		return errors.New("hostname was empty")
+		return errors.New("the host of the server is empty")
 	}
 	return nil
 }
