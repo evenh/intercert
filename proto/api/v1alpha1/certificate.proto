@@ -1,0 +1,37 @@
+syntax = "proto3";
+package api.v1alpha1;
+
+// Certificate data that the issuer and the admin services share.
+
+// A certificate, as the check shows it.
+message CertificateInfo {
+    // The serial number in uppercase hex, as "openssl x509 -serial" shows it.
+    string serial = 1;
+    // The SHA-256 fingerprint of the certificate in uppercase hex with colons, as
+    // "openssl x509 -fingerprint -sha256" shows it.
+    string sha256 = 2;
+    // In Unix seconds.
+    int64 not_before = 3;
+    int64 not_after = 4;
+    repeated string dns_names = 5;
+    // The common name of the issuer, for example "E7".
+    string issuer = 6;
+}
+
+// The state of a certificate on a machine.
+message CertificateStatus {
+    string dns_name = 1;
+    // The certificate that the client wrote to its outputs last. Not set if none.
+    CertificateInfo delivered = 2;
+    // The address that the client connected to for the check. Empty if the configuration of
+    // the certificate has no check address.
+    string check_address = 3;
+    // The certificate that the address shows. Not set if the check failed or is off.
+    CertificateInfo served = 4;
+    // Why the check failed. Empty if it did not fail.
+    string check_error = 5;
+    // The time of the report, in Unix seconds. The server sets it.
+    int64 reported = 6;
+    // The certificate that intercert has now. Only the admin API sets it.
+    CertificateInfo current = 7;
+}

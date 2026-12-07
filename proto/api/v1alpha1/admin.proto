@@ -1,0 +1,140 @@
+syntax = "proto3";
+package api.v1alpha1;
+
+import "api/v1alpha1/certificate.proto";
+import "api/v1alpha1/enrollment.proto";
+
+// The state of a DNS name for which the policy gives "manual".
+enum NameState {
+    NAME_STATE_UNSPECIFIED = 0;
+    // The name waits for an administrator.
+    NAME_STATE_PENDING = 1;
+    NAME_STATE_ALLOWED = 2;
+    NAME_STATE_DENIED = 3;
+}
+
+// A DNS name of a machine that has a state in the database.
+message MachineName {
+    string dns_name = 1;
+    NameState state = 2;
+}
+
+// A machine and its DNS names.
+message Machine {
+    // Hex SHA-256 of the public key of the machine.
+    string id = 1;
+    // The host name that the machine sent at its first enrollment.
+    string hostname = 2;
+    EnrollmentState state = 3;
+    // The name of the enrollment key of the last enrollment with a key. Empty if none.
+    string enrollment_key = 4;
+    // The source address of the last call.
+    string last_ip = 5;
+    // The time of the last call, in Unix seconds. 0 if none.
+    int64 last_seen = 6;
+    // The time of the first enrollment, in Unix seconds.
+    int64 created = 7;
+    // The names for which the policy gives "manual", and their states.
+    repeated MachineName names = 8;
+    // The certificates that the machine reported. Only GetMachine sets it.
+    repeated CertificateStatus certificates = 9;
+}
+
+message ListMachinesRequest {
+}
+
+message ListMachinesResponse {
+    // The machines, the most recently seen first.
+    repeated Machine machines = 1;
+}
+
+message GetMachineRequest {
+    string machine_id = 1;
+}
+
+message DecideMachineRequest {
+    string machine_id = 1;
+}
+
+// A decision of an administrator for DNS names of a machine.
+message DecideNamesRequest {
+    string machine_id = 1;
+    // NAME_STATE_ALLOWED or NAME_STATE_DENIED.
+    NameState state = 2;
+    // If empty, the decision applies to all pending names of the machine.
+    repeated string dns_names = 3;
+}
+
+message ListAuditRequest {
+    // The largest number of entries. The default is 100, the maximum 1000.
+    int32 limit = 1;
+}
+
+// An action of an administrator.
+message AuditEntry {
+    // In Unix seconds.
+    int64 time = 1;
+    // The subject and the name of the administrator, from the token.
+    string actor = 2;
+    // For example "approve_machine" or "allow_names".
+    string action = 3;
+    string machine_id = 4;
+    repeated string dns_names = 5;
+}
+
+message ListAuditResponse {
+    // The entries, the newest first.
+    repeated AuditEntry entries = 1;
+}
+
+// The user that calls the admin API, as the server sees it.
+message WhoAmIRequest {
+}
+
+message WhoAmIResponse {
+    string subject = 1;
+    string name = 2;
+    // "admin", "viewer" or empty.
+    string role = 3;
+}
+
+message CheckCertificateRequest {
+    // The host name to connect to. The server must have a certificate for exactly this name.
+    string dns_name = 1;
+    // The TCP port. The default is 443. The server ignores it if machine_id is set.
+    uint32 port = 2;
+    // If set, the machine checks the address in its configuration, not the server. The machine
+    // must be connected to the renewal stream.
+    string machine_id = 3;
+}
+
+// The result of a check. The server connects to the host with TLS and compares the certificate
+// that the host shows with the certificate that intercert has now.
+message CheckCertificateResponse {
+    // The address that the server connected to.
+    string address = 1;
+    // The certificate that intercert has now for the name.
+    CertificateInfo expected = 2;
+    // The certificate that the host shows. Not set if the connection failed.
+    CertificateInfo presented = 3;
+    // Why the server did not get a certificate from the host. Empty if it got one.
+    string error = 4;
+    // True if the host shows the certificate that intercert has now.
+    bool match = 5;
+}
+
+// AdminService manages machines and DNS names. Each call needs an OIDC access token in the
+// metadata "authorization: Bearer <token>". A client certificate does not authorize a call.
+// The viewer role can call the List and Get methods, CheckCertificate and WhoAmI. The admin
+// role can call all methods.
+service AdminService {
+    rpc WhoAmI (WhoAmIRequest) returns (WhoAmIResponse) {}
+    rpc ListMachines (ListMachinesRequest) returns (ListMachinesResponse) {}
+    rpc GetMachine (GetMachineRequest) returns (Machine) {}
+    rpc ApproveMachine (DecideMachineRequest) returns (Machine) {}
+    rpc DenyMachine (DecideMachineRequest) returns (Machine) {}
+    rpc RevokeMachine (DecideMachineRequest) returns (Machine) {}
+    rpc DecideNames (DecideNamesRequest) returns (Machine) {}
+    rpc ListAudit (ListAuditRequest) returns (ListAuditResponse) {}
+    rpc CheckCertificate (CheckCertificateRequest) returns (CheckCertificateResponse) {}
+}
