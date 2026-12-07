@@ -15,7 +15,7 @@ func TestCertMagicLogger(t *testing.T) {
 	var output bytes.Buffer
 	logger := slog.New(slog.NewJSONHandler(&output, nil)).With("component", "issuer")
 	parent := CertMagicLogger(logger).Named("certmagic")
-	child := parent.With(zap.String("dns_name", "example.com"))
+	child := parent.With(zap.String("dns_name", "example.com"), zap.String("cache", "0x422b2209a200"))
 	child.Debug("filtered")
 	child.Warn(
 		"issuance failed",
@@ -40,6 +40,9 @@ func TestCertMagicLogger(t *testing.T) {
 	}
 	if names, ok := record["names"].([]any); !ok || len(names) != 1 || names[0] != "example.com" {
 		t.Errorf("names = %v", record["names"])
+	}
+	if _, ok := record["cache"]; ok {
+		t.Error("the cache address is in the record")
 	}
 	if _, ok := record["time"].(string); !ok {
 		t.Error("missing timestamp")

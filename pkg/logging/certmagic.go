@@ -61,6 +61,9 @@ func slogAttrs(fields []zapcore.Field) []slog.Attr {
 	}
 	attrs := make([]slog.Attr, 0, len(encoder.Fields))
 	for key, value := range encoder.Fields {
+		if key == "cache" { // CertMagic logs the address of its cache. It has no use in a log.
+			continue
+		}
 		attrs = append(attrs, slog.Any(key, value))
 	}
 	return attrs
