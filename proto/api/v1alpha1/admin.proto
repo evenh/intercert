@@ -52,8 +52,32 @@ message GetMachineRequest {
     string machine_id = 1;
 }
 
-message DecideMachineRequest {
+message GetMachineResponse {
+    Machine machine = 1;
+}
+
+message ApproveMachineRequest {
     string machine_id = 1;
+}
+
+message ApproveMachineResponse {
+    Machine machine = 1;
+}
+
+message DenyMachineRequest {
+    string machine_id = 1;
+}
+
+message DenyMachineResponse {
+    Machine machine = 1;
+}
+
+message RevokeMachineRequest {
+    string machine_id = 1;
+}
+
+message RevokeMachineResponse {
+    Machine machine = 1;
 }
 
 // A decision of an administrator for DNS names of a machine.
@@ -63,6 +87,10 @@ message DecideNamesRequest {
     NameState state = 2;
     // If empty, the decision applies to all pending names of the machine.
     repeated string dns_names = 3;
+}
+
+message DecideNamesResponse {
+    Machine machine = 1;
 }
 
 message ListAuditRequest {
@@ -130,11 +158,11 @@ message CheckCertificateResponse {
 service AdminService {
     rpc WhoAmI (WhoAmIRequest) returns (WhoAmIResponse) {}
     rpc ListMachines (ListMachinesRequest) returns (ListMachinesResponse) {}
-    rpc GetMachine (GetMachineRequest) returns (Machine) {}
-    rpc ApproveMachine (DecideMachineRequest) returns (Machine) {}
-    rpc DenyMachine (DecideMachineRequest) returns (Machine) {}
-    rpc RevokeMachine (DecideMachineRequest) returns (Machine) {}
-    rpc DecideNames (DecideNamesRequest) returns (Machine) {}
+    rpc GetMachine (GetMachineRequest) returns (GetMachineResponse) {}
+    rpc ApproveMachine (ApproveMachineRequest) returns (ApproveMachineResponse) {}
+    rpc DenyMachine (DenyMachineRequest) returns (DenyMachineResponse) {}
+    rpc RevokeMachine (RevokeMachineRequest) returns (RevokeMachineResponse) {}
+    rpc DecideNames (DecideNamesRequest) returns (DecideNamesResponse) {}
     rpc ListAudit (ListAuditRequest) returns (ListAuditResponse) {}
     rpc CheckCertificate (CheckCertificateRequest) returns (CheckCertificateResponse) {}
 }

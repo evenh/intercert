@@ -370,27 +370,27 @@ func (x *GetMachineRequest) GetMachineId() string {
 	return ""
 }
 
-type DecideMachineRequest struct {
+type GetMachineResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	MachineId     string                 `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
+	Machine       *Machine               `protobuf:"bytes,1,opt,name=machine,proto3" json:"machine,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
-func (x *DecideMachineRequest) Reset() {
-	*x = DecideMachineRequest{}
+func (x *GetMachineResponse) Reset() {
+	*x = GetMachineResponse{}
 	mi := &file_api_v1alpha1_admin_proto_msgTypes[5]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
 
-func (x *DecideMachineRequest) String() string {
+func (x *GetMachineResponse) String() string {
 	return protoimpl.X.MessageStringOf(x)
 }
 
-func (*DecideMachineRequest) ProtoMessage() {}
+func (*GetMachineResponse) ProtoMessage() {}
 
-func (x *DecideMachineRequest) ProtoReflect() protoreflect.Message {
+func (x *GetMachineResponse) ProtoReflect() protoreflect.Message {
 	mi := &file_api_v1alpha1_admin_proto_msgTypes[5]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
@@ -402,16 +402,280 @@ func (x *DecideMachineRequest) ProtoReflect() protoreflect.Message {
 	return mi.MessageOf(x)
 }
 
-// Deprecated: Use DecideMachineRequest.ProtoReflect.Descriptor instead.
-func (*DecideMachineRequest) Descriptor() ([]byte, []int) {
+// Deprecated: Use GetMachineResponse.ProtoReflect.Descriptor instead.
+func (*GetMachineResponse) Descriptor() ([]byte, []int) {
 	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{5}
 }
 
-func (x *DecideMachineRequest) GetMachineId() string {
+func (x *GetMachineResponse) GetMachine() *Machine {
+	if x != nil {
+		return x.Machine
+	}
+	return nil
+}
+
+type ApproveMachineRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	MachineId     string                 `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ApproveMachineRequest) Reset() {
+	*x = ApproveMachineRequest{}
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ApproveMachineRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ApproveMachineRequest) ProtoMessage() {}
+
+func (x *ApproveMachineRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ApproveMachineRequest.ProtoReflect.Descriptor instead.
+func (*ApproveMachineRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *ApproveMachineRequest) GetMachineId() string {
 	if x != nil {
 		return x.MachineId
 	}
 	return ""
+}
+
+type ApproveMachineResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Machine       *Machine               `protobuf:"bytes,1,opt,name=machine,proto3" json:"machine,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ApproveMachineResponse) Reset() {
+	*x = ApproveMachineResponse{}
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ApproveMachineResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ApproveMachineResponse) ProtoMessage() {}
+
+func (x *ApproveMachineResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ApproveMachineResponse.ProtoReflect.Descriptor instead.
+func (*ApproveMachineResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *ApproveMachineResponse) GetMachine() *Machine {
+	if x != nil {
+		return x.Machine
+	}
+	return nil
+}
+
+type DenyMachineRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	MachineId     string                 `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DenyMachineRequest) Reset() {
+	*x = DenyMachineRequest{}
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DenyMachineRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DenyMachineRequest) ProtoMessage() {}
+
+func (x *DenyMachineRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DenyMachineRequest.ProtoReflect.Descriptor instead.
+func (*DenyMachineRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *DenyMachineRequest) GetMachineId() string {
+	if x != nil {
+		return x.MachineId
+	}
+	return ""
+}
+
+type DenyMachineResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Machine       *Machine               `protobuf:"bytes,1,opt,name=machine,proto3" json:"machine,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DenyMachineResponse) Reset() {
+	*x = DenyMachineResponse{}
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[9]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DenyMachineResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DenyMachineResponse) ProtoMessage() {}
+
+func (x *DenyMachineResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[9]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DenyMachineResponse.ProtoReflect.Descriptor instead.
+func (*DenyMachineResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{9}
+}
+
+func (x *DenyMachineResponse) GetMachine() *Machine {
+	if x != nil {
+		return x.Machine
+	}
+	return nil
+}
+
+type RevokeMachineRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	MachineId     string                 `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RevokeMachineRequest) Reset() {
+	*x = RevokeMachineRequest{}
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[10]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RevokeMachineRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RevokeMachineRequest) ProtoMessage() {}
+
+func (x *RevokeMachineRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[10]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RevokeMachineRequest.ProtoReflect.Descriptor instead.
+func (*RevokeMachineRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{10}
+}
+
+func (x *RevokeMachineRequest) GetMachineId() string {
+	if x != nil {
+		return x.MachineId
+	}
+	return ""
+}
+
+type RevokeMachineResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Machine       *Machine               `protobuf:"bytes,1,opt,name=machine,proto3" json:"machine,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *RevokeMachineResponse) Reset() {
+	*x = RevokeMachineResponse{}
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[11]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *RevokeMachineResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*RevokeMachineResponse) ProtoMessage() {}
+
+func (x *RevokeMachineResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[11]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use RevokeMachineResponse.ProtoReflect.Descriptor instead.
+func (*RevokeMachineResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{11}
+}
+
+func (x *RevokeMachineResponse) GetMachine() *Machine {
+	if x != nil {
+		return x.Machine
+	}
+	return nil
 }
 
 // A decision of an administrator for DNS names of a machine.
@@ -428,7 +692,7 @@ type DecideNamesRequest struct {
 
 func (x *DecideNamesRequest) Reset() {
 	*x = DecideNamesRequest{}
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[6]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[12]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -440,7 +704,7 @@ func (x *DecideNamesRequest) String() string {
 func (*DecideNamesRequest) ProtoMessage() {}
 
 func (x *DecideNamesRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[6]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[12]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -453,7 +717,7 @@ func (x *DecideNamesRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DecideNamesRequest.ProtoReflect.Descriptor instead.
 func (*DecideNamesRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{6}
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{12}
 }
 
 func (x *DecideNamesRequest) GetMachineId() string {
@@ -477,6 +741,50 @@ func (x *DecideNamesRequest) GetDnsNames() []string {
 	return nil
 }
 
+type DecideNamesResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Machine       *Machine               `protobuf:"bytes,1,opt,name=machine,proto3" json:"machine,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DecideNamesResponse) Reset() {
+	*x = DecideNamesResponse{}
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[13]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DecideNamesResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DecideNamesResponse) ProtoMessage() {}
+
+func (x *DecideNamesResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[13]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DecideNamesResponse.ProtoReflect.Descriptor instead.
+func (*DecideNamesResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{13}
+}
+
+func (x *DecideNamesResponse) GetMachine() *Machine {
+	if x != nil {
+		return x.Machine
+	}
+	return nil
+}
+
 type ListAuditRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The largest number of entries. The default is 100, the maximum 1000.
@@ -487,7 +795,7 @@ type ListAuditRequest struct {
 
 func (x *ListAuditRequest) Reset() {
 	*x = ListAuditRequest{}
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[7]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[14]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -499,7 +807,7 @@ func (x *ListAuditRequest) String() string {
 func (*ListAuditRequest) ProtoMessage() {}
 
 func (x *ListAuditRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[7]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[14]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -512,7 +820,7 @@ func (x *ListAuditRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAuditRequest.ProtoReflect.Descriptor instead.
 func (*ListAuditRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{7}
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{14}
 }
 
 func (x *ListAuditRequest) GetLimit() int32 {
@@ -539,7 +847,7 @@ type AuditEntry struct {
 
 func (x *AuditEntry) Reset() {
 	*x = AuditEntry{}
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[8]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[15]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -551,7 +859,7 @@ func (x *AuditEntry) String() string {
 func (*AuditEntry) ProtoMessage() {}
 
 func (x *AuditEntry) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[8]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[15]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -564,7 +872,7 @@ func (x *AuditEntry) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AuditEntry.ProtoReflect.Descriptor instead.
 func (*AuditEntry) Descriptor() ([]byte, []int) {
-	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{8}
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{15}
 }
 
 func (x *AuditEntry) GetTime() int64 {
@@ -612,7 +920,7 @@ type ListAuditResponse struct {
 
 func (x *ListAuditResponse) Reset() {
 	*x = ListAuditResponse{}
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[9]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[16]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -624,7 +932,7 @@ func (x *ListAuditResponse) String() string {
 func (*ListAuditResponse) ProtoMessage() {}
 
 func (x *ListAuditResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[9]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[16]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -637,7 +945,7 @@ func (x *ListAuditResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ListAuditResponse.ProtoReflect.Descriptor instead.
 func (*ListAuditResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{9}
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{16}
 }
 
 func (x *ListAuditResponse) GetEntries() []*AuditEntry {
@@ -656,7 +964,7 @@ type WhoAmIRequest struct {
 
 func (x *WhoAmIRequest) Reset() {
 	*x = WhoAmIRequest{}
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[10]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[17]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -668,7 +976,7 @@ func (x *WhoAmIRequest) String() string {
 func (*WhoAmIRequest) ProtoMessage() {}
 
 func (x *WhoAmIRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[10]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[17]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -681,7 +989,7 @@ func (x *WhoAmIRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WhoAmIRequest.ProtoReflect.Descriptor instead.
 func (*WhoAmIRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{10}
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{17}
 }
 
 type WhoAmIResponse struct {
@@ -696,7 +1004,7 @@ type WhoAmIResponse struct {
 
 func (x *WhoAmIResponse) Reset() {
 	*x = WhoAmIResponse{}
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[11]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[18]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -708,7 +1016,7 @@ func (x *WhoAmIResponse) String() string {
 func (*WhoAmIResponse) ProtoMessage() {}
 
 func (x *WhoAmIResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[11]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[18]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -721,7 +1029,7 @@ func (x *WhoAmIResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use WhoAmIResponse.ProtoReflect.Descriptor instead.
 func (*WhoAmIResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{11}
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{18}
 }
 
 func (x *WhoAmIResponse) GetSubject() string {
@@ -760,7 +1068,7 @@ type CheckCertificateRequest struct {
 
 func (x *CheckCertificateRequest) Reset() {
 	*x = CheckCertificateRequest{}
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[12]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[19]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -772,7 +1080,7 @@ func (x *CheckCertificateRequest) String() string {
 func (*CheckCertificateRequest) ProtoMessage() {}
 
 func (x *CheckCertificateRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[12]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[19]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -785,7 +1093,7 @@ func (x *CheckCertificateRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckCertificateRequest.ProtoReflect.Descriptor instead.
 func (*CheckCertificateRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{12}
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{19}
 }
 
 func (x *CheckCertificateRequest) GetDnsName() string {
@@ -829,7 +1137,7 @@ type CheckCertificateResponse struct {
 
 func (x *CheckCertificateResponse) Reset() {
 	*x = CheckCertificateResponse{}
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[13]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[20]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -841,7 +1149,7 @@ func (x *CheckCertificateResponse) String() string {
 func (*CheckCertificateResponse) ProtoMessage() {}
 
 func (x *CheckCertificateResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[13]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[20]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -854,7 +1162,7 @@ func (x *CheckCertificateResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CheckCertificateResponse.ProtoReflect.Descriptor instead.
 func (*CheckCertificateResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{13}
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{20}
 }
 
 func (x *CheckCertificateResponse) GetAddress() string {
@@ -915,15 +1223,31 @@ const file_api_v1alpha1_admin_proto_rawDesc = "" +
 	"\bmachines\x18\x01 \x03(\v2\x15.api.v1alpha1.MachineR\bmachines\"2\n" +
 	"\x11GetMachineRequest\x12\x1d\n" +
 	"\n" +
-	"machine_id\x18\x01 \x01(\tR\tmachineId\"5\n" +
-	"\x14DecideMachineRequest\x12\x1d\n" +
+	"machine_id\x18\x01 \x01(\tR\tmachineId\"E\n" +
+	"\x12GetMachineResponse\x12/\n" +
+	"\amachine\x18\x01 \x01(\v2\x15.api.v1alpha1.MachineR\amachine\"6\n" +
+	"\x15ApproveMachineRequest\x12\x1d\n" +
 	"\n" +
-	"machine_id\x18\x01 \x01(\tR\tmachineId\"\x7f\n" +
+	"machine_id\x18\x01 \x01(\tR\tmachineId\"I\n" +
+	"\x16ApproveMachineResponse\x12/\n" +
+	"\amachine\x18\x01 \x01(\v2\x15.api.v1alpha1.MachineR\amachine\"3\n" +
+	"\x12DenyMachineRequest\x12\x1d\n" +
+	"\n" +
+	"machine_id\x18\x01 \x01(\tR\tmachineId\"F\n" +
+	"\x13DenyMachineResponse\x12/\n" +
+	"\amachine\x18\x01 \x01(\v2\x15.api.v1alpha1.MachineR\amachine\"5\n" +
+	"\x14RevokeMachineRequest\x12\x1d\n" +
+	"\n" +
+	"machine_id\x18\x01 \x01(\tR\tmachineId\"H\n" +
+	"\x15RevokeMachineResponse\x12/\n" +
+	"\amachine\x18\x01 \x01(\v2\x15.api.v1alpha1.MachineR\amachine\"\x7f\n" +
 	"\x12DecideNamesRequest\x12\x1d\n" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\x12-\n" +
 	"\x05state\x18\x02 \x01(\x0e2\x17.api.v1alpha1.NameStateR\x05state\x12\x1b\n" +
-	"\tdns_names\x18\x03 \x03(\tR\bdnsNames\"(\n" +
+	"\tdns_names\x18\x03 \x03(\tR\bdnsNames\"F\n" +
+	"\x13DecideNamesResponse\x12/\n" +
+	"\amachine\x18\x01 \x01(\v2\x15.api.v1alpha1.MachineR\amachine\"(\n" +
 	"\x10ListAuditRequest\x12\x14\n" +
 	"\x05limit\x18\x01 \x01(\x05R\x05limit\"\x8a\x01\n" +
 	"\n" +
@@ -956,16 +1280,16 @@ const file_api_v1alpha1_admin_proto_rawDesc = "" +
 	"\x16NAME_STATE_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12NAME_STATE_PENDING\x10\x01\x12\x16\n" +
 	"\x12NAME_STATE_ALLOWED\x10\x02\x12\x15\n" +
-	"\x11NAME_STATE_DENIED\x10\x032\xde\x05\n" +
+	"\x11NAME_STATE_DENIED\x10\x032\x9d\x06\n" +
 	"\fAdminService\x12E\n" +
 	"\x06WhoAmI\x12\x1b.api.v1alpha1.WhoAmIRequest\x1a\x1c.api.v1alpha1.WhoAmIResponse\"\x00\x12W\n" +
-	"\fListMachines\x12!.api.v1alpha1.ListMachinesRequest\x1a\".api.v1alpha1.ListMachinesResponse\"\x00\x12F\n" +
+	"\fListMachines\x12!.api.v1alpha1.ListMachinesRequest\x1a\".api.v1alpha1.ListMachinesResponse\"\x00\x12Q\n" +
 	"\n" +
-	"GetMachine\x12\x1f.api.v1alpha1.GetMachineRequest\x1a\x15.api.v1alpha1.Machine\"\x00\x12M\n" +
-	"\x0eApproveMachine\x12\".api.v1alpha1.DecideMachineRequest\x1a\x15.api.v1alpha1.Machine\"\x00\x12J\n" +
-	"\vDenyMachine\x12\".api.v1alpha1.DecideMachineRequest\x1a\x15.api.v1alpha1.Machine\"\x00\x12L\n" +
-	"\rRevokeMachine\x12\".api.v1alpha1.DecideMachineRequest\x1a\x15.api.v1alpha1.Machine\"\x00\x12H\n" +
-	"\vDecideNames\x12 .api.v1alpha1.DecideNamesRequest\x1a\x15.api.v1alpha1.Machine\"\x00\x12N\n" +
+	"GetMachine\x12\x1f.api.v1alpha1.GetMachineRequest\x1a .api.v1alpha1.GetMachineResponse\"\x00\x12]\n" +
+	"\x0eApproveMachine\x12#.api.v1alpha1.ApproveMachineRequest\x1a$.api.v1alpha1.ApproveMachineResponse\"\x00\x12T\n" +
+	"\vDenyMachine\x12 .api.v1alpha1.DenyMachineRequest\x1a!.api.v1alpha1.DenyMachineResponse\"\x00\x12Z\n" +
+	"\rRevokeMachine\x12\".api.v1alpha1.RevokeMachineRequest\x1a#.api.v1alpha1.RevokeMachineResponse\"\x00\x12T\n" +
+	"\vDecideNames\x12 .api.v1alpha1.DecideNamesRequest\x1a!.api.v1alpha1.DecideNamesResponse\"\x00\x12N\n" +
 	"\tListAudit\x12\x1e.api.v1alpha1.ListAuditRequest\x1a\x1f.api.v1alpha1.ListAuditResponse\"\x00\x12c\n" +
 	"\x10CheckCertificate\x12%.api.v1alpha1.CheckCertificateRequest\x1a&.api.v1alpha1.CheckCertificateResponse\"\x00B\xac\x01\n" +
 	"\x10com.api.v1alpha1B\n" +
@@ -984,7 +1308,7 @@ func file_api_v1alpha1_admin_proto_rawDescGZIP() []byte {
 }
 
 var file_api_v1alpha1_admin_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_api_v1alpha1_admin_proto_msgTypes = make([]protoimpl.MessageInfo, 14)
+var file_api_v1alpha1_admin_proto_msgTypes = make([]protoimpl.MessageInfo, 21)
 var file_api_v1alpha1_admin_proto_goTypes = []any{
 	(NameState)(0),                   // 0: api.v1alpha1.NameState
 	(*MachineName)(nil),              // 1: api.v1alpha1.MachineName
@@ -992,52 +1316,64 @@ var file_api_v1alpha1_admin_proto_goTypes = []any{
 	(*ListMachinesRequest)(nil),      // 3: api.v1alpha1.ListMachinesRequest
 	(*ListMachinesResponse)(nil),     // 4: api.v1alpha1.ListMachinesResponse
 	(*GetMachineRequest)(nil),        // 5: api.v1alpha1.GetMachineRequest
-	(*DecideMachineRequest)(nil),     // 6: api.v1alpha1.DecideMachineRequest
-	(*DecideNamesRequest)(nil),       // 7: api.v1alpha1.DecideNamesRequest
-	(*ListAuditRequest)(nil),         // 8: api.v1alpha1.ListAuditRequest
-	(*AuditEntry)(nil),               // 9: api.v1alpha1.AuditEntry
-	(*ListAuditResponse)(nil),        // 10: api.v1alpha1.ListAuditResponse
-	(*WhoAmIRequest)(nil),            // 11: api.v1alpha1.WhoAmIRequest
-	(*WhoAmIResponse)(nil),           // 12: api.v1alpha1.WhoAmIResponse
-	(*CheckCertificateRequest)(nil),  // 13: api.v1alpha1.CheckCertificateRequest
-	(*CheckCertificateResponse)(nil), // 14: api.v1alpha1.CheckCertificateResponse
-	(EnrollmentState)(0),             // 15: api.v1alpha1.EnrollmentState
-	(*CertificateStatus)(nil),        // 16: api.v1alpha1.CertificateStatus
-	(*CertificateInfo)(nil),          // 17: api.v1alpha1.CertificateInfo
+	(*GetMachineResponse)(nil),       // 6: api.v1alpha1.GetMachineResponse
+	(*ApproveMachineRequest)(nil),    // 7: api.v1alpha1.ApproveMachineRequest
+	(*ApproveMachineResponse)(nil),   // 8: api.v1alpha1.ApproveMachineResponse
+	(*DenyMachineRequest)(nil),       // 9: api.v1alpha1.DenyMachineRequest
+	(*DenyMachineResponse)(nil),      // 10: api.v1alpha1.DenyMachineResponse
+	(*RevokeMachineRequest)(nil),     // 11: api.v1alpha1.RevokeMachineRequest
+	(*RevokeMachineResponse)(nil),    // 12: api.v1alpha1.RevokeMachineResponse
+	(*DecideNamesRequest)(nil),       // 13: api.v1alpha1.DecideNamesRequest
+	(*DecideNamesResponse)(nil),      // 14: api.v1alpha1.DecideNamesResponse
+	(*ListAuditRequest)(nil),         // 15: api.v1alpha1.ListAuditRequest
+	(*AuditEntry)(nil),               // 16: api.v1alpha1.AuditEntry
+	(*ListAuditResponse)(nil),        // 17: api.v1alpha1.ListAuditResponse
+	(*WhoAmIRequest)(nil),            // 18: api.v1alpha1.WhoAmIRequest
+	(*WhoAmIResponse)(nil),           // 19: api.v1alpha1.WhoAmIResponse
+	(*CheckCertificateRequest)(nil),  // 20: api.v1alpha1.CheckCertificateRequest
+	(*CheckCertificateResponse)(nil), // 21: api.v1alpha1.CheckCertificateResponse
+	(EnrollmentState)(0),             // 22: api.v1alpha1.EnrollmentState
+	(*CertificateStatus)(nil),        // 23: api.v1alpha1.CertificateStatus
+	(*CertificateInfo)(nil),          // 24: api.v1alpha1.CertificateInfo
 }
 var file_api_v1alpha1_admin_proto_depIdxs = []int32{
 	0,  // 0: api.v1alpha1.MachineName.state:type_name -> api.v1alpha1.NameState
-	15, // 1: api.v1alpha1.Machine.state:type_name -> api.v1alpha1.EnrollmentState
+	22, // 1: api.v1alpha1.Machine.state:type_name -> api.v1alpha1.EnrollmentState
 	1,  // 2: api.v1alpha1.Machine.names:type_name -> api.v1alpha1.MachineName
-	16, // 3: api.v1alpha1.Machine.certificates:type_name -> api.v1alpha1.CertificateStatus
+	23, // 3: api.v1alpha1.Machine.certificates:type_name -> api.v1alpha1.CertificateStatus
 	2,  // 4: api.v1alpha1.ListMachinesResponse.machines:type_name -> api.v1alpha1.Machine
-	0,  // 5: api.v1alpha1.DecideNamesRequest.state:type_name -> api.v1alpha1.NameState
-	9,  // 6: api.v1alpha1.ListAuditResponse.entries:type_name -> api.v1alpha1.AuditEntry
-	17, // 7: api.v1alpha1.CheckCertificateResponse.expected:type_name -> api.v1alpha1.CertificateInfo
-	17, // 8: api.v1alpha1.CheckCertificateResponse.presented:type_name -> api.v1alpha1.CertificateInfo
-	11, // 9: api.v1alpha1.AdminService.WhoAmI:input_type -> api.v1alpha1.WhoAmIRequest
-	3,  // 10: api.v1alpha1.AdminService.ListMachines:input_type -> api.v1alpha1.ListMachinesRequest
-	5,  // 11: api.v1alpha1.AdminService.GetMachine:input_type -> api.v1alpha1.GetMachineRequest
-	6,  // 12: api.v1alpha1.AdminService.ApproveMachine:input_type -> api.v1alpha1.DecideMachineRequest
-	6,  // 13: api.v1alpha1.AdminService.DenyMachine:input_type -> api.v1alpha1.DecideMachineRequest
-	6,  // 14: api.v1alpha1.AdminService.RevokeMachine:input_type -> api.v1alpha1.DecideMachineRequest
-	7,  // 15: api.v1alpha1.AdminService.DecideNames:input_type -> api.v1alpha1.DecideNamesRequest
-	8,  // 16: api.v1alpha1.AdminService.ListAudit:input_type -> api.v1alpha1.ListAuditRequest
-	13, // 17: api.v1alpha1.AdminService.CheckCertificate:input_type -> api.v1alpha1.CheckCertificateRequest
-	12, // 18: api.v1alpha1.AdminService.WhoAmI:output_type -> api.v1alpha1.WhoAmIResponse
-	4,  // 19: api.v1alpha1.AdminService.ListMachines:output_type -> api.v1alpha1.ListMachinesResponse
-	2,  // 20: api.v1alpha1.AdminService.GetMachine:output_type -> api.v1alpha1.Machine
-	2,  // 21: api.v1alpha1.AdminService.ApproveMachine:output_type -> api.v1alpha1.Machine
-	2,  // 22: api.v1alpha1.AdminService.DenyMachine:output_type -> api.v1alpha1.Machine
-	2,  // 23: api.v1alpha1.AdminService.RevokeMachine:output_type -> api.v1alpha1.Machine
-	2,  // 24: api.v1alpha1.AdminService.DecideNames:output_type -> api.v1alpha1.Machine
-	10, // 25: api.v1alpha1.AdminService.ListAudit:output_type -> api.v1alpha1.ListAuditResponse
-	14, // 26: api.v1alpha1.AdminService.CheckCertificate:output_type -> api.v1alpha1.CheckCertificateResponse
-	18, // [18:27] is the sub-list for method output_type
-	9,  // [9:18] is the sub-list for method input_type
-	9,  // [9:9] is the sub-list for extension type_name
-	9,  // [9:9] is the sub-list for extension extendee
-	0,  // [0:9] is the sub-list for field type_name
+	2,  // 5: api.v1alpha1.GetMachineResponse.machine:type_name -> api.v1alpha1.Machine
+	2,  // 6: api.v1alpha1.ApproveMachineResponse.machine:type_name -> api.v1alpha1.Machine
+	2,  // 7: api.v1alpha1.DenyMachineResponse.machine:type_name -> api.v1alpha1.Machine
+	2,  // 8: api.v1alpha1.RevokeMachineResponse.machine:type_name -> api.v1alpha1.Machine
+	0,  // 9: api.v1alpha1.DecideNamesRequest.state:type_name -> api.v1alpha1.NameState
+	2,  // 10: api.v1alpha1.DecideNamesResponse.machine:type_name -> api.v1alpha1.Machine
+	16, // 11: api.v1alpha1.ListAuditResponse.entries:type_name -> api.v1alpha1.AuditEntry
+	24, // 12: api.v1alpha1.CheckCertificateResponse.expected:type_name -> api.v1alpha1.CertificateInfo
+	24, // 13: api.v1alpha1.CheckCertificateResponse.presented:type_name -> api.v1alpha1.CertificateInfo
+	18, // 14: api.v1alpha1.AdminService.WhoAmI:input_type -> api.v1alpha1.WhoAmIRequest
+	3,  // 15: api.v1alpha1.AdminService.ListMachines:input_type -> api.v1alpha1.ListMachinesRequest
+	5,  // 16: api.v1alpha1.AdminService.GetMachine:input_type -> api.v1alpha1.GetMachineRequest
+	7,  // 17: api.v1alpha1.AdminService.ApproveMachine:input_type -> api.v1alpha1.ApproveMachineRequest
+	9,  // 18: api.v1alpha1.AdminService.DenyMachine:input_type -> api.v1alpha1.DenyMachineRequest
+	11, // 19: api.v1alpha1.AdminService.RevokeMachine:input_type -> api.v1alpha1.RevokeMachineRequest
+	13, // 20: api.v1alpha1.AdminService.DecideNames:input_type -> api.v1alpha1.DecideNamesRequest
+	15, // 21: api.v1alpha1.AdminService.ListAudit:input_type -> api.v1alpha1.ListAuditRequest
+	20, // 22: api.v1alpha1.AdminService.CheckCertificate:input_type -> api.v1alpha1.CheckCertificateRequest
+	19, // 23: api.v1alpha1.AdminService.WhoAmI:output_type -> api.v1alpha1.WhoAmIResponse
+	4,  // 24: api.v1alpha1.AdminService.ListMachines:output_type -> api.v1alpha1.ListMachinesResponse
+	6,  // 25: api.v1alpha1.AdminService.GetMachine:output_type -> api.v1alpha1.GetMachineResponse
+	8,  // 26: api.v1alpha1.AdminService.ApproveMachine:output_type -> api.v1alpha1.ApproveMachineResponse
+	10, // 27: api.v1alpha1.AdminService.DenyMachine:output_type -> api.v1alpha1.DenyMachineResponse
+	12, // 28: api.v1alpha1.AdminService.RevokeMachine:output_type -> api.v1alpha1.RevokeMachineResponse
+	14, // 29: api.v1alpha1.AdminService.DecideNames:output_type -> api.v1alpha1.DecideNamesResponse
+	17, // 30: api.v1alpha1.AdminService.ListAudit:output_type -> api.v1alpha1.ListAuditResponse
+	21, // 31: api.v1alpha1.AdminService.CheckCertificate:output_type -> api.v1alpha1.CheckCertificateResponse
+	23, // [23:32] is the sub-list for method output_type
+	14, // [14:23] is the sub-list for method input_type
+	14, // [14:14] is the sub-list for extension type_name
+	14, // [14:14] is the sub-list for extension extendee
+	0,  // [0:14] is the sub-list for field type_name
 }
 
 func init() { file_api_v1alpha1_admin_proto_init() }
@@ -1053,7 +1389,7 @@ func file_api_v1alpha1_admin_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_api_v1alpha1_admin_proto_rawDesc), len(file_api_v1alpha1_admin_proto_rawDesc)),
 			NumEnums:      1,
-			NumMessages:   14,
+			NumMessages:   21,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

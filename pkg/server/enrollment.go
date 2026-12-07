@@ -167,7 +167,11 @@ func (s *EnrollmentService) Enroll(ctx context.Context, req *api.EnrollRequest) 
 	}
 	s.logger.InfoContext(ctx, "enrollment", "machine_id", id, "hostname", m.Hostname,
 		"ip", m.LastIP, "state", m.State, "enrollment_key", keyName)
-	return s.response(m)
+	e, err := s.enrollment(m)
+	if err != nil {
+		return nil, err
+	}
+	return &api.EnrollResponse{Enrollment: e}, nil
 }
 
 // GetEnrollment returns the enrollment of a machine. A client calls it until an administrator
@@ -176,7 +180,7 @@ func (s *EnrollmentService) Enroll(ctx context.Context, req *api.EnrollRequest) 
 func (s *EnrollmentService) GetEnrollment(
 	ctx context.Context,
 	req *api.GetEnrollmentRequest,
-) (*api.EnrollResponse, error) {
+) (*api.GetEnrollmentResponse, error) {
 	m, err := store.LookupMachine(ctx, s.db, req.GetMachineId())
 	if errors.Is(err, store.ErrMachineNotFound) {
 		return nil, status.Error(codes.NotFound, "the machine is not enrolled")
@@ -185,7 +189,11 @@ func (s *EnrollmentService) GetEnrollment(
 		s.logger.ErrorContext(ctx, "cannot look up the machine", "machine_id", req.GetMachineId(), "error", err)
 		return nil, status.Error(codes.Unavailable, "cannot look up the machine")
 	}
-	return s.response(m)
+	e, err := s.enrollment(m)
+	if err != nil {
+		return nil, err
+	}
+	return &api.GetEnrollmentResponse{Enrollment: e}, nil
 }
 
 // RenewIdentity returns a new identity certificate for the authenticated machine and its key.
@@ -206,8 +214,9 @@ func (s *EnrollmentService) RenewIdentity(
 	return &api.RenewIdentityResponse{IdentityCertificate: der}, nil
 }
 
-func (s *EnrollmentService) response(m store.Machine) (*api.EnrollResponse, error) {
-	res := &api.EnrollResponse{MachineId: m.ID, State: enrollmentState(m.State)}
+// enrollment returns the enrollment of m, with an identity certificate if m is approved.
+func (s *EnrollmentService) enrollment(m store.Machine) (*api.Enrollment, error) {
+	res := &api.Enrollment{MachineId: m.ID, State: enrollmentState(m.State)}
 	if m.State == store.MachineApproved {
 		der, err := s.sign(m)
 		if err != nil {

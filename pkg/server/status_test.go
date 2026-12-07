@@ -79,7 +79,8 @@ func TestCheckOnMachine(t *testing.T) {
 	if err != nil || !res.GetMatch() || res.GetAddress() != "127.0.0.1:443" {
 		t.Fatalf("check on the machine = %v, %v, want a match", res, err)
 	}
-	m, err := admin.GetMachine(viewer, &api.GetMachineRequest{MachineId: "m1"})
+	got, err := admin.GetMachine(viewer, &api.GetMachineRequest{MachineId: "m1"})
+	m := got.GetMachine()
 	if err != nil || len(m.GetCertificates()) != 1 || m.GetCertificates()[0].GetCurrent() == nil ||
 		m.GetCertificates()[0].GetReported() == 0 {
 		t.Fatalf("GetMachine = %v, %v, want the reported certificate with the current one", m, err)
@@ -97,8 +98,13 @@ func TestCheckOnMachine(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if m, _ = admin.GetMachine(viewer, &api.GetMachineRequest{MachineId: "m1"}); len(m.GetCertificates()) != 1 {
-		t.Errorf("GetMachine = %v, want only the certificate of the allowed name", m)
+	if got, _ = admin.GetMachine(
+		viewer,
+		&api.GetMachineRequest{MachineId: "m1"},
+	); len(
+		got.GetMachine().GetCertificates(),
+	) != 1 {
+		t.Errorf("GetMachine = %v, want only the certificate of the allowed name", got.GetMachine())
 	}
 
 	tests := []struct {

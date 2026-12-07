@@ -92,31 +92,53 @@ func (s *AdminService) ListMachines(
 }
 
 // GetMachine returns one machine with its names.
-func (s *AdminService) GetMachine(ctx context.Context, req *api.GetMachineRequest) (*api.Machine, error) {
+func (s *AdminService) GetMachine(ctx context.Context, req *api.GetMachineRequest) (*api.GetMachineResponse, error) {
 	if _, err := require(ctx, roleViewer); err != nil {
 		return nil, err
 	}
-	return s.machine(ctx, req.GetMachineId())
+	m, err := s.machine(ctx, req.GetMachineId())
+	if err != nil {
+		return nil, err
+	}
+	return &api.GetMachineResponse{Machine: m}, nil
 }
 
 // ApproveMachine sets the state of the machine to approved.
-func (s *AdminService) ApproveMachine(ctx context.Context, req *api.DecideMachineRequest) (*api.Machine, error) {
-	return s.decideMachine(ctx, req.GetMachineId(), store.MachineApproved, "approve_machine")
+func (s *AdminService) ApproveMachine(
+	ctx context.Context,
+	req *api.ApproveMachineRequest,
+) (*api.ApproveMachineResponse, error) {
+	m, err := s.decideMachine(ctx, req.GetMachineId(), store.MachineApproved, "approve_machine")
+	if err != nil {
+		return nil, err
+	}
+	return &api.ApproveMachineResponse{Machine: m}, nil
 }
 
 // DenyMachine sets the state of the machine to denied.
-func (s *AdminService) DenyMachine(ctx context.Context, req *api.DecideMachineRequest) (*api.Machine, error) {
-	return s.decideMachine(ctx, req.GetMachineId(), store.MachineDenied, "deny_machine")
+func (s *AdminService) DenyMachine(ctx context.Context, req *api.DenyMachineRequest) (*api.DenyMachineResponse, error) {
+	m, err := s.decideMachine(ctx, req.GetMachineId(), store.MachineDenied, "deny_machine")
+	if err != nil {
+		return nil, err
+	}
+	return &api.DenyMachineResponse{Machine: m}, nil
 }
 
 // RevokeMachine sets the state of the machine to revoked. The machine cannot use the server or
 // enroll again with the same key.
-func (s *AdminService) RevokeMachine(ctx context.Context, req *api.DecideMachineRequest) (*api.Machine, error) {
-	return s.decideMachine(ctx, req.GetMachineId(), store.MachineRevoked, "revoke_machine")
+func (s *AdminService) RevokeMachine(
+	ctx context.Context,
+	req *api.RevokeMachineRequest,
+) (*api.RevokeMachineResponse, error) {
+	m, err := s.decideMachine(ctx, req.GetMachineId(), store.MachineRevoked, "revoke_machine")
+	if err != nil {
+		return nil, err
+	}
+	return &api.RevokeMachineResponse{Machine: m}, nil
 }
 
 // DecideNames records the decision for names of a machine.
-func (s *AdminService) DecideNames(ctx context.Context, req *api.DecideNamesRequest) (*api.Machine, error) {
+func (s *AdminService) DecideNames(ctx context.Context, req *api.DecideNamesRequest) (*api.DecideNamesResponse, error) {
 	p, err := require(ctx, roleAdmin)
 	if err != nil {
 		return nil, err
@@ -149,7 +171,11 @@ func (s *AdminService) DecideNames(ctx context.Context, req *api.DecideNamesRequ
 	if err != nil {
 		return nil, s.unavailable(ctx, err)
 	}
-	return s.machine(ctx, id)
+	m, err := s.machine(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return &api.DecideNamesResponse{Machine: m}, nil
 }
 
 // ListAudit returns the newest actions of administrators.

@@ -536,11 +536,12 @@ func matches(m *api.Machine, q string) bool {
 }
 
 func (u *ui) machine(w http.ResponseWriter, r *http.Request, p principal) {
-	m, err := u.admin.GetMachine(r.Context(), &api.GetMachineRequest{MachineId: r.PathValue("id")})
+	res, err := u.admin.GetMachine(r.Context(), &api.GetMachineRequest{MachineId: r.PathValue("id")})
 	if err != nil {
 		u.fail(w, r, p, err)
 		return
 	}
+	m := res.GetMachine()
 	u.render(w, r, http.StatusOK, "machine", u.page(p, m.GetHostname(), "machines", struct {
 		Machine *api.Machine
 	}{m}))
@@ -549,16 +550,15 @@ func (u *ui) machine(w http.ResponseWriter, r *http.Request, p principal) {
 // decide runs an action of an administrator and goes back to the machine.
 func (u *ui) decide(w http.ResponseWriter, r *http.Request, p principal) {
 	ctx, id, action := r.Context(), r.PathValue("id"), r.PathValue("action")
-	req := &api.DecideMachineRequest{MachineId: id}
 	var err error
 	var names []string
 	switch action {
 	case "approve":
-		_, err = u.admin.ApproveMachine(ctx, req)
+		_, err = u.admin.ApproveMachine(ctx, &api.ApproveMachineRequest{MachineId: id})
 	case "deny":
-		_, err = u.admin.DenyMachine(ctx, req)
+		_, err = u.admin.DenyMachine(ctx, &api.DenyMachineRequest{MachineId: id})
 	case "revoke":
-		_, err = u.admin.RevokeMachine(ctx, req)
+		_, err = u.admin.RevokeMachine(ctx, &api.RevokeMachineRequest{MachineId: id})
 	case "names":
 		state := api.NameState_NAME_STATE_ALLOWED
 		if r.PostFormValue("state") == "denied" {
@@ -606,8 +606,8 @@ func (u *ui) check(w http.ResponseWriter, r *http.Request, p principal) {
 		MachineID: r.FormValue("machine_id"),
 	}
 	if data.MachineID != "" {
-		if m, err := u.admin.GetMachine(ctx, &api.GetMachineRequest{MachineId: data.MachineID}); err == nil {
-			data.Hostname = m.GetHostname()
+		if res, err := u.admin.GetMachine(ctx, &api.GetMachineRequest{MachineId: data.MachineID}); err == nil {
+			data.Hostname = res.GetMachine().GetHostname()
 		}
 	}
 	code := http.StatusOK

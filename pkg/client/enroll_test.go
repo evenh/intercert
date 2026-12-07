@@ -29,10 +29,10 @@ type fakeEnrollment struct {
 	gets       int
 }
 
-func (f *fakeEnrollment) next() (*api.EnrollResponse, error) {
+func (f *fakeEnrollment) next() (*api.Enrollment, error) {
 	state := f.states[0]
 	f.states = f.states[1:]
-	res := &api.EnrollResponse{State: state}
+	res := &api.Enrollment{State: state}
 	if state == api.EnrollmentState_ENROLLMENT_STATE_APPROVED {
 		der, err := f.ca.Sign(f.csr.PublicKey, f.csr.Subject.CommonName, 30*24*time.Hour)
 		if err != nil {
@@ -55,16 +55,18 @@ func (f *fakeEnrollment) Enroll(
 		return nil, err
 	}
 	f.csr = csr
-	return f.next()
+	e, err := f.next()
+	return &api.EnrollResponse{Enrollment: e}, err
 }
 
 func (f *fakeEnrollment) GetEnrollment(
 	context.Context,
 	*api.GetEnrollmentRequest,
 	...grpc.CallOption,
-) (*api.EnrollResponse, error) {
+) (*api.GetEnrollmentResponse, error) {
 	f.gets++
-	return f.next()
+	e, err := f.next()
+	return &api.GetEnrollmentResponse{Enrollment: e}, err
 }
 
 func (f *fakeEnrollment) RenewIdentity(

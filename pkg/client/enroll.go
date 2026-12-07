@@ -114,8 +114,9 @@ func enroll(
 	}
 	logger.InfoContext(ctx, "enrolling the machine", "machine_id", id.id, "hostname", e.hostname,
 		"enrollment_key", e.key != "")
-	res, err := withTimeout(enrollCtx, func(ctx context.Context) (*api.EnrollResponse, error) {
-		return client.Enroll(ctx, &api.EnrollRequest{Csr: csr, Hostname: e.hostname, DnsNames: e.dnsNames})
+	res, err := withTimeout(enrollCtx, func(ctx context.Context) (*api.Enrollment, error) {
+		r, enrollErr := client.Enroll(ctx, &api.EnrollRequest{Csr: csr, Hostname: e.hostname, DnsNames: e.dnsNames})
+		return r.GetEnrollment(), enrollErr
 	})
 	if err != nil {
 		return fmt.Errorf("enroll: %w", err)
@@ -129,8 +130,9 @@ func enroll(
 			return ctx.Err()
 		}
 		delay = min(delay*2, enrollPollLongest) //nolint:mnd // Exponential backoff.
-		next, getErr := withTimeout(ctx, func(ctx context.Context) (*api.EnrollResponse, error) {
-			return client.GetEnrollment(ctx, &api.GetEnrollmentRequest{MachineId: id.id})
+		next, getErr := withTimeout(ctx, func(ctx context.Context) (*api.Enrollment, error) {
+			r, getErr := client.GetEnrollment(ctx, &api.GetEnrollmentRequest{MachineId: id.id})
+			return r.GetEnrollment(), getErr
 		})
 		if getErr != nil {
 			logger.WarnContext(ctx, "cannot get the enrollment", "machine_id", id.id, "error", getErr)

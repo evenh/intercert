@@ -76,11 +76,14 @@ The policy decides the other names. This command only decides names for which th
 	Args: cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return withAdmin(cmd, func(ctx context.Context, c api.AdminServiceClient) error {
-			m, err := c.ApproveMachine(ctx, &api.DecideMachineRequest{MachineId: args[0]})
+			res, err := c.ApproveMachine(ctx, &api.ApproveMachineRequest{MachineId: args[0]})
+			m := res.GetMachine()
 			if err == nil && len(args) > 1 {
-				m, err = c.DecideNames(ctx, &api.DecideNamesRequest{
+				var names *api.DecideNamesResponse
+				names, err = c.DecideNames(ctx, &api.DecideNamesRequest{
 					MachineId: args[0], State: api.NameState_NAME_STATE_ALLOWED, DnsNames: args[1:],
 				})
+				m = names.GetMachine()
 			}
 			if err != nil {
 				return err
@@ -99,11 +102,15 @@ var denyCmd = &cobra.Command{
 			var m *api.Machine
 			var err error
 			if len(args) > 1 {
-				m, err = c.DecideNames(ctx, &api.DecideNamesRequest{
+				var res *api.DecideNamesResponse
+				res, err = c.DecideNames(ctx, &api.DecideNamesRequest{
 					MachineId: args[0], State: api.NameState_NAME_STATE_DENIED, DnsNames: args[1:],
 				})
+				m = res.GetMachine()
 			} else {
-				m, err = c.DenyMachine(ctx, &api.DecideMachineRequest{MachineId: args[0]})
+				var res *api.DenyMachineResponse
+				res, err = c.DenyMachine(ctx, &api.DenyMachineRequest{MachineId: args[0]})
+				m = res.GetMachine()
 			}
 			if err != nil {
 				return err
@@ -119,11 +126,11 @@ var revokeCmd = &cobra.Command{
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return withAdmin(cmd, func(ctx context.Context, c api.AdminServiceClient) error {
-			m, err := c.RevokeMachine(ctx, &api.DecideMachineRequest{MachineId: args[0]})
+			res, err := c.RevokeMachine(ctx, &api.RevokeMachineRequest{MachineId: args[0]})
 			if err != nil {
 				return err
 			}
-			return printMachines(cmd.OutOrStdout(), []*api.Machine{m})
+			return printMachines(cmd.OutOrStdout(), []*api.Machine{res.GetMachine()})
 		})
 	},
 }
