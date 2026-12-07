@@ -264,7 +264,7 @@ func (s *IssuerService) IssueCert(ctx context.Context, req *api.IssueCertRequest
 
 // Ping returns "pong". Clients use it to make sure that the server is available.
 func (s *IssuerService) Ping(_ context.Context, _ *api.PingRequest) (*api.PingResponse, error) {
-	return &api.PingResponse{Msg: "pong"}, nil
+	return &api.PingResponse{}, nil
 }
 
 // OnCertificateRenewal sends an event to the client each time the server renews one of the

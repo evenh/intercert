@@ -21,10 +21,10 @@ const (
 	_ = protoimpl.EnforceVersion(protoimpl.MaxVersion - 20)
 )
 
-// Request for a certificate to be issued
+// A request for the certificate of a DNS name.
 type IssueCertRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Example: foo.bar.com
+	// For example www.example.com.
 	DnsName       string `protobuf:"bytes,1,opt,name=dns_name,json=dnsName,proto3" json:"dns_name,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -67,14 +67,14 @@ func (x *IssueCertRequest) GetDnsName() string {
 	return ""
 }
 
-// A successful response containing a issued certificate
+// The certificate of a DNS name and its private key.
 type IssueCertResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// A blob containing the cert
+	// The PEM certificate chain, the leaf first.
 	Certificate string `protobuf:"bytes,1,opt,name=certificate,proto3" json:"certificate,omitempty"`
-	// A blob containing the private key
+	// The PEM private key.
 	PrivateKey string `protobuf:"bytes,2,opt,name=private_key,json=privateKey,proto3" json:"private_key,omitempty"`
-	// The DNS names this certificate is valid for
+	// The DNS names of the certificate.
 	Names         []string `protobuf:"bytes,3,rep,name=names,proto3" json:"names,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -131,10 +131,9 @@ func (x *IssueCertResponse) GetNames() []string {
 	return nil
 }
 
-// A request for ping
+// A request that makes sure that the machine can call the server.
 type PingRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Msg           string                 `protobuf:"bytes,1,opt,name=msg,proto3" json:"msg,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -169,17 +168,8 @@ func (*PingRequest) Descriptor() ([]byte, []int) {
 	return file_api_v1alpha1_issuer_proto_rawDescGZIP(), []int{2}
 }
 
-func (x *PingRequest) GetMsg() string {
-	if x != nil {
-		return x.Msg
-	}
-	return ""
-}
-
-// A response for ping
 type PingResponse struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
-	Msg           string                 `protobuf:"bytes,2,opt,name=msg,proto3" json:"msg,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -214,16 +204,9 @@ func (*PingResponse) Descriptor() ([]byte, []int) {
 	return file_api_v1alpha1_issuer_proto_rawDescGZIP(), []int{3}
 }
 
-func (x *PingResponse) GetMsg() string {
-	if x != nil {
-		return x.Msg
-	}
-	return ""
-}
-
 type OnCertificateRenewalRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// A list of DNS names to monitor for renewals
+	// The DNS names to get renewal events for.
 	DnsNames      []string `protobuf:"bytes,1,rep,name=dns_names,json=dnsNames,proto3" json:"dns_names,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
@@ -270,7 +253,7 @@ func (x *OnCertificateRenewalRequest) GetDnsNames() []string {
 // dns_name. With check_id, an administrator asks the client to check dns_name now.
 type OnCertificateRenewalResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// Example: foo.bar.com
+	// For example www.example.com.
 	DnsName string `protobuf:"bytes,1,opt,name=dns_name,json=dnsName,proto3" json:"dns_name,omitempty"`
 	// The client sends this ID back in ReportStatus.
 	CheckId       string `protobuf:"bytes,2,opt,name=check_id,json=checkId,proto3" json:"check_id,omitempty"`
@@ -422,11 +405,9 @@ const file_api_v1alpha1_issuer_proto_rawDesc = "" +
 	"\vcertificate\x18\x01 \x01(\tR\vcertificate\x12\x1f\n" +
 	"\vprivate_key\x18\x02 \x01(\tR\n" +
 	"privateKey\x12\x14\n" +
-	"\x05names\x18\x03 \x03(\tR\x05names\"\x1f\n" +
-	"\vPingRequest\x12\x10\n" +
-	"\x03msg\x18\x01 \x01(\tR\x03msg\" \n" +
-	"\fPingResponse\x12\x10\n" +
-	"\x03msg\x18\x02 \x01(\tR\x03msg\":\n" +
+	"\x05names\x18\x03 \x03(\tR\x05names\"\r\n" +
+	"\vPingRequest\"\x0e\n" +
+	"\fPingResponse\":\n" +
 	"\x1bOnCertificateRenewalRequest\x12\x1b\n" +
 	"\tdns_names\x18\x01 \x03(\tR\bdnsNames\"T\n" +
 	"\x1cOnCertificateRenewalResponse\x12\x19\n" +
