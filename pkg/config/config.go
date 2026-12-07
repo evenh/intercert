@@ -15,6 +15,9 @@ type ServerConfig struct {
 	// ShutdownDelay is the time between the start of the shutdown and GracefulStop. In this time
 	// /readyz gives 503, so load balancers stop sending new connections.
 	ShutdownDelay time.Duration
+	// TrustedProxies are the addresses that can send a PROXY header. If it is empty, no
+	// address can send one.
+	TrustedProxies []netip.Prefix
 	// Agree is true when the operator accepts the Terms of Service of the ACME CA.
 	Agree       bool
 	Directory   string // URL of the ACME directory.

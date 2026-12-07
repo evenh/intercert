@@ -90,6 +90,25 @@ The client logs the certificate of the server at each TLS handshake: the subject
 and the SHA-256 fingerprint. After each enrollment or renewal, it logs the subject and the key
 ID of the identity CA. Thus the logs of the machine show who controls the server.
 
+### PROXY protocol
+
+A TLS passthrough load balancer, for example an Istio gateway, hides the address of the
+machine. Then the policy rules with `cidrs` and the last address of a machine do not work. Thus
+the server reads a PROXY v2 header at the start of each gRPC connection, if the connection has
+one. Configure the load balancer to send a v2 header, and set `server.trusted-proxies` to the
+networks of the load balancers. Without `server.trusted-proxies`, the server refuses each
+header.
+
+- The header is optional. Machines can connect through the load balancer with a header and
+  directly without one. A connection without a header keeps its own address.
+- The address in the header becomes the address of the machine. A `LOCAL` header, for example
+  from a health check of the load balancer, keeps the address of the connection.
+- The server does not read v1 headers. It closes a connection with a v2 signature but a header
+  that is not valid.
+- The header has no protection. Thus the server reads it only from `server.trusted-proxies`.
+  A connection from another address with a header gets an error and closes. A connection
+  without a header still works from each address.
+
 ### Health and metrics
 
 The server has an HTTP listener on `--http-addr` (default `:6301`):
@@ -153,7 +172,8 @@ enrollment cannot change it. If a machine sends another hostname, the server kee
 and logs the new one. A pending machine with another hostname does not become approved. The
 server also records
 the time and the source address of the last call. Behind a load balancer, the address is
-correct only if the load balancer keeps the source address.
+correct only if the load balancer keeps the source address or sends a PROXY header (see
+"PROXY protocol").
 
 1. Make an enrollment key on any computer:
 
@@ -327,7 +347,10 @@ server:
 
 - `hostnames` are globs on the whole hostname. A `*` also matches dots. The machine chooses its
   hostname at its first enrollment. Thus do not use a rule with only `hostnames` and `allow`.
-- `cidrs` matches the source address of the call.
+- `cidrs` matches the source address of the call. Behind a load balancer, this is the address
+  in the PROXY header (see "PROXY protocol"). If `server.trusted-proxies` contains a network
+  that other clients can send from, these clients can send a false address. Keep the list
+  as small as possible.
 - `keys` matches the enrollment key of the last enrollment with a key. The key must still be in
   `server.policy.keys`. The expiry date applies only to new enrollments.
 - For an enrollment, only the rules without `names` apply. `deny` refuses the machine. `manual`

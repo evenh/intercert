@@ -93,6 +93,9 @@ func Run(ctx context.Context, config *config.ServerConfig, userAgent string, log
 	if err != nil {
 		return fmt.Errorf("listen on port %d: %w", config.Port, err)
 	}
+	// The address of a PROXY v2 header from a trusted proxy is the address of the machine. The
+	// header is optional.
+	ln = proxyListener{Listener: ln, trusted: config.TrustedProxies}
 	health.serving.Store(true)
 
 	enrollment := NewEnrollmentService(db, ca, issuerService.policy, config.IdentityLifetime,
