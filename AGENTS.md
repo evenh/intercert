@@ -167,6 +167,11 @@ The gRPC transport uses TLS 1.3 and client certificates. The policy decides each
   automatically. If a request or response has a new field that an auditor needs, add it in
   `record`. Do not add keys, CSRs, certificates or tokens to an audit event.
 - Use `identity.TLSConfig()` for each new TLS listener or client.
+- Administration goes through `AdminService` with OIDC. Do not add other admin paths.
+  - Each admin method needs a bearer token that `tokenVerifier` verifies. A client certificate
+    never authorizes an admin method, and a token never authorizes a machine method.
+  - Each admin method calls `require` with its role first. A decision writes its audit entry in
+    the same transaction (`store.InTx`).
 - Each path that gives a certificate or a renewal event to a machine must call
   `policy.authorize`. A policy decision is `FailedPrecondition` (pending) or `PermissionDenied`.
   The client does not retry these codes.

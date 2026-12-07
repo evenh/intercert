@@ -1,0 +1,238 @@
+package server
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"log/slog"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	api "github.com/evenh/intercert/pkg/api/v1alpha1"
+	"github.com/evenh/intercert/pkg/store"
+)
+
+const (
+	defaultAuditLimit = 100
+	maxAuditLimit     = 1000
+)
+
+// AdminService is the gRPC service for administrators. The authenticator puts the principal of
+// the verified token in ctx. Each method makes sure that the principal has the role. The web UI
+// calls the same methods in the process.
+type AdminService struct {
+	api.UnimplementedAdminServiceServer
+
+	db     *sql.DB
+	logger *slog.Logger
+}
+
+// NewAdminService returns an AdminService on db.
+func NewAdminService(db *sql.DB, logger *slog.Logger) *AdminService {
+	return &AdminService{db: db, logger: logger}
+}
+
+// require returns the principal of the call if it has at least role r.
+func require(ctx context.Context, r role) (principal, error) {
+	p, ok := principalFrom(ctx)
+	if !ok {
+		return principal{}, status.Error(codes.Unauthenticated, "the call has no verified token")
+	}
+	if p.role < r {
+		return principal{}, status.Errorf(codes.PermissionDenied, "the %s role is necessary", r)
+	}
+	return p, nil
+}
+
+// WhoAmI returns the principal of the call. It works without a role, so a user can see why a
+// call fails.
+func (s *AdminService) WhoAmI(ctx context.Context, _ *api.WhoAmIRequest) (*api.WhoAmIResponse, error) {
+	p, err := require(ctx, roleNone)
+	if err != nil {
+		return nil, err
+	}
+	return &api.WhoAmIResponse{Subject: p.subject, Name: p.name, Role: p.role.String()}, nil
+}
+
+// ListMachines returns all machines with their names, the most recently seen first.
+func (s *AdminService) ListMachines(
+	ctx context.Context,
+	_ *api.ListMachinesRequest,
+) (*api.ListMachinesResponse, error) {
+	if _, err := require(ctx, roleViewer); err != nil {
+		return nil, err
+	}
+	machines, err := store.ListMachines(ctx, s.db)
+	if err != nil {
+		return nil, s.unavailable(ctx, err)
+	}
+	names, err := store.ListNames(ctx, s.db)
+	if err != nil {
+		return nil, s.unavailable(ctx, err)
+	}
+	res := &api.ListMachinesResponse{}
+	for _, m := range machines {
+		res.Machines = append(res.Machines, toAPIMachine(m, names))
+	}
+	return res, nil
+}
+
+// GetMachine returns one machine with its names.
+func (s *AdminService) GetMachine(ctx context.Context, req *api.GetMachineRequest) (*api.Machine, error) {
+	if _, err := require(ctx, roleViewer); err != nil {
+		return nil, err
+	}
+	return s.machine(ctx, req.GetMachineId())
+}
+
+// ApproveMachine sets the state of the machine to approved.
+func (s *AdminService) ApproveMachine(ctx context.Context, req *api.DecideMachineRequest) (*api.Machine, error) {
+	return s.decideMachine(ctx, req.GetMachineId(), store.MachineApproved, "approve_machine")
+}
+
+// DenyMachine sets the state of the machine to denied.
+func (s *AdminService) DenyMachine(ctx context.Context, req *api.DecideMachineRequest) (*api.Machine, error) {
+	return s.decideMachine(ctx, req.GetMachineId(), store.MachineDenied, "deny_machine")
+}
+
+// RevokeMachine sets the state of the machine to revoked. The machine cannot use the server or
+// enroll again with the same key.
+func (s *AdminService) RevokeMachine(ctx context.Context, req *api.DecideMachineRequest) (*api.Machine, error) {
+	return s.decideMachine(ctx, req.GetMachineId(), store.MachineRevoked, "revoke_machine")
+}
+
+// DecideNames records the decision for names of a machine.
+func (s *AdminService) DecideNames(ctx context.Context, req *api.DecideNamesRequest) (*api.Machine, error) {
+	p, err := require(ctx, roleAdmin)
+	if err != nil {
+		return nil, err
+	}
+	state, action := store.NameAllowed, "allow_names"
+	switch req.GetState() {
+	case api.NameState_NAME_STATE_ALLOWED:
+	case api.NameState_NAME_STATE_DENIED:
+		state, action = store.NameDenied, "deny_names"
+	case api.NameState_NAME_STATE_UNSPECIFIED, api.NameState_NAME_STATE_PENDING:
+		return nil, status.Error(codes.InvalidArgument, "the state must be allowed or denied")
+	}
+	for _, name := range req.GetDnsNames() {
+		if !validDNSName(name) {
+			return nil, status.Errorf(codes.InvalidArgument, "%q is not a valid DNS name", name)
+		}
+	}
+	id := req.GetMachineId()
+	if _, err = s.machine(ctx, id); err != nil {
+		return nil, err
+	}
+	err = store.InTx(ctx, s.db, func(tx *sql.Tx) error {
+		if decideErr := store.DecideNames(ctx, tx, id, state, req.GetDnsNames()); decideErr != nil {
+			return decideErr
+		}
+		return store.RecordAdminAction(ctx, tx, store.AdminAction{
+			Actor: p.actor(), Action: action, MachineID: id, DNSNames: req.GetDnsNames(),
+		})
+	})
+	if err != nil {
+		return nil, s.unavailable(ctx, err)
+	}
+	return s.machine(ctx, id)
+}
+
+// ListAudit returns the newest actions of administrators.
+func (s *AdminService) ListAudit(ctx context.Context, req *api.ListAuditRequest) (*api.ListAuditResponse, error) {
+	if _, err := require(ctx, roleViewer); err != nil {
+		return nil, err
+	}
+	limit := int(req.GetLimit())
+	if limit <= 0 {
+		limit = defaultAuditLimit
+	}
+	actions, err := store.ListAdminActions(ctx, s.db, min(limit, maxAuditLimit))
+	if err != nil {
+		return nil, s.unavailable(ctx, err)
+	}
+	res := &api.ListAuditResponse{}
+	for _, a := range actions {
+		res.Entries = append(res.Entries, &api.AuditEntry{
+			Time: a.Time.Unix(), Actor: a.Actor, Action: a.Action, MachineId: a.MachineID, DnsNames: a.DNSNames,
+		})
+	}
+	return res, nil
+}
+
+func (s *AdminService) decideMachine(
+	ctx context.Context,
+	id string,
+	state store.MachineState,
+	action string,
+) (*api.Machine, error) {
+	p, err := require(ctx, roleAdmin)
+	if err != nil {
+		return nil, err
+	}
+	err = store.InTx(ctx, s.db, func(tx *sql.Tx) error {
+		if setErr := store.SetMachineState(ctx, tx, id, state); setErr != nil {
+			return setErr
+		}
+		return store.RecordAdminAction(ctx, tx, store.AdminAction{Actor: p.actor(), Action: action, MachineID: id})
+	})
+	if errors.Is(err, store.ErrMachineNotFound) {
+		return nil, status.Errorf(codes.NotFound, "no machine %s", id)
+	}
+	if err != nil {
+		return nil, s.unavailable(ctx, err)
+	}
+	return s.machine(ctx, id)
+}
+
+// machine returns the machine id with its names.
+func (s *AdminService) machine(ctx context.Context, id string) (*api.Machine, error) {
+	m, err := store.LookupMachine(ctx, s.db, id)
+	if errors.Is(err, store.ErrMachineNotFound) {
+		return nil, status.Errorf(codes.NotFound, "no machine %s", id)
+	}
+	if err != nil {
+		return nil, s.unavailable(ctx, err)
+	}
+	// ponytail: reads the names of all machines. Fewer than 500 machines are expected.
+	names, err := store.ListNames(ctx, s.db)
+	if err != nil {
+		return nil, s.unavailable(ctx, err)
+	}
+	return toAPIMachine(m, names), nil
+}
+
+func (s *AdminService) unavailable(ctx context.Context, err error) error {
+	s.logger.ErrorContext(ctx, "the database call failed", "error", err)
+	return status.Error(codes.Unavailable, "the database is not available")
+}
+
+// toAPIMachine returns m with the names of m from names.
+func toAPIMachine(m store.Machine, names []store.MachineName) *api.Machine {
+	out := &api.Machine{
+		Id: m.ID, Hostname: m.Hostname, State: enrollmentState(m.State), EnrollmentKey: m.EnrollmentKey,
+		LastIp: m.LastIP, Created: m.Created.Unix(),
+	}
+	if !m.LastSeen.IsZero() {
+		out.LastSeen = m.LastSeen.Unix()
+	}
+	for _, n := range names {
+		if n.MachineID == m.ID {
+			out.Names = append(out.Names, &api.MachineName{DnsName: n.DNSName, State: nameState(n.State)})
+		}
+	}
+	return out
+}
+
+func nameState(s store.NameState) api.NameState {
+	switch s {
+	case store.NamePending:
+		return api.NameState_NAME_STATE_PENDING
+	case store.NameAllowed:
+		return api.NameState_NAME_STATE_ALLOWED
+	case store.NameDenied:
+		return api.NameState_NAME_STATE_DENIED
+	}
+	return api.NameState_NAME_STATE_UNSPECIFIED
+}

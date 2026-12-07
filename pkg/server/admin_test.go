@@ -1,0 +1,101 @@
+package server
+
+import (
+	"context"
+	"log/slog"
+	"slices"
+	"testing"
+
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	api "github.com/evenh/intercert/pkg/api/v1alpha1"
+	"github.com/evenh/intercert/pkg/store"
+	"github.com/evenh/intercert/pkg/store/storetest"
+)
+
+func withPrincipal(ctx context.Context, r role) context.Context {
+	return context.WithValue(ctx, principalKey{}, principal{subject: "user-1", name: "Ada", role: r})
+}
+
+// TestAdminService makes sure that the roles apply, and that each decision changes the state and
+// adds an audit entry with the actor.
+func TestAdminService(t *testing.T) {
+	t.Parallel()
+	db := storetest.OpenDB(t)
+	ctx := t.Context()
+	if _, err := store.EnrollMachine(ctx, db, store.Machine{
+		ID: "m1", Hostname: "web1", State: store.MachinePending, PublicKey: []byte{1},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := store.RequestName(ctx, db, "m1", "vault.example.com", 10); err != nil {
+		t.Fatal(err)
+	}
+	s := NewAdminService(db, slog.New(slog.DiscardHandler))
+	viewer, admin := withPrincipal(ctx, roleViewer), withPrincipal(ctx, roleAdmin)
+	decide := &api.DecideMachineRequest{MachineId: "m1"}
+
+	if _, err := s.ListMachines(withPrincipal(ctx, roleNone), &api.ListMachinesRequest{}); status.Code(err) !=
+		codes.PermissionDenied {
+		t.Errorf("ListMachines without a role = %v, want PermissionDenied", err)
+	}
+	if _, err := s.ListMachines(ctx, &api.ListMachinesRequest{}); status.Code(err) != codes.Unauthenticated {
+		t.Errorf("ListMachines without a principal = %v, want Unauthenticated", err)
+	}
+	list, err := s.ListMachines(viewer, &api.ListMachinesRequest{})
+	if err != nil || len(list.GetMachines()) != 1 || len(list.GetMachines()[0].GetNames()) != 1 ||
+		list.GetMachines()[0].GetNames()[0].GetState() != api.NameState_NAME_STATE_PENDING {
+		t.Fatalf("ListMachines = %v, %v, want m1 with one pending name", list, err)
+	}
+	if _, err = s.ApproveMachine(viewer, decide); status.Code(err) != codes.PermissionDenied {
+		t.Errorf("ApproveMachine as viewer = %v, want PermissionDenied", err)
+	}
+	m, err := s.ApproveMachine(admin, decide)
+	if err != nil || m.GetState() != api.EnrollmentState_ENROLLMENT_STATE_APPROVED {
+		t.Fatalf("ApproveMachine = %v, %v", m, err)
+	}
+	if _, err = s.RevokeMachine(admin, &api.DecideMachineRequest{MachineId: "none"}); status.Code(err) !=
+		codes.NotFound {
+		t.Errorf("RevokeMachine of an unknown machine = %v, want NotFound", err)
+	}
+	m, err = s.DecideNames(admin, &api.DecideNamesRequest{
+		MachineId: "m1", State: api.NameState_NAME_STATE_DENIED, DnsNames: []string{"vault.example.com"},
+	})
+	if err != nil || m.GetNames()[0].GetState() != api.NameState_NAME_STATE_DENIED {
+		t.Fatalf("DecideNames = %v, %v", m, err)
+	}
+	for _, bad := range []*api.DecideNamesRequest{
+		{MachineId: "m1", State: api.NameState_NAME_STATE_PENDING},
+		{MachineId: "m1", State: api.NameState_NAME_STATE_ALLOWED, DnsNames: []string{"a..b"}},
+	} {
+		if _, err = s.DecideNames(admin, bad); status.Code(err) != codes.InvalidArgument {
+			t.Errorf("DecideNames(%v) = %v, want InvalidArgument", bad, err)
+		}
+	}
+
+	checkAudit(viewer, t, s)
+	who, err := s.WhoAmI(withPrincipal(ctx, roleNone), &api.WhoAmIRequest{})
+	if err != nil || who.GetSubject() != "user-1" || who.GetRole() != "" {
+		t.Errorf("WhoAmI = %v, %v", who, err)
+	}
+}
+
+// checkAudit makes sure that the audit has the two decisions of TestAdminService.
+func checkAudit(viewer context.Context, t *testing.T, s *AdminService) {
+	t.Helper()
+	audit, err := s.ListAudit(viewer, &api.ListAuditRequest{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var actions []string
+	for _, e := range audit.GetEntries() {
+		if e.GetActor() != "Ada (user-1)" || e.GetMachineId() != "m1" {
+			t.Errorf("audit entry = %v, want actor Ada (user-1) and machine m1", e)
+		}
+		actions = append(actions, e.GetAction())
+	}
+	if !slices.Equal(actions, []string{"deny_names", "approve_machine"}) {
+		t.Errorf("audit actions = %v, want the newest first", actions)
+	}
+}

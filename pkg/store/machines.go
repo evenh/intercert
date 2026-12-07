@@ -33,15 +33,17 @@ type Machine struct {
 	// EnrollmentKey is the name of the enrollment key of the last enrollment that had a key.
 	// Empty if the machine never enrolled with a key.
 	EnrollmentKey string
+	Created       time.Time // The time of the first enrollment.
 }
 
 // machineColumns are the columns that scanMachine reads, in order.
-const machineColumns = "id, hostname, state, public_key, coalesce(host(last_ip), ''), last_seen, enrollment_key"
+const machineColumns = "id, hostname, state, public_key, coalesce(host(last_ip), ''), last_seen, enrollment_key, created"
 
 func scanMachine(row interface{ Scan(dest ...any) error }) (Machine, error) {
 	var m Machine
 	var lastSeen sql.NullTime
-	if err := row.Scan(&m.ID, &m.Hostname, &m.State, &m.PublicKey, &m.LastIP, &lastSeen, &m.EnrollmentKey); err != nil {
+	if err := row.Scan(&m.ID, &m.Hostname, &m.State, &m.PublicKey, &m.LastIP, &lastSeen, &m.EnrollmentKey,
+		&m.Created); err != nil {
 		return Machine{}, err
 	}
 	m.LastSeen = lastSeen.Time
@@ -135,7 +137,7 @@ func ListMachines(ctx context.Context, db *sql.DB) ([]Machine, error) {
 
 // SetMachineState sets the state of the machine with the ID id. This is the decision of an
 // administrator. If there is no such machine, the error wraps ErrMachineNotFound.
-func SetMachineState(ctx context.Context, db *sql.DB, id string, state MachineState) error {
+func SetMachineState(ctx context.Context, db Execer, id string, state MachineState) error {
 	res, err := db.ExecContext(ctx, "UPDATE machines SET state = $2 WHERE id = $1", id, state)
 	if err != nil {
 		return fmt.Errorf("set the state of machine %s: %w", id, err)

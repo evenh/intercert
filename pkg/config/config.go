@@ -46,6 +46,29 @@ type ServerConfig struct {
 	DNSPropagationDelay time.Duration
 	// IdentityLifetime is the lifetime of an identity certificate. The client renews it at 2/3.
 	IdentityLifetime time.Duration
+	// OIDC configures the admin API and the web UI. If Issuer is empty, both are off.
+	OIDC OIDC
+}
+
+// OIDC is the configuration of the OpenID Connect provider for administrators.
+type OIDC struct {
+	Issuer   string `mapstructure:"issuer"`    // For example https://login.microsoftonline.com/<tenant>/v2.0.
+	ClientID string `mapstructure:"client-id"` // The application of intercert.
+	// Audience is the "aud" of the access tokens. The default is ClientID.
+	Audience string `mapstructure:"audience"`
+	// Scope must be in the "scp" or "scope" claim of each access token. An ID token has no
+	// scope, so the admin API refuses it. The default is "admin".
+	Scope string `mapstructure:"scope"`
+	// ClientSecretFile holds the secret for the login of the web UI. If it is empty, the UI uses
+	// PKCE only, as a public client.
+	ClientSecretFile string `mapstructure:"client-secret-file"`
+	// PublicURL is the URL of the web UI, for example https://intercert.example.com. The UI is
+	// off if it is empty.
+	PublicURL string `mapstructure:"public-url"`
+	// RoleClaim is the claim with the roles. The default is "roles".
+	RoleClaim   string   `mapstructure:"role-claim"`
+	AdminRoles  []string `mapstructure:"admin-roles"`  // Roles that can decide.
+	ViewerRoles []string `mapstructure:"viewer-roles"` // Roles that can read.
 }
 
 // Action is the decision of a policy rule.

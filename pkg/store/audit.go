@@ -1,0 +1,79 @@
+package store
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"strings"
+	"time"
+)
+
+// Execer runs a statement. [*sql.DB] and [*sql.Tx] implement it, so a decision and its audit entry
+// can be in one transaction.
+type Execer interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+}
+
+// InTx runs fn in a transaction. If fn returns an error, InTx rolls back the transaction.
+func InTx(ctx context.Context, db *sql.DB, fn func(tx *sql.Tx) error) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("begin a transaction: %w", err)
+	}
+	if err = fn(tx); err != nil {
+		return errors.Join(err, tx.Rollback())
+	}
+	if err = tx.Commit(); err != nil {
+		return fmt.Errorf("commit: %w", err)
+	}
+	return nil
+}
+
+// AdminAction is an action of an administrator.
+type AdminAction struct {
+	Time      time.Time
+	Actor     string
+	Action    string
+	MachineID string
+	DNSNames  []string
+}
+
+// RecordAdminAction adds a to the audit table. The database sets the time.
+func RecordAdminAction(ctx context.Context, db Execer, a AdminAction) error {
+	names := a.DNSNames
+	if names == nil {
+		names = []string{}
+	}
+	if _, err := db.ExecContext(ctx,
+		"INSERT INTO admin_audit (actor, action, machine_id, dns_names) VALUES ($1, $2, $3, $4)",
+		a.Actor, a.Action, a.MachineID, names); err != nil {
+		return fmt.Errorf("record the action %s: %w", a.Action, err)
+	}
+	return nil
+}
+
+// ListAdminActions returns the newest limit actions, the newest first.
+func ListAdminActions(ctx context.Context, db *sql.DB, limit int) ([]AdminAction, error) {
+	rows, err := db.QueryContext(ctx, `
+		SELECT at, actor, action, machine_id, array_to_string(dns_names, ' ')
+		FROM admin_audit ORDER BY at DESC, id DESC LIMIT $1`, limit)
+	if err != nil {
+		return nil, fmt.Errorf("list the audit: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var actions []AdminAction
+	for rows.Next() {
+		var a AdminAction
+		var names string
+		if err = rows.Scan(&a.Time, &a.Actor, &a.Action, &a.MachineID, &names); err != nil {
+			return nil, fmt.Errorf("list the audit: %w", err)
+		}
+		a.DNSNames = strings.Fields(names)
+		actions = append(actions, a)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("list the audit: %w", err)
+	}
+	return actions, nil
+}

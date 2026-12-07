@@ -84,6 +84,7 @@ func TestMutualTLS(t *testing.T) {
 		newAuthenticator(fake.seen, logger),
 		&IssuerService{renewals: &renewalSubscriptions{}, logger: logger},
 		&EnrollmentService{logger: logger},
+		&AdminService{logger: logger},
 	)
 
 	var lc net.ListenConfig
