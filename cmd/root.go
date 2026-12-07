@@ -16,7 +16,7 @@ import (
 )
 
 var (
-	logger = newDefaultLogger() // TODO: Make the log level configurable.
+	logger = newDefaultLogger(false)
 
 	// DefaultIntercertDir is the default directory for all intercert data.
 	DefaultIntercertDir = constructDir()
@@ -38,6 +38,10 @@ func init() {
 	cobra.OnInitialize(initConfig)
 	rootCmd.PersistentFlags().String("config", "",
 		"Configuration file. The default is config.yaml in "+DefaultIntercertDir)
+	rootCmd.PersistentFlags().Bool("debug", false, "Write debug messages to the log")
+	if err := viper.BindPFlag("debug", rootCmd.PersistentFlags().Lookup("debug")); err != nil {
+		PrintErrorAndExit(err)
+	}
 }
 
 // initConfig reads the configuration file of --config, or config.yaml from DefaultIntercertDir.
@@ -53,6 +57,9 @@ func initConfig() {
 	// Without a configuration file, the flags and their defaults apply.
 	if err := viper.ReadInConfig(); err != nil && !errors.As(err, &viper.ConfigFileNotFoundError{}) {
 		PrintErrorAndExit(fmt.Errorf("read configuration: %w", err))
+	}
+	if viper.GetBool("debug") {
+		logger = newDefaultLogger(true)
 	}
 }
 
@@ -82,8 +89,8 @@ func constructDir() string {
 	return filepath.Join(home, ".intercert")
 }
 
-func newDefaultLogger() *slog.Logger {
-	l := logging.NewLogger(os.Stdout, true)
+func newDefaultLogger(debug bool) *slog.Logger {
+	l := logging.NewLogger(os.Stdout, debug)
 	slog.SetDefault(l) // The standard log package also writes through slog.
 	return l
 }

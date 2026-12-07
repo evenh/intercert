@@ -8,6 +8,7 @@ import (
 	"os"
 	"path/filepath"
 
+	"github.com/spf13/viper"
 	"golang.org/x/sys/windows/svc"
 
 	"github.com/evenh/intercert/pkg/logging"
@@ -26,7 +27,7 @@ func runService(ctx context.Context, storage string, run func(context.Context) e
 		return fmt.Errorf("open the log file: %w", err)
 	}
 	defer f.Close()
-	logger = logging.NewLogger(f, false)
+	logger = logging.NewLogger(f, viper.GetBool("debug"))
 	return svc.Run("intercert", &service{ctx: ctx, run: run})
 }
 
