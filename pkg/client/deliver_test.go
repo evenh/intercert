@@ -198,3 +198,57 @@ func testCertificate(t *testing.T, now, expires time.Time) *api.IssueCertRespons
 func emptyDelivery() *delivery {
 	return &delivery{metrics: newMetrics(prometheus.NewRegistry()), log: slog.New(slog.DiscardHandler)}
 }
+
+// TestStatus makes sure that the status has the delivered certificate and the certificate that
+// the check address shows.
+func TestStatus(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	served := testCertificate(t, now, now.Add(48*time.Hour))
+	pair, err := tls.X509KeyPair([]byte(served.GetCertificate()), []byte(served.GetPrivateKey()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{Certificates: []tls.Certificate{pair}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, acceptErr := ln.Accept()
+			if acceptErr != nil {
+				return
+			}
+			_ = conn.(*tls.Conn).Handshake()
+			_ = conn.Close()
+		}
+	}()
+	d := newTestDelivery(t, &config.ClientConfig{Storage: t.TempDir(), Domains: []string{"other.example.com"},
+		Certificates: []config.Certificate{{Name: "example.com", Check: ln.Addr().String()}}})
+
+	st := d.status(t.Context(), "example.com")
+	if st.GetDelivered() != nil || st.GetServed() == nil || st.GetCheckError() != "" {
+		t.Fatalf("status before a delivery = %v, want the served certificate only", st)
+	}
+	if err = d.deliver(t.Context(), "example.com", served); err != nil {
+		t.Fatal(err)
+	}
+	st = d.status(t.Context(), "example.com")
+	if st.GetDelivered().GetSha256() != st.GetServed().GetSha256() || st.GetCheckAddress() != ln.Addr().String() {
+		t.Errorf("status after the delivery = %v, want the same certificate delivered and served", st)
+	}
+	if st = d.status(t.Context(), "other.example.com"); st.GetCheckAddress() != "" || st.GetServed() != nil {
+		t.Errorf("status without a check address = %v", st)
+	}
+	if st = d.status(t.Context(), "unknown.example.com"); st.GetCheckError() == "" {
+		t.Errorf("status of an unknown name = %v, want an error", st)
+	}
+	if _, err = newDelivery(
+		&config.ClientConfig{Certificates: []config.Certificate{{Name: "a.example.com", Check: "443"}}},
+		newMetrics(prometheus.NewRegistry()),
+		slog.New(slog.DiscardHandler),
+	); err == nil {
+		t.Error("newDelivery accepted a check address without a host")
+	}
+}

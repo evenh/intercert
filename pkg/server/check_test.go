@@ -12,6 +12,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"strconv"
+	"strings"
 	"testing"
 	"time"
 
@@ -56,7 +57,7 @@ func TestCheckCertificate(t *testing.T) {
 			return c, nil
 		}
 		return nil, fs.ErrNotExist
-	}, slog.New(slog.DiscardHandler))
+	}, nil, slog.New(slog.DiscardHandler))
 	viewer := withPrincipal(t.Context(), roleViewer)
 
 	res, err := s.CheckCertificate(viewer, &api.CheckCertificateRequest{DnsName: name, Port: uint32(port)})
@@ -73,7 +74,8 @@ func TestCheckCertificate(t *testing.T) {
 
 	// If the host is not available, the result has an error and the certificate of intercert.
 	res, err = s.CheckCertificate(viewer, &api.CheckCertificateRequest{DnsName: name, Port: closedPort})
-	if err != nil || res.GetError() == "" || res.GetPresented() != nil || res.GetExpected() == nil {
+	if err != nil || !strings.HasPrefix(res.GetError(), "cannot connect to ") || res.GetPresented() != nil ||
+		res.GetExpected() == nil {
 		t.Errorf("check of a closed port = %v, %v, want an error in the result", res, err)
 	}
 
@@ -96,8 +98,8 @@ func TestCheckCertificate(t *testing.T) {
 	}
 }
 
-// TestStoredCertificate makes sure that the lookup finds the certificate of a name or of its
-// wildcard in the storage of CertMagic.
+// TestStoredCertificate makes sure that the lookup finds only the certificate of the exact name
+// in the storage of CertMagic.
 func TestStoredCertificate(t *testing.T) {
 	t.Parallel()
 	var magic *certmagic.Config
@@ -110,8 +112,11 @@ func TestStoredCertificate(t *testing.T) {
 	s := &IssuerService{magic: magic}
 	storeManagedCertificate(t, magic, "*.example.com", 7, time.Now().Add(time.Hour))
 
-	if c, err := s.storedCertificate(t.Context(), "web.example.com"); err != nil || c.SerialNumber.Int64() != 7 {
-		t.Errorf("storedCertificate(web.example.com) = %v, want the wildcard certificate", err)
+	if c, err := s.storedCertificate(t.Context(), "*.example.com"); err != nil || c.SerialNumber.Int64() != 7 {
+		t.Errorf("storedCertificate(*.example.com) = %v, want the wildcard certificate", err)
+	}
+	if _, err := s.storedCertificate(t.Context(), "web.example.com"); !errors.Is(err, fs.ErrNotExist) {
+		t.Errorf("storedCertificate(web.example.com) = %v, want fs.ErrNotExist", err)
 	}
 	if _, err := s.storedCertificate(t.Context(), "web.example.org"); !errors.Is(err, fs.ErrNotExist) {
 		t.Errorf("storedCertificate(web.example.org) = %v, want fs.ErrNotExist", err)

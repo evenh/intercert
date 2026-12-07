@@ -68,7 +68,7 @@ func receiveRenewals(
 			return recvErr
 		}
 		select {
-		case jobs <- certReq{DNSName: event.GetDnsName(), Renewal: true}:
+		case jobs <- certReq{DNSName: event.GetDnsName(), Renewal: event.GetCheckId() == "", CheckID: event.GetCheckId()}:
 		case <-ctx.Done():
 			return ctx.Err()
 		}

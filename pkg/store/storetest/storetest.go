@@ -44,6 +44,8 @@ func OpenDB(t *testing.T) *sql.DB {
 	}
 	q := u.Query()
 	q.Set("search_path", schema) // pgx sends unknown URL parameters as run-time parameters.
+	// A test can find its own connections in pg_stat_activity by the application name.
+	q.Set("application_name", schema)
 	u.RawQuery = q.Encode()
 	db, err := store.Open(t.Context(), u.String())
 	if err != nil {

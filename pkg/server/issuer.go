@@ -37,7 +37,9 @@ type IssuerService struct {
 	magic    *certmagic.Config
 	cache    *certmagic.Cache
 	renewals *renewalSubscriptions
+	checks   *machineChecks
 	policy   *policy
+	db       *sql.DB // Nil in tests that make an IssuerService directly.
 	logger   *slog.Logger
 
 	acmeEvents *prometheus.CounterVec // Nil in tests that make an IssuerService directly.
@@ -104,9 +106,13 @@ func NewIssuerService(
 	cmLogger := logging.CertMagicLogger(issuerLogger).Named("certmagic")
 
 	renewals := &renewalSubscriptions{}
+	checks := &machineChecks{streams: renewals}
 	if db != nil {
+		checks.notify = func(ctx context.Context, channel, payload string) error {
+			return store.Notify(ctx, db, channel, payload)
+		}
 		renewals.notify = func(ctx context.Context, dnsName string) error {
-			notifyErr := store.NotifyRenewed(ctx, db, dnsName)
+			notifyErr := store.Notify(ctx, db, store.ChannelRenewed, dnsName)
 			if notifyErr != nil {
 				issuerLogger.WarnContext(ctx, "cannot notify the other replicas about a renewal",
 					"dns_name", dnsName, "error", notifyErr)
@@ -162,6 +168,8 @@ func NewIssuerService(
 			Help: "End of validity of each certificate that this replica sent to a machine.",
 		}, []string{"name"}),
 		renewals: renewals,
+		checks:   checks,
+		db:       db,
 		magic:    magic,
 		cache:    cache,
 		logger:   issuerLogger,
@@ -270,7 +278,20 @@ func (s *IssuerService) OnCertificateRenewal(
 	if !ok {
 		return status.Error(codes.Unauthenticated, "the call has no machine")
 	}
-	events, unsubscribe := s.renewals.subscribe(req.GetDnsNames())
+	if len(req.GetDnsNames()) > maxEnrollNames {
+		return status.Errorf(codes.InvalidArgument, "a renewal stream can have at most %d DNS names", maxEnrollNames)
+	}
+	for _, name := range req.GetDnsNames() {
+		if !validDNSName(renewalName(name)) {
+			return status.Errorf(codes.InvalidArgument, "%q is not a valid DNS name", name)
+		}
+	}
+	// ponytail: two streams that start at the same time can both pass the check.
+	if s.renewals.streams(m.ID) >= maxRenewalStreams {
+		return status.Errorf(codes.ResourceExhausted, "a machine can have at most %d renewal streams",
+			maxRenewalStreams)
+	}
+	events, unsubscribe := s.renewals.subscribe(m.ID, req.GetDnsNames())
 	defer unsubscribe()
 	// The header tells the client that the subscription is live before the first event.
 	if err := res.SendHeader(metadata.MD{}); err != nil {
@@ -280,14 +301,23 @@ func (s *IssuerService) OnCertificateRenewal(
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case name := <-events:
+		case event := <-events:
+			if event.GetCheckId() != "" {
+				if err := res.Send(event); err != nil {
+					return err
+				}
+				s.logger.InfoContext(ctx, "sent a check request to the client", "dns_name", event.GetDnsName(),
+					"machine_id", m.ID)
+				continue
+			}
+			name := event.GetDnsName()
 			// The policy applies at each event, so a change of the policy applies at once.
 			if state, err := s.policy.authorize(ctx, m, name, peerIP(ctx)); err != nil || state != store.NameAllowed {
 				s.logger.InfoContext(ctx, "did not send a renewal event for a name that is not allowed",
 					"dns_name", name, "machine_id", m.ID, "error", err)
 				continue
 			}
-			if err := res.Send(&api.OnCertificateRenewalResponse{DnsName: name}); err != nil {
+			if err := res.Send(event); err != nil {
 				return err
 			}
 			s.logger.InfoContext(ctx, "sent a renewal event to the client", "dns_name", name)

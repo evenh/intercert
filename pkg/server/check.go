@@ -2,8 +2,6 @@ package server
 
 import (
 	"context"
-	"crypto/sha256"
-	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
 	"errors"
@@ -19,43 +17,37 @@ import (
 	"google.golang.org/grpc/status"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
+	"github.com/evenh/intercert/pkg/store"
+	"github.com/evenh/intercert/pkg/tlscheck"
 )
 
 const (
-	checkTimeout = 10 * time.Second
-	defaultPort  = 443
-	maxPort      = 65535
-	hexBase      = 16
+	// machineCheckTimeout is the time that a machine has to answer a check request. It is
+	// longer than the check of the machine itself.
+	machineCheckTimeout = tlscheck.Timeout + 5*time.Second
+	defaultPort         = 443
+	maxPort             = 65535
 )
 
-// storedCertificate returns the leaf certificate that CertMagic has in storage for dnsName, or
-// for the wildcard of dnsName. If storage has neither, the error is [fs.ErrNotExist].
+// storedCertificate returns the leaf certificate that CertMagic has in storage for dnsName. The
+// name must be exact: the wildcard of a parent name does not match. If storage has no
+// certificate, the error is [fs.ErrNotExist].
 func (s *IssuerService) storedCertificate(ctx context.Context, dnsName string) (*x509.Certificate, error) {
-	key := s.magic.Issuers[0].IssuerKey()
-	names := []string{dnsName}
-	if _, parent, ok := strings.Cut(dnsName, "."); ok {
-		names = append(names, "*."+parent)
+	data, err := s.magic.Storage.Load(ctx, certmagic.StorageKeys.SiteCert(s.magic.Issuers[0].IssuerKey(), dnsName))
+	if err != nil {
+		return nil, fmt.Errorf("load the certificate of %s: %w", dnsName, err)
 	}
-	for _, name := range names {
-		data, err := s.magic.Storage.Load(ctx, certmagic.StorageKeys.SiteCert(key, name))
-		if errors.Is(err, fs.ErrNotExist) {
-			continue
-		}
-		if err != nil {
-			return nil, fmt.Errorf("load the certificate of %s: %w", name, err)
-		}
-		block, _ := pem.Decode(data)
-		if block == nil {
-			return nil, fmt.Errorf("the certificate of %s is not PEM", name)
-		}
-		return x509.ParseCertificate(block.Bytes)
+	block, _ := pem.Decode(data)
+	if block == nil {
+		return nil, fmt.Errorf("the certificate of %s is not PEM", dnsName)
 	}
-	return nil, fs.ErrNotExist
+	return x509.ParseCertificate(block.Bytes)
 }
 
-// CheckCertificate connects to a host with TLS and compares the certificate that the host shows
-// with the certificate that intercert has now. The host must be a name that intercert has a
-// certificate for, so the server connects only to hosts that it gave a certificate.
+// CheckCertificate compares the certificate that a host shows with the certificate that
+// intercert has now. Without a machine ID, the server connects to the host. The host must be a
+// name that has its own certificate in storage, so the server connects only to hosts that it
+// gave a certificate. With a machine ID, the machine checks the address in its configuration.
 func (s *AdminService) CheckCertificate(
 	ctx context.Context,
 	req *api.CheckCertificateRequest,
@@ -64,7 +56,9 @@ func (s *AdminService) CheckCertificate(
 		return nil, err
 	}
 	name := strings.ToLower(strings.TrimSpace(req.GetDnsName()))
-	if !validDNSName(name) || strings.HasPrefix(name, "*") {
+	onMachine := req.GetMachineId() != ""
+	// A machine can have a wildcard certificate. The server cannot connect to a wildcard.
+	if !validDNSName(name) || (!onMachine && strings.HasPrefix(name, "*")) {
 		return nil, status.Errorf(codes.InvalidArgument, "%q is not a valid host name", req.GetDnsName())
 	}
 	port := req.GetPort()
@@ -81,65 +75,85 @@ func (s *AdminService) CheckCertificate(
 	if err != nil {
 		return nil, s.unavailable(ctx, err)
 	}
+	if onMachine {
+		return s.checkOnMachine(ctx, req.GetMachineId(), name, tlscheck.Info(stored))
+	}
 	res := &api.CheckCertificateResponse{
 		Address:  net.JoinHostPort(name, strconv.FormatUint(uint64(port), 10)),
-		Expected: certificateInfo(stored),
+		Expected: tlscheck.Info(stored),
 	}
-	// A failed connection is a result of the check, not an error of the call.
-	if p, dialErr := presentedCertificate(ctx, res.GetAddress(), name); dialErr != nil {
+	// A failed connection is a result of the check, not an error of the call. A failed dial
+	// shows a general message, so the result does not tell the internal address or the state of
+	// the port. The log has the full error.
+	remote, leaf, dialErr := tlscheck.Presented(ctx, res.GetAddress(), name)
+	var opErr *net.OpError
+	switch {
+	case errors.As(dialErr, &opErr) && opErr.Op == "dial":
+		s.logger.InfoContext(ctx, "the check cannot connect", "dns_name", name, "error", dialErr)
+		res.Error = "cannot connect to " + res.GetAddress()
+	case dialErr != nil:
 		res.Error = dialErr.Error()
-	} else {
-		res.Address = p.address
-		res.Presented = certificateInfo(p.leaf)
+	default:
+		res.Address = remote
+		res.Presented = tlscheck.Info(leaf)
 		res.Match = res.GetPresented().GetSha256() == res.GetExpected().GetSha256()
 	}
 	return res, nil
 }
 
-type presented struct {
-	address string // The IP address and port of the connection.
-	leaf    *x509.Certificate
-}
-
-// presentedCertificate returns the leaf certificate that the host at address shows for
-// serverName. It does not verify the certificate, because the check compares it with the
-// certificate of intercert. The connection is not the mTLS of intercert, so it does not use
-// identity.TLSConfig.
-func presentedCertificate(ctx context.Context, address, serverName string) (presented, error) {
-	ctx, cancel := context.WithTimeout(ctx, checkTimeout)
-	defer cancel()
-	d := tls.Dialer{Config: &tls.Config{
-		ServerName: serverName,
-		MinVersion: tls.VersionTLS12,
-		//nolint:gosec // The check reads the certificate only and compares its fingerprint.
-		InsecureSkipVerify: true,
-	}}
-	conn, err := d.DialContext(ctx, "tcp", address)
+// checkOnMachine asks the machine to check name through its renewal stream, and waits for the
+// answer.
+func (s *AdminService) checkOnMachine(
+	ctx context.Context,
+	machineID, name string,
+	current *api.CertificateInfo,
+) (*api.CheckCertificateResponse, error) {
+	m, err := store.LookupMachine(ctx, s.db, machineID)
+	if errors.Is(err, store.ErrMachineNotFound) {
+		return nil, status.Errorf(codes.NotFound, "no machine %s", machineID)
+	}
 	if err != nil {
-		return presented{}, fmt.Errorf("connect to %s: %w", address, err)
+		return nil, s.unavailable(ctx, err)
 	}
-	defer conn.Close()
-	tlsConn, _ := conn.(*tls.Conn) // tls.Dialer always returns a *tls.Conn.
-	certs := tlsConn.ConnectionState().PeerCertificates
-	if len(certs) == 0 {
-		return presented{}, fmt.Errorf("%s did not show a certificate", address)
+	if m.State != store.MachineApproved {
+		return nil, status.Errorf(codes.FailedPrecondition, "machine %s is %s, not approved", m.Hostname, m.State)
 	}
-	return presented{address: conn.RemoteAddr().String(), leaf: certs[0]}, nil
-}
-
-// certificateInfo returns the fields of c that an administrator compares.
-func certificateInfo(c *x509.Certificate) *api.CertificateInfo {
-	sum := sha256.Sum256(c.Raw)
-	hex := make([]string, len(sum))
-	for i, b := range sum {
-		hex[i] = fmt.Sprintf("%02X", b)
+	if s.checks == nil {
+		return nil, status.Error(codes.Unimplemented, "the server cannot send check requests")
 	}
-	return &api.CertificateInfo{
-		Serial:    strings.ToUpper(c.SerialNumber.Text(hexBase)),
-		Sha256:    strings.Join(hex, ":"),
-		NotBefore: c.NotBefore.Unix(),
-		NotAfter:  c.NotAfter.Unix(),
-		DnsNames:  c.DNSNames,
-		Issuer:    c.Issuer.CommonName,
+	done, stop, err := s.checks.request(ctx, machineID, name)
+	if err != nil {
+		return nil, s.unavailable(ctx, err)
 	}
+	defer stop()
+	wait, cancel := context.WithTimeout(ctx, machineCheckTimeout)
+	defer cancel()
+	select {
+	case <-done:
+	case <-wait.Done():
+		if ctx.Err() != nil {
+			return nil, status.FromContextError(ctx.Err()).Err()
+		}
+		return nil, status.Errorf(codes.Unavailable,
+			"%s did not answer in %s. Make sure that the client runs and is connected", m.Hostname,
+			machineCheckTimeout)
+	}
+	statuses, err := store.ListStatus(ctx, s.db, machineID)
+	if err != nil {
+		return nil, s.unavailable(ctx, err)
+	}
+	for _, st := range statuses {
+		if st.DNSName != name {
+			continue
+		}
+		res := &api.CheckCertificateResponse{
+			Address: st.CheckAddress, Expected: current, Presented: unmarshalInfo(st.Served), Error: st.CheckError,
+		}
+		if res.GetAddress() == "" && res.GetError() == "" {
+			res.Error = "the configuration of the certificate on the machine has no check address"
+		}
+		res.Match = res.GetPresented() != nil && res.GetPresented().GetSha256() == current.GetSha256()
+		return res, nil
+	}
+	return nil, status.Errorf(codes.Unavailable, "%s answered without a status for %s", m.Hostname, name)
 }

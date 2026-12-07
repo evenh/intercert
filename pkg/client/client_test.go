@@ -110,3 +110,33 @@ func (s *shutdownTestStream) Recv() (*api.OnCertificateRenewalResponse, error) {
 	close(s.stopped)
 	return nil, s.ctx.Err()
 }
+
+// reportTestClient records the status reports.
+type reportTestClient struct {
+	api.CertificateIssuerServiceClient
+
+	reports []*api.ReportStatusRequest
+}
+
+func (c *reportTestClient) ReportStatus(
+	_ context.Context,
+	req *api.ReportStatusRequest,
+	_ ...grpc.CallOption,
+) (*api.ReportStatusResponse, error) {
+	c.reports = append(c.reports, req)
+	return &api.ReportStatusResponse{}, nil
+}
+
+// TestCheckRequest makes sure that a check request from the stream reports the status with
+// the check ID and does not ask for a certificate.
+func TestCheckRequest(t *testing.T) {
+	t.Parallel()
+	d := newTestDelivery(t, &config.ClientConfig{Storage: t.TempDir(), Domains: []string{"example.com"}})
+	client := &reportTestClient{} // IssueCert is not implemented, so a call panics.
+	processCertRequest(t.Context(), certReq{DNSName: "example.com", CheckID: "c1"}, client, d,
+		slog.New(slog.DiscardHandler))
+	if len(client.reports) != 1 || client.reports[0].GetCheckId() != "c1" ||
+		client.reports[0].GetStatuses()[0].GetDnsName() != "example.com" {
+		t.Fatalf("reports = %v, want one report for the check", client.reports)
+	}
+}

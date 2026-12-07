@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -20,6 +21,7 @@ import (
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 	"github.com/evenh/intercert/pkg/client/output"
 	"github.com/evenh/intercert/pkg/config"
+	"github.com/evenh/intercert/pkg/tlscheck"
 )
 
 const (
@@ -31,12 +33,15 @@ const (
 	maxHookOutput = 1024
 )
 
-// certificate is a DNS name of the client with its outputs and hooks.
+// certificate is a DNS name of the client with its outputs, hooks and check address.
 type certificate struct {
 	name    string
 	outputs []output.Output
 	hooks   []config.Hook
-	mu      sync.Mutex // Two workers can get the same name at the same time.
+	check   string // The host:port address of the check. Empty if none.
+
+	mu        sync.Mutex           // Two workers can get the same name at the same time.
+	delivered *api.CertificateInfo // The certificate that the outputs have. Nil before the first delivery.
 }
 
 // delivery writes each certificate to its outputs and runs its hooks.
@@ -84,7 +89,12 @@ func newDelivery(c *config.ClientConfig, m *metrics, logger *slog.Logger) (*deli
 
 // newCertificate makes the outputs of cc and makes sure that its hooks have a command.
 func newCertificate(cc config.Certificate) (*certificate, error) {
-	cert := &certificate{name: strings.ToLower(cc.Name), hooks: cc.Hooks}
+	cert := &certificate{name: strings.ToLower(cc.Name), hooks: cc.Hooks, check: cc.Check}
+	if cc.Check != "" {
+		if _, _, err := net.SplitHostPort(cc.Check); err != nil {
+			return nil, fmt.Errorf("certificate %s: the check address %q is not host:port", cc.Name, cc.Check)
+		}
+	}
 	for i, fields := range cc.Outputs {
 		typ, _ := fields["type"].(string)
 		o, err := output.New(typ, withoutType(fields))
@@ -157,12 +167,37 @@ func (d *delivery) deliver(ctx context.Context, name string, response *api.Issue
 	if err = errors.Join(errs...); err != nil {
 		return fmt.Errorf("write the certificate for %s: %w", cert.name, err)
 	}
+	cert.delivered = tlscheck.Info(b.Leaf())
 	d.metrics.expiry.WithLabelValues(cert.name).Set(float64(b.Leaf().NotAfter.Unix()))
 	if err = d.runHooks(ctx, cert, serial, env); err != nil {
 		return err
 	}
 	d.metrics.lastSuccess.SetToCurrentTime()
 	return nil
+}
+
+// status returns the state of the certificate for name. If the certificate has a check address,
+// status connects to it and adds the certificate that the address shows.
+func (d *delivery) status(ctx context.Context, name string) *api.CertificateStatus {
+	st := &api.CertificateStatus{DnsName: name}
+	cert, ok := d.certs[strings.ToLower(name)]
+	if !ok {
+		st.CheckError = "the client has no configuration for " + name
+		return st
+	}
+	cert.mu.Lock()
+	st.Delivered = cert.delivered
+	cert.mu.Unlock()
+	if cert.check == "" {
+		return st
+	}
+	st.CheckAddress = cert.check
+	if _, leaf, err := tlscheck.Presented(ctx, cert.check, tlscheck.ServerName(cert.name)); err != nil {
+		st.CheckError = err.Error()
+	} else {
+		st.Served = tlscheck.Info(leaf)
+	}
+	return st
 }
 
 // runHooks runs the hooks of cert in order, if they did not succeed for serial before. It stops

@@ -191,19 +191,41 @@ func templateFuncs() template.FuncMap {
 			}
 			return n
 		},
-		// badge gives the Bootstrap classes for a state: green allowed, amber pending, red refused.
+		"certState": certState,
+		// badge gives the Bootstrap classes for a state: green good, amber waiting, red bad.
 		"badge": func(state string) string {
 			switch state {
-			case "approved", "allowed":
+			case "approved", "allowed", "current", "delivered":
 				return "bg-success-subtle text-success-emphasis border-success-subtle"
-			case "pending":
+			case "pending", "check failed":
 				return "bg-warning-subtle text-warning-emphasis border-warning-subtle"
-			case "denied", "revoked":
+			case "denied", "revoked", stateOutdated:
 				return "bg-danger-subtle text-danger-emphasis border-danger-subtle"
 			}
 			return "bg-secondary-subtle text-secondary-emphasis border-secondary-subtle"
 		},
 	}
+}
+
+const stateOutdated = "outdated"
+
+// certState returns the state of a certificate on a machine. The certificate that the check
+// address shows is the best evidence. Without a check, the delivered certificate is the evidence.
+func certState(s *api.CertificateStatus) string {
+	current := s.GetCurrent().GetSha256()
+	switch {
+	case current == "":
+		return "unknown"
+	case s.GetServed() != nil && s.GetServed().GetSha256() == current:
+		return "current"
+	case s.GetServed() != nil:
+		return stateOutdated
+	case s.GetCheckError() != "":
+		return "check failed"
+	case s.GetDelivered().GetSha256() == current:
+		return "delivered"
+	}
+	return stateOutdated
 }
 
 // parsePages returns one template for each page, with the layout.
@@ -246,6 +268,7 @@ func (u *ui) register(mux *http.ServeMux) {
 	page("POST /machines/{id}/{action}", u.decide)
 	page("GET /audit", u.auditPage)
 	page("GET /check", u.check)
+	page("POST /check", u.check)
 }
 
 // withSession calls h with the principal of the session. Without a session, a GET goes to the
@@ -576,21 +599,49 @@ func (u *ui) auditPage(w http.ResponseWriter, r *http.Request, p principal) {
 func (u *ui) check(w http.ResponseWriter, r *http.Request, p principal) {
 	ctx := r.Context()
 	data := struct {
-		Name, Port, Error string
-		Result            *api.CheckCertificateResponse
-	}{Name: r.URL.Query().Get("dns_name"), Port: cmp.Or(r.URL.Query().Get("port"), strconv.Itoa(defaultPort))}
+		Name, Port, MachineID, Hostname, Error string
+		Result                                 *api.CheckCertificateResponse
+	}{
+		Name: r.FormValue("dns_name"), Port: cmp.Or(r.FormValue("port"), strconv.Itoa(defaultPort)),
+		MachineID: r.FormValue("machine_id"),
+	}
+	if data.MachineID != "" {
+		if m, err := u.admin.GetMachine(ctx, &api.GetMachineRequest{MachineId: data.MachineID}); err == nil {
+			data.Hostname = m.GetHostname()
+		}
+	}
 	code := http.StatusOK
-	if data.Name != "" {
+	// A GET only fills the form. The check runs on a POST, which the cross-origin protection
+	// covers, so another site cannot make the server connect to a host.
+	if r.Method == http.MethodPost && data.Name != "" {
 		port, err := strconv.ParseUint(data.Port, 10, 16)
 		if err != nil {
 			err = status.Errorf(codes.InvalidArgument, "%q is not a valid port", data.Port)
 		} else {
 			data.Result, err = u.admin.CheckCertificate(ctx, &api.CheckCertificateRequest{
-				DnsName: data.Name, Port: uint32(port),
+				DnsName: data.Name, Port: uint32(port), MachineId: data.MachineID,
 			})
 		}
-		u.audit.logger.InfoContext(ctx, "web check", "event", "ui", methodKey, "check", "ip", clientIP(r),
-			"actor", p.actor(), "dns_name", data.Name, "port", data.Port, "code", status.Code(err).String())
+		u.audit.logger.InfoContext(
+			ctx,
+			"web check",
+			"event",
+			"ui",
+			methodKey,
+			"check",
+			"ip",
+			clientIP(r),
+			"actor",
+			p.actor(),
+			"dns_name",
+			data.Name,
+			"port",
+			data.Port,
+			"machine_id",
+			data.MachineID,
+			"code",
+			status.Code(err).String(),
+		)
 		if err != nil {
 			code, data.Error = httpStatus(err), status.Convert(err).Message()
 		}

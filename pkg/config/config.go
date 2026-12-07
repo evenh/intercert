@@ -132,6 +132,10 @@ type Certificate struct {
 	Name    string           `mapstructure:"name"`
 	Outputs []map[string]any `mapstructure:"outputs"` // Each has a "type" field.
 	Hooks   []Hook           `mapstructure:"hooks"`
+	// Check is the host:port address that the client connects to after each delivery, for
+	// example 127.0.0.1:443. The client reports the certificate that the address shows. If it
+	// is empty, the client does no check.
+	Check string `mapstructure:"check"`
 }
 
 // Hook is a command that the client runs after a certificate changes. The client runs it

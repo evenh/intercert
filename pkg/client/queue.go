@@ -13,6 +13,7 @@ import (
 
 const (
 	maxAttempts     = 5
+	reportTimeout   = time.Minute
 	issuanceTimeout = 15 * time.Minute
 	issueRetryDelay = time.Second
 )
@@ -20,6 +21,7 @@ const (
 type certReq struct {
 	DNSName string
 	Renewal bool
+	CheckID string // If set, the job only checks the certificate and reports it.
 }
 
 func runCertWorker(
@@ -49,6 +51,10 @@ func processCertRequest(
 	d *delivery,
 	log *slog.Logger,
 ) {
+	if job.CheckID != "" {
+		reportStatus(ctx, client, d, job.DNSName, job.CheckID, log)
+		return
+	}
 	request := &api.IssueCertRequest{DnsName: job.DNSName}
 	delay := issueRetryDelay
 	for attempt := 1; attempt <= maxAttempts && ctx.Err() == nil; attempt++ {
@@ -60,6 +66,7 @@ func processCertRequest(
 			if deliverErr := d.deliver(ctx, job.DNSName, response); deliverErr != nil {
 				log.WarnContext(ctx, "cannot deliver the certificate", "error", deliverErr)
 			}
+			reportStatus(ctx, client, d, job.DNSName, "", log)
 			return
 		}
 		if ctx.Err() != nil {
@@ -95,5 +102,31 @@ func processCertRequest(
 			return
 		}
 		delay *= 2
+	}
+}
+
+// reportStatus checks the certificate for name and reports its state to the server. checkID is
+// the ID of the check request, or empty after a delivery.
+func reportStatus(
+	ctx context.Context,
+	client api.CertificateIssuerServiceClient,
+	d *delivery,
+	name, checkID string,
+	log *slog.Logger,
+) {
+	st := d.status(ctx, name)
+	ctx, cancel := context.WithTimeout(ctx, reportTimeout)
+	defer cancel()
+	_, err := client.ReportStatus(ctx, &api.ReportStatusRequest{
+		Statuses: []*api.CertificateStatus{st}, CheckId: checkID,
+	})
+	switch {
+	case status.Code(err) == codes.Unimplemented:
+		log.DebugContext(ctx, "the server does not take status reports")
+	case err != nil:
+		log.WarnContext(ctx, "cannot report the status of the certificate", "error", err)
+	case st.GetCheckError() != "":
+		log.WarnContext(ctx, "the check of the certificate failed", "address", st.GetCheckAddress(),
+			"error", st.GetCheckError())
 	}
 }

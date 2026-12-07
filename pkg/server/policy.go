@@ -108,6 +108,22 @@ func (p *policy) authorize(ctx context.Context, m store.Machine, dnsName, ip str
 	return store.RequestName(ctx, p.db, m.ID, dnsName, maxPendingNames)
 }
 
+// allowed reports whether the machine m that calls from ip can have dnsName now. Unlike
+// authorize, it records no pending name.
+func (p *policy) allowed(ctx context.Context, m store.Machine, dnsName, ip string) (bool, error) {
+	dnsName = strings.ToLower(dnsName)
+	addr, _ := netip.ParseAddr(ip)
+	switch p.decide(subject{dnsName: dnsName, hostname: m.Hostname, ip: addr, key: m.EnrollmentKey}) {
+	case config.ActionAllow:
+		return true, nil
+	case config.ActionDeny:
+		return false, nil
+	case config.ActionManual:
+	}
+	state, err := store.NameStateOf(ctx, p.db, m.ID, dnsName)
+	return state == store.NameAllowed, err
+}
+
 // matchesCaller reports whether the fields of r that are not about the DNS name match s.
 func matchesCaller(r config.Rule, s subject) bool {
 	return matchAny(r.Hostnames, func(g string) bool { return glob(g, s.hostname) }) &&

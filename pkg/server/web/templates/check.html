@@ -1,15 +1,17 @@
 {{define "content"}}
 <h1 class="h4 mb-3">Check a certificate</h1>
-<p class="text-secondary">The server connects to the host with TLS and compares the certificate that the host shows with the certificate that intercert has now.</p>
-<form method="get" action="/check" class="panel p-3 mb-4 row g-2 align-items-end mx-0">
-  <div class="col-sm-7"><label for="dns_name" class="form-label">Host name</label><input id="dns_name" name="dns_name" class="form-control form-control-sm mono" value="{{.Data.Name}}" placeholder="web1.example.com" required></div>
-  <div class="col-sm-3"><label for="port" class="form-label">Port</label><input id="port" name="port" type="number" min="1" max="65535" class="form-control form-control-sm mono" value="{{.Data.Port}}"></div>
+{{with .Data.MachineID}}<p class="text-secondary">The machine <a href="/machines/{{.}}">{{or $.Data.Hostname (short .)}}</a> connects to the check address in its configuration and reports the certificate that it gets. intercert compares it with the certificate that it has now. <a href="/check">Check from the server</a></p>
+{{else}}<p class="text-secondary">The server connects to the host with TLS and compares the certificate that the host shows with the certificate that intercert has now. If the server cannot reach the host, check from the page of the machine.</p>{{end}}
+<form method="post" action="/check" class="panel p-3 mb-4 row g-2 align-items-end mx-0">
+  <div class="col-sm-7"><label for="dns_name" class="form-label">{{if .Data.MachineID}}DNS name{{else}}Host name{{end}}</label><input id="dns_name" name="dns_name" class="form-control form-control-sm mono" value="{{.Data.Name}}" placeholder="web1.example.com" required></div>
+  {{if .Data.MachineID}}<input type="hidden" name="machine_id" value="{{.Data.MachineID}}"><div class="col-sm-3"></div>
+  {{else}}<div class="col-sm-3"><label for="port" class="form-label">Port</label><input id="port" name="port" type="number" min="1" max="65535" class="form-control form-control-sm mono" value="{{.Data.Port}}"></div>{{end}}
   <div class="col-sm-2"><button class="btn btn-sm btn-primary w-100">Check</button></div>
 </form>
 {{with .Data.Error}}<div class="alert alert-danger py-2">{{.}}</div>{{end}}
 {{with .Data.Result}}
 {{if .GetMatch}}<div class="alert alert-success py-2">{{.GetAddress}} shows the certificate that intercert has now.</div>
-{{else if .GetError}}<div class="alert alert-warning py-2">The server did not get a certificate: <span class="mono">{{.GetError}}</span></div>
+{{else if .GetError}}<div class="alert alert-warning py-2">The check did not get a certificate: <span class="mono">{{.GetError}}</span></div>
 {{else}}<div class="alert alert-danger py-2">{{.GetAddress}} shows another certificate. If its serial is older, the machine did not install the renewal.</div>{{end}}
 <div class="panel">
   <table class="table align-middle">

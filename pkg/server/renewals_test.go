@@ -9,7 +9,9 @@ import (
 	"testing/synctest"
 	"time"
 
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 	"github.com/evenh/intercert/pkg/store"
@@ -74,7 +76,7 @@ func TestRenewalsReachAllMatchingSubscribers(t *testing.T) {
 func TestRenewalPublisherDoesNotWaitForSlowSubscriber(t *testing.T) {
 	t.Parallel()
 	s := &renewalSubscriptions{}
-	_, stop := s.subscribe([]string{"example.com"})
+	_, stop := s.subscribe("m1", []string{"example.com"})
 	defer stop()
 	for range 2 {
 		if err := s.publish(
@@ -116,13 +118,14 @@ func TestRenewalsReachAllReplicas(t *testing.T) {
 	})
 	replica := func() *renewalSubscriptions {
 		r := &renewalSubscriptions{notify: func(ctx context.Context, name string) error {
-			return store.NotifyRenewed(ctx, db, name)
+			return store.Notify(ctx, db, store.ChannelRenewed, name)
 		}}
-		wg.Go(func() { store.ListenRenewed(ctx, db, slog.New(slog.DiscardHandler), r.deliver) })
+		c := &machineChecks{streams: r}
+		wg.Go(func() { store.Listen(ctx, db, slog.New(slog.DiscardHandler), c.handle) })
 		return r
 	}
 	a, b := replica(), replica()
-	events, stop := b.subscribe([]string{"web.example.com"})
+	events, stop := b.subscribe("m1", []string{"web.example.com"})
 	defer stop()
 
 	// A notification before LISTEN is active is lost, so publish until the event arrives.
@@ -135,9 +138,9 @@ func TestRenewalsReachAllReplicas(t *testing.T) {
 				t.Fatal(err)
 			}
 			select {
-			case name := <-events:
-				if name != "web.example.com" {
-					t.Fatalf("%s: event for %q", what, name)
+			case event := <-events:
+				if event.GetDnsName() != "web.example.com" {
+					t.Fatalf("%s: event for %q", what, event.GetDnsName())
 				}
 				return
 			case <-time.After(100 * time.Millisecond):
@@ -148,11 +151,41 @@ func TestRenewalsReachAllReplicas(t *testing.T) {
 	}
 	expectEvent("first event")
 
-	// Close the listener connections of this test database. The listeners connect again.
+	// Close the listener connections of this test. The listeners connect again. Other tests use
+	// the same database, so the application name selects the connections of this test.
 	if _, err := db.ExecContext(ctx, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity
-		WHERE query = 'LISTEN certmagic_renewed' AND datname = current_database()
+		WHERE query LIKE 'LISTEN %' AND application_name = current_setting('application_name')
 		AND pid <> pg_backend_pid()`); err != nil {
 		t.Fatal(err)
 	}
 	expectEvent("event after reconnect")
+}
+
+// TestRenewalStreamLimits makes sure that a machine cannot open a stream with too many or
+// invalid names, or too many streams.
+func TestRenewalStreamLimits(t *testing.T) {
+	t.Parallel()
+	s := &IssuerService{renewals: &renewalSubscriptions{}, logger: slog.New(slog.DiscardHandler), policy: allowAll()}
+	ctx := withMachine(t.Context(), store.Machine{ID: "m1"})
+	for range maxRenewalStreams {
+		_, stop := s.renewals.subscribe("m1", []string{"example.com"})
+		defer stop()
+	}
+	tests := []struct {
+		name  string
+		ctx   context.Context
+		names []string
+		code  codes.Code
+	}{
+		{"too many names", ctx, make([]string, maxEnrollNames+1), codes.InvalidArgument},
+		{"invalid name", ctx, []string{"a b"}, codes.InvalidArgument},
+		{"too many streams", ctx, []string{"example.com"}, codes.ResourceExhausted},
+	}
+	for _, tt := range tests {
+		err := s.OnCertificateRenewal(&api.OnCertificateRenewalRequest{DnsNames: tt.names},
+			&testRenewalServer{ctx: tt.ctx})
+		if status.Code(err) != tt.code {
+			t.Errorf("%s: OnCertificateRenewal = %v, want %v", tt.name, err, tt.code)
+		}
+	}
 }

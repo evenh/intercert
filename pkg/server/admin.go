@@ -12,6 +12,7 @@ import (
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 	"github.com/evenh/intercert/pkg/store"
+	"github.com/evenh/intercert/pkg/tlscheck"
 )
 
 const (
@@ -29,17 +30,20 @@ type AdminService struct {
 	// certificate returns the leaf certificate that intercert has now for a DNS name, or
 	// fs.ErrNotExist.
 	certificate func(ctx context.Context, dnsName string) (*x509.Certificate, error)
+	checks      *machineChecks // Nil if the server cannot send check requests to machines.
 	logger      *slog.Logger
 }
 
 // NewAdminService returns an AdminService on db. certificate returns the certificate that
-// intercert has now for a DNS name, or [fs.ErrNotExist].
+// intercert has now for a DNS name, or [fs.ErrNotExist]. checks sends check requests to the
+// machines.
 func NewAdminService(
 	db *sql.DB,
 	certificate func(ctx context.Context, dnsName string) (*x509.Certificate, error),
+	checks *machineChecks,
 	logger *slog.Logger,
 ) *AdminService {
-	return &AdminService{db: db, certificate: certificate, logger: logger}
+	return &AdminService{db: db, certificate: certificate, checks: checks, logger: logger}
 }
 
 // require returns the principal of the call if it has at least role r.
@@ -209,7 +213,21 @@ func (s *AdminService) machine(ctx context.Context, id string) (*api.Machine, er
 	if err != nil {
 		return nil, s.unavailable(ctx, err)
 	}
-	return toAPIMachine(m, names), nil
+	out := toAPIMachine(m, names)
+	statuses, err := store.ListStatus(ctx, s.db, id)
+	if err != nil {
+		return nil, s.unavailable(ctx, err)
+	}
+	for _, st := range statuses {
+		a := toAPIStatus(st)
+		if s.certificate != nil {
+			if c, certErr := s.certificate(ctx, st.DNSName); certErr == nil {
+				a.Current = tlscheck.Info(c)
+			}
+		}
+		out.Certificates = append(out.Certificates, a)
+	}
+	return out, nil
 }
 
 func (s *AdminService) unavailable(ctx context.Context, err error) error {

@@ -180,4 +180,10 @@ func TestRequestNameLimit(t *testing.T) {
 	if _, err := RequestName(ctx, db, "other", "c.example.com", 2); err != nil {
 		t.Fatalf("the limit applies to each machine: %v", err)
 	}
+	if state, err := NameStateOf(ctx, db, "m", "a.example.com"); err != nil || state != NamePending {
+		t.Errorf("NameStateOf(known) = %s, %v, want pending", state, err)
+	}
+	if state, err := NameStateOf(ctx, db, "m", "c.example.com"); err != nil || state != "" {
+		t.Errorf("NameStateOf(unknown) = %s, %v, want no state", state, err)
+	}
 }

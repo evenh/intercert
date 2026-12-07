@@ -57,14 +57,20 @@ func Run(ctx context.Context, config *config.ServerConfig, userAgent string, log
 	defer wg.Wait()
 	ctx, cancel := context.WithCancel(ctx) // Stops the goroutines in wg when Run returns.
 	defer cancel()
-	// Each replica listens for the renewals of all replicas and sends them to its own streams.
+	// Each replica listens for the renewals and check requests of all replicas and sends them to
+	// its own streams.
 	wg.Go(func() {
-		store.ListenRenewed(ctx, db, logger.With("component", "renewals"), issuerService.renewals.deliver)
+		store.Listen(ctx, db, logger.With("component", "notifications"), issuerService.checks.handle)
 	})
 	auth := newAuthenticator(func(ctx context.Context, id, ip string) (store.Machine, error) {
 		return store.SeenMachine(ctx, db, id, ip)
 	}, logger.With("component", "auth"))
-	admin := NewAdminService(db, issuerService.storedCertificate, logger.With("component", "admin"))
+	admin := NewAdminService(
+		db,
+		issuerService.storedCertificate,
+		issuerService.checks,
+		logger.With("component", "admin"),
+	)
 	audit := newAuditLog(logger.With("component", "audit"))
 	web, err := newWeb(ctx, config.OIDC, auth, admin, storage, audit, logger)
 	if err != nil {

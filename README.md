@@ -216,6 +216,7 @@ client:
           store: My
       hooks:
         - command: ["powershell.exe", "-NoProfile", "-File", 'C:\intercert\bind-iis.ps1']
+      check: 127.0.0.1:443          # Optional. See "Certificate status" below.
 ```
 
 The client writes each file to a temporary file and renames it. An unknown type or field stops
@@ -234,6 +235,31 @@ hooks. It runs them again on the next reconcile, also after a restart, until the
 for the certificate. If an output fails, the hooks do not run. Hooks come only from the local
 configuration file, never from the server. [docs/hooks/bind-iis.ps1](docs/hooks/bind-iis.ps1)
 binds the certificate to an IIS site.
+
+### Certificate status
+
+After each delivery, the client reports the state of the certificate to the server. The hourly
+reconcile delivers each name, so a report comes at least once each hour. A report has:
+
+- The serial and the SHA-256 fingerprint of the certificate that the outputs have.
+- If the certificate has a `check` address: the certificate that the address shows. The client
+  connects with TLS and sends the name of the certificate (no name for a wildcard). The
+  hooks run before the check, so the check sees the result of the hooks.
+
+The page of a machine in the web UI shows the reports with a state:
+
+| State | Meaning |
+|---|---|
+| `current` | The check address shows the certificate that intercert has now. |
+| `delivered` | The outputs have the current certificate. The certificate has no check address. |
+| `outdated` | The check address or the outputs have another certificate. |
+| `check failed` | The client did not get a certificate from the check address. |
+| `unknown` | intercert has no certificate for the name now. |
+
+**Check now** sends a check request to the machine through its renewal stream. The request goes
+to the replica that has the stream through Postgres `NOTIFY`. The machine answers in not more
+than 15 seconds, or the check fails. The machine connects only to the `check` address in its
+own configuration, never to an address from the server.
 
 ### Windows service
 
@@ -367,7 +393,8 @@ intercert admin deny <machine ID> other.example.com       # deny only the name
 intercert admin deny <machine ID>                         # deny the machine
 intercert admin revoke <machine ID>                       # revoke the machine
 intercert admin audit                                     # the newest decisions
-intercert admin check web.example.com [port]              # compare the certificate of the host
+intercert admin check web.example.com [port]              # the server checks the host
+intercert admin check web.example.com --machine <ID>      # the machine checks its check address
 ```
 
 A decision applies to all replicas in not more than 30 seconds. Each decision goes to the
@@ -406,9 +433,13 @@ serial, the SHA-256 fingerprint and the validity of both certificates.
 
 - The fingerprint has the format of `openssl x509 -noout -fingerprint -sha256`.
 - If the host shows an older serial, the machine did not install the renewal.
-- The server connects only to a name that has a certificate in storage, or to a name under a
-  wildcard in storage. The server must be able to reach the host.
-- If the host shows another certificate, or the server cannot connect, the CLI command fails.
+- The server connects only to a name that has its own certificate in storage. A wildcard in
+  storage does not let the server connect to the names under it. Use `--machine` for those.
+- If the server cannot connect, the result shows only "cannot connect to" and the address. The
+  log of the server has the full error.
+- If the server cannot reach the host, use the machine (Check now on the page of the machine, or
+  `--machine`). See "Certificate status".
+- If the host shows another certificate, or the check cannot connect, the CLI command fails.
 
 **Break-glass.** If the OIDC provider is not available, change the state in the database:
 

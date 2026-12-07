@@ -18,6 +18,29 @@
     <dt class="col-sm-3 mb-0">Enrolled</dt><dd class="col-sm-9 mb-0">{{when $m.GetCreated}}</dd>
   </dl>
 </div>
+<h2 class="h6 text-secondary text-uppercase mb-2">Certificates on the machine</h2>
+<div class="panel mb-4">
+{{if $m.GetCertificates}}
+  <table class="table align-middle">
+    <thead><tr><th>DNS name</th><th>State</th><th>Delivered serial</th><th>Served serial</th><th>Check address</th><th>Reported</th><th></th></tr></thead>
+    <tbody>
+    {{range $m.GetCertificates}}{{$current := .GetCurrent.GetSha256}}
+      <tr>
+        <td class="mono">{{.GetDnsName}}</td>
+        <td>{{template "state" (certState .)}}</td>
+        <td class="mono">{{with .GetDelivered}}<span title="{{.GetSha256}}">{{short .GetSerial}}</span>{{else}}<span class="text-secondary">none</span>{{end}}</td>
+        <td class="mono">{{with .GetServed}}<span title="{{.GetSha256}}"{{if ne .GetSha256 $current}} class="text-danger"{{end}}>{{short .GetSerial}}</span>{{else}}<span class="text-secondary">none</span>{{end}}</td>
+        <td class="mono">{{or .GetCheckAddress "none"}}{{with .GetCheckError}}<div class="small text-warning-emphasis text-break">{{.}}</div>{{end}}</td>
+        <td class="text-secondary text-nowrap">{{when .GetReported}}</td>
+        <td class="text-end"><form method="post" action="/check" class="d-inline"><input type="hidden" name="dns_name" value="{{.GetDnsName}}"><input type="hidden" name="machine_id" value="{{$m.GetId}}"><button class="btn btn-sm btn-outline-secondary text-nowrap">Check now</button></form></td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+{{else}}
+  <p class="empty mb-0">The machine did not report a certificate. A client reports after each delivery.</p>
+{{end}}
+</div>
 <h2 class="h6 text-secondary text-uppercase mb-2">DNS names for a decision</h2>
 <div class="panel">
 {{if $m.GetNames}}
