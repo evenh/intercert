@@ -20,6 +20,7 @@ test:
 
 lint:
 	golangci-lint run ./...
+	buf lint
 
 clean:
 	rm -rf ./dist
