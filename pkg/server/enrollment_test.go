@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto"
 	"crypto/ecdsa"
@@ -10,8 +11,11 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"database/sql"
+	"encoding/json"
 	"log/slog"
 	"net"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -214,7 +218,8 @@ func TestEnrollOverTLS(t *testing.T) {
 		return store.SeenMachine(ctx, db, id, ip)
 	}, logger)
 	getCert := func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &serverCert, nil }
-	s := newGRPCServer(serverTLSConfig(getCert, ca), auth,
+	var auditJSON syncBuffer
+	s := newGRPCServer(serverTLSConfig(getCert, ca), newAuditLog(slog.New(slog.NewJSONHandler(&auditJSON, nil))), auth,
 		&IssuerService{renewals: &renewalSubscriptions{}, logger: logger, policy: testPolicy(db)},
 		NewEnrollmentService(db, ca, testPolicy(db), time.Hour, logger))
 	var lc net.ListenConfig
@@ -255,6 +260,23 @@ func TestEnrollOverTLS(t *testing.T) {
 	if _, err = api.NewEnrollmentServiceClient(conn).
 		RenewIdentity(t.Context(), &api.RenewIdentityRequest{}); err != nil {
 		t.Fatalf("RenewIdentity: %v", err)
+	}
+
+	// The audit log has one event for each call. Ping has none.
+	var events []map[string]any
+	for line := range strings.Lines(auditJSON.String()) {
+		var e map[string]any
+		if err = json.Unmarshal([]byte(line), &e); err != nil {
+			t.Fatal(err)
+		}
+		events = append(events, e)
+	}
+	if len(events) != 2 ||
+		events[0]["method"] != "Enroll" || events[0]["machine_id"] != res.GetMachineId() ||
+		events[0]["hostname"] != "web1" || events[0]["state"] != "ENROLLMENT_STATE_APPROVED" ||
+		events[1]["method"] != "RenewIdentity" || events[1]["machine_id"] != res.GetMachineId() ||
+		events[1]["code"] != "OK" || events[1]["log_type"] != "audit" || events[1]["ip"] != "127.0.0.1" {
+		t.Fatalf("audit events = %v", events)
 	}
 
 	// The database knows the hostname, the address and the time of the last call.
@@ -300,6 +322,24 @@ func TestEnrollAppliesPolicy(t *testing.T) {
 	if err != nil || m.EnrollmentKey != "ansible" {
 		t.Fatalf("machine = %+v, %v, want the enrollment key ansible", m, err)
 	}
+}
+
+// syncBuffer is a [bytes.Buffer] that many goroutines can write.
+type syncBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *syncBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *syncBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }
 
 // TestEnrollPendingLimit makes sure that a new machine cannot enroll when too many machines are

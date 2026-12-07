@@ -79,6 +79,31 @@ The server accepts calls only from approved machines. A revoke takes effect on a
 The client trusts the system roots. If the server certificate comes from a private CA, set
 `--server-ca-file` on the client.
 
+The client logs the certificate of the server at each TLS handshake: the subject, the issuer
+and the SHA-256 fingerprint. After each enrollment or renewal, it logs the subject and the key
+ID of the identity CA. Thus the logs of the machine show who controls the server.
+
+### Audit log
+
+The server writes one audit event for each call from a machine, also for a refused call. Health
+checks and `Ping` get no event. A stream gets one event when it starts and one when it ends.
+Each event is a log line with these fields:
+
+| Field | Value |
+|---|---|
+| `log_type` | Always `audit`. Use it to select the events in a log collector, for example Alloy. |
+| `event` | `call`, `stream_start` or `stream_end`. |
+| `method` | The gRPC method, for example `IssueCert`. |
+| `ip` | The address of the machine. |
+| `code` | The gRPC status code, for example `OK` or `PermissionDenied`. |
+| `machine_id` | The machine ID, if known. |
+| `hostname`, `dns_name`, `dns_names` | The fields of the request, if the request has them. |
+| `state` | The enrollment state of the response, if it has one. |
+| `error` | The status message, if the call failed. |
+| `duration` | The time of the call. |
+
+The events contain no keys, CSRs or certificates.
+
 ## Enroll a machine
 
 Each machine has its own ECDSA P-384 key in `<storage>/identity/key.pem`. The key never leaves

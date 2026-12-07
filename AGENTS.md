@@ -21,7 +21,7 @@ TLS-ALPN-01 challenges.
 | `main.go`, `cmd/` | Cobra commands: `serve`, `client`, `client enroll`, `keygen`, `admin`, `version`. Viper reads the configuration from `~/.intercert/config.yaml`. |
 | `proto/api/v1alpha1/api.proto` | API definition. Run `make proto` after a change (`buf` is necessary). |
 | `pkg/api/v1alpha1/` | Generated code. Do not edit it by hand. |
-| `pkg/server/` | Issuer service (CertMagic), policy (domain allowlist, rules, defaults), enrollment service, distribution of renewal events, the auth interceptor, the server certificate sources. |
+| `pkg/server/` | Issuer service (CertMagic), policy (domain allowlist, rules, defaults), enrollment service, distribution of renewal events, the audit and auth interceptors, the server certificate sources. |
 | `pkg/identity/` | Identity CA, `MachineID` (SHA-256 of the SPKI), enrollment keys and `TLSConfig`, which the server and the client share. |
 | `pkg/store/storetest/` | `OpenDB(t)`: a migrated test database in its own schema, for tests outside `pkg/store`. |
 | `pkg/client/` | Client run loop, worker queue, renewal stream, reconcile, certificate storage. |
@@ -162,6 +162,9 @@ The gRPC transport uses TLS 1.3 and client certificates. The policy decides each
   `isPublic` in `pkg/server/auth.go` and give the reason. Today only the health service,
   `Enroll` and `GetEnrollment` are public.
 - Do not log enrollment keys. Log the key name only.
+- The audit interceptor in `pkg/server/audit.go` writes an event for each new method
+  automatically. If a request or response has a new field that an auditor needs, add it in
+  `record`. Do not add keys, CSRs, certificates or tokens to an audit event.
 - Use `identity.TLSConfig()` for each new TLS listener or client.
 - Each path that gives a certificate or a renewal event to a machine must call
   `policy.authorize`. A policy decision is `FailedPrecondition` (pending) or `PermissionDenied`.

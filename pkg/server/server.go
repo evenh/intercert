@@ -76,7 +76,8 @@ func Run(ctx context.Context, config *config.ServerConfig, userAgent string, log
 	}, logger.With("component", "auth"))
 	enrollment := NewEnrollmentService(db, ca, issuerService.policy, config.IdentityLifetime,
 		logger.With("component", "enrollment"))
-	s := newGRPCServer(serverTLSConfig(getCertificate, ca), auth, issuerService, enrollment)
+	s := newGRPCServer(serverTLSConfig(getCertificate, ca), newAuditLog(logger.With("component", "audit")), auth,
+		issuerService, enrollment)
 	logger.InfoContext(ctx, "listening", "port", config.Port)
 	return serve(ctx, s, ln, shutdownTimeout)
 }
@@ -133,18 +134,20 @@ func serverTLSConfig(
 	return c
 }
 
-// newGRPCServer returns a gRPC server with TLS, authentication, the issuer and enrollment APIs
-// and the health service. Reflection stays off.
+// newGRPCServer returns a gRPC server with TLS, an audit log, authentication, the issuer and
+// enrollment APIs and the health service. Reflection stays off.
 func newGRPCServer(
 	tlsConfig *tls.Config,
+	audit *auditLog,
 	auth *authenticator,
 	issuer api.CertificateIssuerServiceServer,
 	enrollment api.EnrollmentServiceServer,
 ) *grpc.Server {
 	s := grpc.NewServer(
 		grpc.Creds(credentials.NewTLS(tlsConfig)),
-		grpc.ChainUnaryInterceptor(auth.unary),
-		grpc.ChainStreamInterceptor(auth.stream),
+		// The audit log comes first, so it also records the calls that the authenticator refuses.
+		grpc.ChainUnaryInterceptor(audit.unary, auth.unary),
+		grpc.ChainStreamInterceptor(audit.stream, auth.stream),
 	)
 	api.RegisterCertificateIssuerServiceServer(s, issuer)
 	api.RegisterEnrollmentServiceServer(s, enrollment)
