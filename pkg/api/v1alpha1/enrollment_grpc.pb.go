@@ -32,7 +32,7 @@ const (
 // client certificate.
 type EnrollmentServiceClient interface {
 	Enroll(ctx context.Context, in *EnrollRequest, opts ...grpc.CallOption) (*EnrollResponse, error)
-	GetEnrollment(ctx context.Context, in *GetEnrollmentRequest, opts ...grpc.CallOption) (*EnrollResponse, error)
+	GetEnrollment(ctx context.Context, in *GetEnrollmentRequest, opts ...grpc.CallOption) (*GetEnrollmentResponse, error)
 	RenewIdentity(ctx context.Context, in *RenewIdentityRequest, opts ...grpc.CallOption) (*RenewIdentityResponse, error)
 }
 
@@ -54,9 +54,9 @@ func (c *enrollmentServiceClient) Enroll(ctx context.Context, in *EnrollRequest,
 	return out, nil
 }
 
-func (c *enrollmentServiceClient) GetEnrollment(ctx context.Context, in *GetEnrollmentRequest, opts ...grpc.CallOption) (*EnrollResponse, error) {
+func (c *enrollmentServiceClient) GetEnrollment(ctx context.Context, in *GetEnrollmentRequest, opts ...grpc.CallOption) (*GetEnrollmentResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(EnrollResponse)
+	out := new(GetEnrollmentResponse)
 	err := c.cc.Invoke(ctx, EnrollmentService_GetEnrollment_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
@@ -82,7 +82,7 @@ func (c *enrollmentServiceClient) RenewIdentity(ctx context.Context, in *RenewId
 // client certificate.
 type EnrollmentServiceServer interface {
 	Enroll(context.Context, *EnrollRequest) (*EnrollResponse, error)
-	GetEnrollment(context.Context, *GetEnrollmentRequest) (*EnrollResponse, error)
+	GetEnrollment(context.Context, *GetEnrollmentRequest) (*GetEnrollmentResponse, error)
 	RenewIdentity(context.Context, *RenewIdentityRequest) (*RenewIdentityResponse, error)
 	mustEmbedUnimplementedEnrollmentServiceServer()
 }
@@ -97,7 +97,7 @@ type UnimplementedEnrollmentServiceServer struct{}
 func (UnimplementedEnrollmentServiceServer) Enroll(context.Context, *EnrollRequest) (*EnrollResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method Enroll not implemented")
 }
-func (UnimplementedEnrollmentServiceServer) GetEnrollment(context.Context, *GetEnrollmentRequest) (*EnrollResponse, error) {
+func (UnimplementedEnrollmentServiceServer) GetEnrollment(context.Context, *GetEnrollmentRequest) (*GetEnrollmentResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetEnrollment not implemented")
 }
 func (UnimplementedEnrollmentServiceServer) RenewIdentity(context.Context, *RenewIdentityRequest) (*RenewIdentityResponse, error) {

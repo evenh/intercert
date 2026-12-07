@@ -34,7 +34,7 @@ func TestAdminService(t *testing.T) {
 	}
 	s := NewAdminService(db, nil, nil, slog.New(slog.DiscardHandler))
 	viewer, admin := withPrincipal(ctx, roleViewer), withPrincipal(ctx, roleAdmin)
-	decide := &api.DecideMachineRequest{MachineId: "m1"}
+	approve := &api.ApproveMachineRequest{MachineId: "m1"}
 
 	if _, err := s.ListMachines(withPrincipal(ctx, roleNone), &api.ListMachinesRequest{}); status.Code(err) !=
 		codes.PermissionDenied {
@@ -48,22 +48,22 @@ func TestAdminService(t *testing.T) {
 		list.GetMachines()[0].GetNames()[0].GetState() != api.NameState_NAME_STATE_PENDING {
 		t.Fatalf("ListMachines = %v, %v, want m1 with one pending name", list, err)
 	}
-	if _, err = s.ApproveMachine(viewer, decide); status.Code(err) != codes.PermissionDenied {
+	if _, err = s.ApproveMachine(viewer, approve); status.Code(err) != codes.PermissionDenied {
 		t.Errorf("ApproveMachine as viewer = %v, want PermissionDenied", err)
 	}
-	m, err := s.ApproveMachine(admin, decide)
-	if err != nil || m.GetState() != api.EnrollmentState_ENROLLMENT_STATE_APPROVED {
-		t.Fatalf("ApproveMachine = %v, %v", m, err)
+	approved, err := s.ApproveMachine(admin, approve)
+	if err != nil || approved.GetMachine().GetState() != api.EnrollmentState_ENROLLMENT_STATE_APPROVED {
+		t.Fatalf("ApproveMachine = %v, %v", approved, err)
 	}
-	if _, err = s.RevokeMachine(admin, &api.DecideMachineRequest{MachineId: "none"}); status.Code(err) !=
+	if _, err = s.RevokeMachine(admin, &api.RevokeMachineRequest{MachineId: "none"}); status.Code(err) !=
 		codes.NotFound {
 		t.Errorf("RevokeMachine of an unknown machine = %v, want NotFound", err)
 	}
-	m, err = s.DecideNames(admin, &api.DecideNamesRequest{
+	decided, err := s.DecideNames(admin, &api.DecideNamesRequest{
 		MachineId: "m1", State: api.NameState_NAME_STATE_DENIED, DnsNames: []string{"vault.example.com"},
 	})
-	if err != nil || m.GetNames()[0].GetState() != api.NameState_NAME_STATE_DENIED {
-		t.Fatalf("DecideNames = %v, %v", m, err)
+	if err != nil || decided.GetMachine().GetNames()[0].GetState() != api.NameState_NAME_STATE_DENIED {
+		t.Fatalf("DecideNames = %v, %v", decided, err)
 	}
 	for _, bad := range []*api.DecideNamesRequest{
 		{MachineId: "m1", State: api.NameState_NAME_STATE_PENDING},

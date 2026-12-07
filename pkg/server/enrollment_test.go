@@ -108,25 +108,25 @@ func TestEnroll(t *testing.T) {
 
 	// Without a key, the machine is pending and gets no certificate.
 	res, err := s.Enroll(ctx, req)
-	if err != nil || res.GetState() != api.EnrollmentState_ENROLLMENT_STATE_PENDING ||
-		res.GetIdentityCertificate() != nil {
+	if err != nil || res.GetEnrollment().GetState() != api.EnrollmentState_ENROLLMENT_STATE_PENDING ||
+		res.GetEnrollment().GetIdentityCertificate() != nil {
 		t.Fatalf("Enroll without a key = %v, %v, want pending without a certificate", res, err)
 	}
 	wantID, _ := identity.MachineID(key.Public())
-	if res.GetMachineId() != wantID {
-		t.Fatalf("machine ID = %s, want %s", res.GetMachineId(), wantID)
+	if res.GetEnrollment().GetMachineId() != wantID {
+		t.Fatalf("machine ID = %s, want %s", res.GetEnrollment().GetMachineId(), wantID)
 	}
 	if got, getErr := s.GetEnrollment(ctx, &api.GetEnrollmentRequest{MachineId: wantID}); getErr != nil ||
-		got.GetState() != api.EnrollmentState_ENROLLMENT_STATE_PENDING {
+		got.GetEnrollment().GetState() != api.EnrollmentState_ENROLLMENT_STATE_PENDING {
 		t.Fatalf("GetEnrollment = %v, %v, want pending", got, getErr)
 	}
 
 	// The same machine with a valid key becomes approved.
 	res, err = s.Enroll(withEnrollmentKey(ctx, testEnrollmentKey), req)
-	if err != nil || res.GetState() != api.EnrollmentState_ENROLLMENT_STATE_APPROVED {
+	if err != nil || res.GetEnrollment().GetState() != api.EnrollmentState_ENROLLMENT_STATE_APPROVED {
 		t.Fatalf("Enroll with a key = %v, %v, want approved", res, err)
 	}
-	cert, err := x509.ParseCertificate(res.GetIdentityCertificate())
+	cert, err := x509.ParseCertificate(res.GetEnrollment().GetIdentityCertificate())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -256,11 +256,13 @@ func TestEnrollOverTLS(t *testing.T) {
 	enrollCtx := metadata.AppendToOutgoingContext(t.Context(), "authorization", "Bearer "+testEnrollmentKey)
 	res, err := api.NewEnrollmentServiceClient(connect()).
 		Enroll(enrollCtx, &api.EnrollRequest{Csr: newCSR(t, key), Hostname: "web1"})
-	if err != nil || res.GetState() != api.EnrollmentState_ENROLLMENT_STATE_APPROVED {
+	if err != nil || res.GetEnrollment().GetState() != api.EnrollmentState_ENROLLMENT_STATE_APPROVED {
 		t.Fatalf("Enroll = %v, %v, want approved", res, err)
 	}
 
-	conn := connect(tls.Certificate{Certificate: [][]byte{res.GetIdentityCertificate()}, PrivateKey: key})
+	conn := connect(
+		tls.Certificate{Certificate: [][]byte{res.GetEnrollment().GetIdentityCertificate()}, PrivateKey: key},
+	)
 	if _, err = api.NewCertificateIssuerServiceClient(conn).Ping(t.Context(), &api.PingRequest{}); err != nil {
 		t.Fatalf("Ping with the new identity: %v", err)
 	}
@@ -279,15 +281,15 @@ func TestEnrollOverTLS(t *testing.T) {
 		events = append(events, e)
 	}
 	if len(events) != 2 ||
-		events[0]["method"] != "Enroll" || events[0]["machine_id"] != res.GetMachineId() ||
+		events[0]["method"] != "Enroll" || events[0]["machine_id"] != res.GetEnrollment().GetMachineId() ||
 		events[0]["hostname"] != "web1" || events[0]["state"] != "ENROLLMENT_STATE_APPROVED" ||
-		events[1]["method"] != "RenewIdentity" || events[1]["machine_id"] != res.GetMachineId() ||
+		events[1]["method"] != "RenewIdentity" || events[1]["machine_id"] != res.GetEnrollment().GetMachineId() ||
 		events[1]["code"] != "OK" || events[1]["log_type"] != "audit" || events[1]["ip"] != "127.0.0.1" {
 		t.Fatalf("audit events = %v", events)
 	}
 
 	// The database knows the hostname, the address and the time of the last call.
-	m, err := store.LookupMachine(t.Context(), db, res.GetMachineId())
+	m, err := store.LookupMachine(t.Context(), db, res.GetEnrollment().GetMachineId())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -317,7 +319,7 @@ func TestEnrollAppliesPolicy(t *testing.T) {
 		Csr: newCSR(t, newKey(t)), Hostname: "web1",
 		DnsNames: []string{"web.example.com", "a.pci.example.com"},
 	})
-	if err != nil || res.GetState() != api.EnrollmentState_ENROLLMENT_STATE_APPROVED {
+	if err != nil || res.GetEnrollment().GetState() != api.EnrollmentState_ENROLLMENT_STATE_APPROVED {
 		t.Fatalf("Enroll = %v, %v, want approved", res, err)
 	}
 	names, err := store.ListNames(t.Context(), db)
@@ -325,7 +327,7 @@ func TestEnrollAppliesPolicy(t *testing.T) {
 		names[0].State != store.NamePending {
 		t.Fatalf("names = %+v, %v, want only a.pci.example.com pending", names, err)
 	}
-	m, err := store.LookupMachine(t.Context(), db, res.GetMachineId())
+	m, err := store.LookupMachine(t.Context(), db, res.GetEnrollment().GetMachineId())
 	if err != nil || m.EnrollmentKey != "ansible" {
 		t.Fatalf("machine = %+v, %v, want the enrollment key ansible", m, err)
 	}

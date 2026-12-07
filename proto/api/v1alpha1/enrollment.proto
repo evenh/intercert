@@ -24,7 +24,7 @@ message EnrollRequest {
 }
 
 // The enrollment of a machine.
-message EnrollResponse {
+message Enrollment {
     // Hex SHA-256 of the public key of the machine.
     string machine_id = 1;
     EnrollmentState state = 2;
@@ -32,8 +32,16 @@ message EnrollResponse {
     bytes identity_certificate = 3;
 }
 
+message EnrollResponse {
+    Enrollment enrollment = 1;
+}
+
 message GetEnrollmentRequest {
     string machine_id = 1;
+}
+
+message GetEnrollmentResponse {
+    Enrollment enrollment = 1;
 }
 
 // A request for a new identity certificate for the same key. It needs mTLS.
@@ -49,6 +57,6 @@ message RenewIdentityResponse {
 // client certificate.
 service EnrollmentService {
     rpc Enroll (EnrollRequest) returns (EnrollResponse) {}
-    rpc GetEnrollment (GetEnrollmentRequest) returns (EnrollResponse) {}
+    rpc GetEnrollment (GetEnrollmentRequest) returns (GetEnrollmentResponse) {}
     rpc RenewIdentity (RenewIdentityRequest) returns (RenewIdentityResponse) {}
 }

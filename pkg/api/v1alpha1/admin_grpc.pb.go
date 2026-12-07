@@ -41,11 +41,11 @@ const (
 type AdminServiceClient interface {
 	WhoAmI(ctx context.Context, in *WhoAmIRequest, opts ...grpc.CallOption) (*WhoAmIResponse, error)
 	ListMachines(ctx context.Context, in *ListMachinesRequest, opts ...grpc.CallOption) (*ListMachinesResponse, error)
-	GetMachine(ctx context.Context, in *GetMachineRequest, opts ...grpc.CallOption) (*Machine, error)
-	ApproveMachine(ctx context.Context, in *DecideMachineRequest, opts ...grpc.CallOption) (*Machine, error)
-	DenyMachine(ctx context.Context, in *DecideMachineRequest, opts ...grpc.CallOption) (*Machine, error)
-	RevokeMachine(ctx context.Context, in *DecideMachineRequest, opts ...grpc.CallOption) (*Machine, error)
-	DecideNames(ctx context.Context, in *DecideNamesRequest, opts ...grpc.CallOption) (*Machine, error)
+	GetMachine(ctx context.Context, in *GetMachineRequest, opts ...grpc.CallOption) (*GetMachineResponse, error)
+	ApproveMachine(ctx context.Context, in *ApproveMachineRequest, opts ...grpc.CallOption) (*ApproveMachineResponse, error)
+	DenyMachine(ctx context.Context, in *DenyMachineRequest, opts ...grpc.CallOption) (*DenyMachineResponse, error)
+	RevokeMachine(ctx context.Context, in *RevokeMachineRequest, opts ...grpc.CallOption) (*RevokeMachineResponse, error)
+	DecideNames(ctx context.Context, in *DecideNamesRequest, opts ...grpc.CallOption) (*DecideNamesResponse, error)
 	ListAudit(ctx context.Context, in *ListAuditRequest, opts ...grpc.CallOption) (*ListAuditResponse, error)
 	CheckCertificate(ctx context.Context, in *CheckCertificateRequest, opts ...grpc.CallOption) (*CheckCertificateResponse, error)
 }
@@ -78,9 +78,9 @@ func (c *adminServiceClient) ListMachines(ctx context.Context, in *ListMachinesR
 	return out, nil
 }
 
-func (c *adminServiceClient) GetMachine(ctx context.Context, in *GetMachineRequest, opts ...grpc.CallOption) (*Machine, error) {
+func (c *adminServiceClient) GetMachine(ctx context.Context, in *GetMachineRequest, opts ...grpc.CallOption) (*GetMachineResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(Machine)
+	out := new(GetMachineResponse)
 	err := c.cc.Invoke(ctx, AdminService_GetMachine_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
@@ -88,9 +88,9 @@ func (c *adminServiceClient) GetMachine(ctx context.Context, in *GetMachineReque
 	return out, nil
 }
 
-func (c *adminServiceClient) ApproveMachine(ctx context.Context, in *DecideMachineRequest, opts ...grpc.CallOption) (*Machine, error) {
+func (c *adminServiceClient) ApproveMachine(ctx context.Context, in *ApproveMachineRequest, opts ...grpc.CallOption) (*ApproveMachineResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(Machine)
+	out := new(ApproveMachineResponse)
 	err := c.cc.Invoke(ctx, AdminService_ApproveMachine_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
@@ -98,9 +98,9 @@ func (c *adminServiceClient) ApproveMachine(ctx context.Context, in *DecideMachi
 	return out, nil
 }
 
-func (c *adminServiceClient) DenyMachine(ctx context.Context, in *DecideMachineRequest, opts ...grpc.CallOption) (*Machine, error) {
+func (c *adminServiceClient) DenyMachine(ctx context.Context, in *DenyMachineRequest, opts ...grpc.CallOption) (*DenyMachineResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(Machine)
+	out := new(DenyMachineResponse)
 	err := c.cc.Invoke(ctx, AdminService_DenyMachine_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
@@ -108,9 +108,9 @@ func (c *adminServiceClient) DenyMachine(ctx context.Context, in *DecideMachineR
 	return out, nil
 }
 
-func (c *adminServiceClient) RevokeMachine(ctx context.Context, in *DecideMachineRequest, opts ...grpc.CallOption) (*Machine, error) {
+func (c *adminServiceClient) RevokeMachine(ctx context.Context, in *RevokeMachineRequest, opts ...grpc.CallOption) (*RevokeMachineResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(Machine)
+	out := new(RevokeMachineResponse)
 	err := c.cc.Invoke(ctx, AdminService_RevokeMachine_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
@@ -118,9 +118,9 @@ func (c *adminServiceClient) RevokeMachine(ctx context.Context, in *DecideMachin
 	return out, nil
 }
 
-func (c *adminServiceClient) DecideNames(ctx context.Context, in *DecideNamesRequest, opts ...grpc.CallOption) (*Machine, error) {
+func (c *adminServiceClient) DecideNames(ctx context.Context, in *DecideNamesRequest, opts ...grpc.CallOption) (*DecideNamesResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
-	out := new(Machine)
+	out := new(DecideNamesResponse)
 	err := c.cc.Invoke(ctx, AdminService_DecideNames_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
@@ -159,11 +159,11 @@ func (c *adminServiceClient) CheckCertificate(ctx context.Context, in *CheckCert
 type AdminServiceServer interface {
 	WhoAmI(context.Context, *WhoAmIRequest) (*WhoAmIResponse, error)
 	ListMachines(context.Context, *ListMachinesRequest) (*ListMachinesResponse, error)
-	GetMachine(context.Context, *GetMachineRequest) (*Machine, error)
-	ApproveMachine(context.Context, *DecideMachineRequest) (*Machine, error)
-	DenyMachine(context.Context, *DecideMachineRequest) (*Machine, error)
-	RevokeMachine(context.Context, *DecideMachineRequest) (*Machine, error)
-	DecideNames(context.Context, *DecideNamesRequest) (*Machine, error)
+	GetMachine(context.Context, *GetMachineRequest) (*GetMachineResponse, error)
+	ApproveMachine(context.Context, *ApproveMachineRequest) (*ApproveMachineResponse, error)
+	DenyMachine(context.Context, *DenyMachineRequest) (*DenyMachineResponse, error)
+	RevokeMachine(context.Context, *RevokeMachineRequest) (*RevokeMachineResponse, error)
+	DecideNames(context.Context, *DecideNamesRequest) (*DecideNamesResponse, error)
 	ListAudit(context.Context, *ListAuditRequest) (*ListAuditResponse, error)
 	CheckCertificate(context.Context, *CheckCertificateRequest) (*CheckCertificateResponse, error)
 	mustEmbedUnimplementedAdminServiceServer()
@@ -182,19 +182,19 @@ func (UnimplementedAdminServiceServer) WhoAmI(context.Context, *WhoAmIRequest) (
 func (UnimplementedAdminServiceServer) ListMachines(context.Context, *ListMachinesRequest) (*ListMachinesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListMachines not implemented")
 }
-func (UnimplementedAdminServiceServer) GetMachine(context.Context, *GetMachineRequest) (*Machine, error) {
+func (UnimplementedAdminServiceServer) GetMachine(context.Context, *GetMachineRequest) (*GetMachineResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetMachine not implemented")
 }
-func (UnimplementedAdminServiceServer) ApproveMachine(context.Context, *DecideMachineRequest) (*Machine, error) {
+func (UnimplementedAdminServiceServer) ApproveMachine(context.Context, *ApproveMachineRequest) (*ApproveMachineResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ApproveMachine not implemented")
 }
-func (UnimplementedAdminServiceServer) DenyMachine(context.Context, *DecideMachineRequest) (*Machine, error) {
+func (UnimplementedAdminServiceServer) DenyMachine(context.Context, *DenyMachineRequest) (*DenyMachineResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method DenyMachine not implemented")
 }
-func (UnimplementedAdminServiceServer) RevokeMachine(context.Context, *DecideMachineRequest) (*Machine, error) {
+func (UnimplementedAdminServiceServer) RevokeMachine(context.Context, *RevokeMachineRequest) (*RevokeMachineResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RevokeMachine not implemented")
 }
-func (UnimplementedAdminServiceServer) DecideNames(context.Context, *DecideNamesRequest) (*Machine, error) {
+func (UnimplementedAdminServiceServer) DecideNames(context.Context, *DecideNamesRequest) (*DecideNamesResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method DecideNames not implemented")
 }
 func (UnimplementedAdminServiceServer) ListAudit(context.Context, *ListAuditRequest) (*ListAuditResponse, error) {
@@ -279,7 +279,7 @@ func _AdminService_GetMachine_Handler(srv interface{}, ctx context.Context, dec 
 }
 
 func _AdminService_ApproveMachine_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(DecideMachineRequest)
+	in := new(ApproveMachineRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
@@ -291,13 +291,13 @@ func _AdminService_ApproveMachine_Handler(srv interface{}, ctx context.Context, 
 		FullMethod: AdminService_ApproveMachine_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(AdminServiceServer).ApproveMachine(ctx, req.(*DecideMachineRequest))
+		return srv.(AdminServiceServer).ApproveMachine(ctx, req.(*ApproveMachineRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
 func _AdminService_DenyMachine_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(DecideMachineRequest)
+	in := new(DenyMachineRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
@@ -309,13 +309,13 @@ func _AdminService_DenyMachine_Handler(srv interface{}, ctx context.Context, dec
 		FullMethod: AdminService_DenyMachine_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(AdminServiceServer).DenyMachine(ctx, req.(*DecideMachineRequest))
+		return srv.(AdminServiceServer).DenyMachine(ctx, req.(*DenyMachineRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
 
 func _AdminService_RevokeMachine_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
-	in := new(DecideMachineRequest)
+	in := new(RevokeMachineRequest)
 	if err := dec(in); err != nil {
 		return nil, err
 	}
@@ -327,7 +327,7 @@ func _AdminService_RevokeMachine_Handler(srv interface{}, ctx context.Context, d
 		FullMethod: AdminService_RevokeMachine_FullMethodName,
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
-		return srv.(AdminServiceServer).RevokeMachine(ctx, req.(*DecideMachineRequest))
+		return srv.(AdminServiceServer).RevokeMachine(ctx, req.(*RevokeMachineRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }

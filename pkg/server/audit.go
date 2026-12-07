@@ -96,6 +96,10 @@ func (a *auditLog) record(
 	if duration > 0 {
 		attrs = append(attrs, "duration", duration)
 	}
+	// The enrollment responses carry the machine ID and the state in an Enrollment.
+	if r, ok := res.(interface{ GetEnrollment() *api.Enrollment }); ok {
+		res = r.GetEnrollment()
+	}
 	id, _ := peerMachineID(ctx)
 	if r, ok := res.(interface{ GetMachineId() string }); ok && id == "" {
 		id = r.GetMachineId()
