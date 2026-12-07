@@ -31,7 +31,7 @@ func runCertWorker(
 	d *delivery,
 	log *slog.Logger,
 ) {
-	for ctx.Err() == nil {
+	for {
 		select {
 		case <-ctx.Done():
 			return
