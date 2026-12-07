@@ -58,7 +58,7 @@ func RequestName(ctx context.Context, db *sql.DB, machineID, dnsName string, max
 
 // DecideNames records the decision of an administrator for dnsNames of the machine. If
 // dnsNames is empty, the decision applies to all pending names of the machine.
-func DecideNames(ctx context.Context, db *sql.DB, machineID string, state NameState, dnsNames []string) error {
+func DecideNames(ctx context.Context, db Execer, machineID string, state NameState, dnsNames []string) error {
 	var err error
 	if len(dnsNames) == 0 {
 		_, err = db.ExecContext(ctx, `

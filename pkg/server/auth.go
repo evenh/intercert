@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log/slog"
 	"net"
+	"strings"
 	"sync"
 	"time"
 
@@ -36,6 +37,33 @@ func isPublic(method string) bool {
 	}
 }
 
+// isAdmin reports whether method is in the admin API. An admin method needs a token, and a
+// client certificate does not authorize it.
+func isAdmin(method string) bool {
+	return strings.HasPrefix(method, "/"+api.AdminService_ServiceDesc.ServiceName+"/")
+}
+
+// authenticateAdmin returns ctx with the principal of the bearer token. The admin methods check
+// the role.
+func (a *authenticator) authenticateAdmin(ctx context.Context) (context.Context, error) {
+	if a.tokens == nil {
+		return nil, status.Error(codes.Unimplemented, "the admin API is off: configure server.oidc")
+	}
+	raw, err := bearerToken(ctx)
+	if err != nil {
+		return nil, status.Error(codes.Unauthenticated, err.Error())
+	}
+	p, err := a.tokens.verify(ctx, raw)
+	if err != nil {
+		a.logger.WarnContext(ctx, "refused an admin token", "error", err)
+		return nil, status.Error(codes.Unauthenticated, "the token is not valid")
+	}
+	if c, ok := ctx.Value(auditCallerKey{}).(*auditCaller); ok {
+		c.actor = p.actor()
+	}
+	return context.WithValue(ctx, principalKey{}, p), nil
+}
+
 // machineKey is the context key for the authenticated store.Machine.
 type machineKey struct{}
 
@@ -52,6 +80,8 @@ type authenticator struct {
 	// on the database of the server.
 	seen   func(ctx context.Context, id, ip string) (store.Machine, error)
 	logger *slog.Logger
+	// tokens verifies the bearer tokens of the admin API. If it is nil, the admin API is off.
+	tokens *tokenVerifier
 
 	mu    sync.Mutex
 	cache map[string]cachedMachine // machine ID → state
@@ -109,6 +139,9 @@ func (s *authenticatedStream) Context() context.Context { return s.ctx }
 func (a *authenticator) authenticate(ctx context.Context, method string) (context.Context, error) {
 	if isPublic(method) {
 		return ctx, nil
+	}
+	if isAdmin(method) {
+		return a.authenticateAdmin(ctx)
 	}
 	id, err := peerMachineID(ctx)
 	if err != nil {

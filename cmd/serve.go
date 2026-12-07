@@ -17,6 +17,7 @@ import (
 	"github.com/evenh/intercert/pkg/config"
 	"github.com/evenh/intercert/pkg/server"
 
+	"github.com/go-viper/mapstructure/v2"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 )
@@ -110,6 +111,14 @@ var serveCmd = &cobra.Command{
 			return err
 		}
 		c.Policy = policy
+		if err = viper.UnmarshalKey("server.oidc", &c.OIDC, func(dc *mapstructure.DecoderConfig) {
+			dc.ErrorUnused = true
+		}); err != nil {
+			return fmt.Errorf("read server.oidc: %w", err)
+		}
+		if c.OIDC.Issuer != "" && c.OIDC.ClientID == "" {
+			return errors.New("server.oidc.client-id must be set with server.oidc.issuer")
+		}
 		if err = validateServerConfig(&c); err != nil {
 			return err
 		}

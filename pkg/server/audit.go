@@ -25,6 +25,15 @@ func newAuditLog(logger *slog.Logger) *auditLog {
 	return &auditLog{logger: logger.With("log_type", "audit")}
 }
 
+// auditCaller holds the administrator of a call. The audit interceptor runs before the
+// authenticator, so the authenticator fills it in.
+type auditCaller struct {
+	actor string
+}
+
+// auditCallerKey is the context key for the *auditCaller of the call.
+type auditCallerKey struct{}
+
 // audited reports whether calls of method get an audit event. Health checks and pings do not
 // change state and come often.
 func audited(method string) bool {
@@ -41,6 +50,8 @@ func (a *auditLog) unary(
 	if !audited(info.FullMethod) {
 		return handler(ctx, req)
 	}
+	caller := &auditCaller{}
+	ctx = context.WithValue(ctx, auditCallerKey{}, caller)
 	start := time.Now()
 	res, err := handler(ctx, req)
 	a.record(ctx, "call", info.FullMethod, req, res, err, time.Since(start))
@@ -94,6 +105,9 @@ func (a *auditLog) record(
 	}
 	if id != "" {
 		attrs = append(attrs, "machine_id", clip(id))
+	}
+	if c, ok := ctx.Value(auditCallerKey{}).(*auditCaller); ok && c.actor != "" {
+		attrs = append(attrs, "actor", c.actor)
 	}
 	if r, ok := req.(interface{ GetHostname() string }); ok {
 		attrs = append(attrs, "hostname", clip(r.GetHostname()))

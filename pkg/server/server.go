@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"crypto/tls"
+	"database/sql"
 	"fmt"
 	"log/slog"
 	"net"
@@ -62,17 +63,10 @@ func Run(ctx context.Context, config *config.ServerConfig, userAgent string, log
 	})
 	// The HTTP listener starts first, so the liveness probe works while CertMagic gets the
 	// server certificate.
-	reg := newRegistry()
-	reg.MustRegister(issuerService.collectors()...)
-	reg.MustRegister(newDBCollector(db, logger.With("component", "metrics")))
-	grpcMetrics := newGRPCMetrics(reg)
-	health := &readiness{db: db}
-	var httpLC net.ListenConfig
-	httpLn, err := httpLC.Listen(ctx, "tcp", config.HTTPAddr)
+	health, grpcMetrics, err := startHTTP(ctx, &wg, config, db, issuerService, logger)
 	if err != nil {
-		return fmt.Errorf("listen on %s: %w", config.HTTPAddr, err)
+		return err
 	}
-	wg.Go(func() { serveHTTP(ctx, httpLn, newHTTPHandler(reg, health), logger.With("component", "http")) })
 
 	getCertificate, err := serverCertificate(ctx, &wg, config, issuerService, logger)
 	if err != nil {
@@ -89,10 +83,16 @@ func Run(ctx context.Context, config *config.ServerConfig, userAgent string, log
 	auth := newAuthenticator(func(ctx context.Context, id, ip string) (store.Machine, error) {
 		return store.SeenMachine(ctx, db, id, ip)
 	}, logger.With("component", "auth"))
+	if config.OIDC.Issuer != "" {
+		if auth.tokens, err = newTokenVerifier(ctx, config.OIDC); err != nil {
+			return err
+		}
+	}
 	enrollment := NewEnrollmentService(db, ca, issuerService.policy, config.IdentityLifetime,
 		logger.With("component", "enrollment"))
 	s := newGRPCServer(serverTLSConfig(getCertificate, ca), grpcMetrics,
-		newAuditLog(logger.With("component", "audit")), auth, issuerService, enrollment)
+		newAuditLog(logger.With("component", "audit")), auth, issuerService, enrollment,
+		NewAdminService(db, logger.With("component", "admin")))
 	logger.InfoContext(ctx, "listening", "port", config.Port, "http_addr", config.HTTPAddr)
 
 	// At shutdown, /readyz gives 503 at once. GracefulStop comes after ShutdownDelay, so load
@@ -104,6 +104,29 @@ func Run(ctx context.Context, config *config.ServerConfig, userAgent string, log
 		time.AfterFunc(config.ShutdownDelay, stopServing)
 	})
 	return serve(stopCtx, s, ln, shutdownTimeout)
+}
+
+// startHTTP starts the HTTP listener in wg. It returns the readiness for /readyz and the
+// metrics of the gRPC listener.
+func startHTTP(
+	ctx context.Context,
+	wg *sync.WaitGroup,
+	config *config.ServerConfig,
+	db *sql.DB,
+	issuer *IssuerService,
+	logger *slog.Logger,
+) (*readiness, *grpcMetrics, error) {
+	reg := newRegistry()
+	reg.MustRegister(issuer.collectors()...)
+	reg.MustRegister(newDBCollector(db, logger.With("component", "metrics")))
+	health := &readiness{db: db}
+	var lc net.ListenConfig
+	ln, err := lc.Listen(ctx, "tcp", config.HTTPAddr)
+	if err != nil {
+		return nil, nil, fmt.Errorf("listen on %s: %w", config.HTTPAddr, err)
+	}
+	wg.Go(func() { serveHTTP(ctx, ln, newHTTPHandler(reg, health), logger.With("component", "http")) })
+	return health, newGRPCMetrics(reg), nil
 }
 
 // identityCA returns the identity CA from files, or from storage if no files are configured.
@@ -167,6 +190,7 @@ func newGRPCServer(
 	auth *authenticator,
 	issuer api.CertificateIssuerServiceServer,
 	enrollment api.EnrollmentServiceServer,
+	admin api.AdminServiceServer,
 ) *grpc.Server {
 	s := grpc.NewServer(
 		grpc.Creds(credentials.NewTLS(tlsConfig)),
@@ -176,6 +200,7 @@ func newGRPCServer(
 	)
 	api.RegisterCertificateIssuerServiceServer(s, issuer)
 	api.RegisterEnrollmentServiceServer(s, enrollment)
+	api.RegisterAdminServiceServer(s, admin)
 	healthpb.RegisterHealthServer(s, health.NewServer())
 	return s
 }
