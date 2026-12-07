@@ -161,7 +161,8 @@ go test -race ./pkg/store/
 
 Read this before you change the server or the client.
 
-The gRPC transport uses TLS 1.3 and client certificates. The policy decides each enrollment and each DNS name.
+The gRPC transport uses TLS 1.3 and client certificates. The policy decides each enrollment and
+each DNS name.
 
 - Do not add a plaintext or `--insecure` mode.
 - Each new method needs a client certificate. If a method must work without one, add it to
@@ -191,9 +192,36 @@ The gRPC transport uses TLS 1.3 and client certificates. The policy decides each
 
 ## Upstream issues
 
-Open issues in CertMagic can affect intercert. Obey these rules until the issues are closed:
+Open issues in CertMagic (v0.25.6) and Caddy can affect intercert. If you update CertMagic,
+examine this list again. Obey these rules until the issues are closed:
 
 - Use `ACMEIssuer` directly. Do not wrap it in another issuer (CertMagic #424: ARI `replaces`).
 - Do not use an ACME profile without a CommonName (CertMagic #356).
 - Do not call `CleanStorage` (CertMagic #426).
 - Keep `--email` required (CertMagic #420).
+
+| Issue | Effect | What intercert does |
+|---|---|---|
+| certmagic#420 | Concurrent requests without an email make an account with `mailto:default`. | `--email` is required. |
+| certmagic#427 | The propagation check passes when only one nameserver has the record. | `--dns-propagation-delay`. PR #432 has the fix. |
+| certmagic#417 | ARI with a window but no selected time renews at once, possibly again and again. | Watch the renewal count in the metrics. PR #418 has the fix. |
+| certmagic#431 | A failed save at renewal deletes the stored certificate. | Nothing. The storage is Postgres, and each write is a transaction. |
+| certmagic#356 | CertMagic saves by name and loads by CommonName. | Use the classic profile until PR #373. |
+| certmagic#424 | A wrapped issuer does not send ARI `replaces`. | Use `ACMEIssuer` directly. |
+| certmagic#426 | `CleanStorage` can delete a site during its first save. | intercert does not call it. Expired certificates stay in the database. |
+| certmagic#205 | Storage locks have no fencing tokens. | The lease locks have the same limit. |
+| caddy#8427 | Shared storage can rotate a CA to a pair that does not match. | The server makes the identity CA once, under a storage lock. |
+| caddy#7897 | Renewal workers race with the cache at start. | `GetConfigForCert` reads `magic` after the server sets it. |
+| caddy#8431 | No certificate right after start. | The server calls `ManageSync` before `Serve`. |
+
+## Later work: DNS-PERSIST-01
+
+DNS-PERSIST-01 binds a domain to an ACME account with one TXT record at
+`_validation-persist.<domain>`. After this setup, the server needs no DNS API credentials.
+On 2026-12-06 these items blocked the work:
+
+- The record format changed in `draft-ietf-acme-dns-persist-04` (2026-12-01).
+- CertMagic v0.25.6 has no support. acmez has draft-00 helpers only (PR #65 for draft-04 is open).
+- Let's Encrypt supports it on staging only, with no date for production.
+
+If acmez has draft-04 in a release and Let's Encrypt production supports it, examine it again.
