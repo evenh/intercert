@@ -35,13 +35,19 @@ var rootCmd = &cobra.Command{
 
 func init() {
 	cobra.OnInitialize(initConfig)
+	rootCmd.PersistentFlags().String("config", "",
+		"Configuration file. The default is config.yaml in "+DefaultIntercertDir)
 }
 
-// initConfig reads config.yaml from DefaultIntercertDir.
+// initConfig reads the configuration file of --config, or config.yaml from DefaultIntercertDir.
 func initConfig() {
-	viper.SetConfigName("config")
 	viper.SetConfigType("yaml")
-	viper.AddConfigPath(DefaultIntercertDir)
+	if file, _ := rootCmd.PersistentFlags().GetString("config"); file != "" {
+		viper.SetConfigFile(file)
+	} else {
+		viper.SetConfigName("config")
+		viper.AddConfigPath(DefaultIntercertDir)
+	}
 	// Without a configuration file, the flags and their defaults apply.
 	if err := viper.ReadInConfig(); err != nil && !errors.As(err, &viper.ConfigFileNotFoundError{}) {
 		PrintErrorAndExit(fmt.Errorf("read configuration: %w", err))

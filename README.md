@@ -18,12 +18,13 @@ intercert gets certificates for machines that the ACME CA cannot reach.
    `somecompany.io` and `other.co`.
 3. A client runs on each machine that needs certificates.
 4. The server gets each certificate with a DNS-01 challenge and sends it to the client.
-5. The client writes the certificate and its private key to its certificate directory.
-   New certificate keys are ECDSA P-384.
+5. The client writes the certificate and its private key to its outputs, for example PEM files
+   or the Windows certificate store. Then it runs the hooks. New certificate keys are ECDSA
+   P-384.
 6. When the server renews a certificate, it sends an event to the clients that use it, on all
    replicas. The clients then get the new certificate.
-7. Each hour, the client asks for all its names again. It writes the files only if the serial
-   number changed. Thus it also gets a certificate that it missed, for example an early
+7. Each hour, the client asks for all its names again. It writes an output only if the
+   output does not have the certificate. Thus it also gets a certificate that it missed, for example an early
    renewal that the CA asked for (ARI).
 
 ## Server configuration
@@ -152,6 +153,76 @@ If a rule allows the key, the server approves the machine at once. Otherwise the
 pending, and the command waits. A second run of the command does nothing. The `client`
 command also enrolls the machine if it has no valid identity. The machine sends its DNS names
 (`--domains`) with the enrollment.
+
+## Client outputs and hooks
+
+Each DNS name of the client has a list of outputs and hooks in the configuration file. A name in
+`--domains` without an entry gets the default output: `<storage>/certs/<name>.cer` and
+`<storage>/certs/<name>.key`. A wildcard name gets the file name `wildcard_.<domain>`.
+
+```yaml
+client:
+  host: intercert.example.com
+  certificates:
+    - name: www.example.com
+      outputs:
+        - type: pem                 # The chain and the key in two files.
+          cert: /etc/nginx/tls/www.crt
+          key: /etc/nginx/tls/www.key
+          mode: "0640"              # Octal, in quotes. The default is "0600". Others get no access.
+          group: nginx              # Not used on Windows.
+        - type: pem-bundle          # The key and the chain in one file, for HAProxy.
+          path: /etc/haproxy/www.pem
+      hooks:
+        - command: ["systemctl", "reload", "nginx"]
+          timeout: 30s              # The default is 1m.
+    - name: app.example.com
+      outputs:
+        - type: pkcs12              # .pfx or .p12, for IIS, Java and .NET.
+          path: 'C:\intercert\app.pfx'
+          password_file: 'C:\intercert\pfx.pass'
+          legacy: false             # true gives 3DES, for Windows Server 2016 and old Java.
+        - type: windows-store       # LocalMachine\My. Only on Windows.
+          store: My
+      hooks:
+        - command: ["powershell.exe", "-NoProfile", "-File", 'C:\intercert\bind-iis.ps1']
+```
+
+The client writes each file to a temporary file and renames it. An unknown type or field stops
+the client at the start.
+
+The hooks of a name run in order after a new certificate. The client runs a command without a
+shell. A hook gets these environment variables:
+
+- `INTERCERT_NAME`, `INTERCERT_SERIAL`, `INTERCERT_THUMBPRINT` (SHA-1, as Windows shows it) and
+  `INTERCERT_NOT_AFTER`.
+- From the outputs: `INTERCERT_CERT_PATH`, `INTERCERT_KEY_PATH`, `INTERCERT_BUNDLE_PATH`,
+  `INTERCERT_PFX_PATH` and `INTERCERT_STORE`.
+
+If a hook fails, the client logs the first 1024 bytes of its output, and does not run the next
+hooks. It runs them again on the next reconcile, also after a restart, until they succeed once
+for the certificate. If an output fails, the hooks do not run. Hooks come only from the local
+configuration file, never from the server. [docs/hooks/bind-iis.ps1](docs/hooks/bind-iis.ps1)
+binds the certificate to an IIS site.
+
+### Windows service
+
+The client can run as a Windows service. The service runs as LocalSystem, so give the
+configuration file with `--config`. The log goes to `client.log` in the storage directory.
+
+On Windows, the client sets a protected access list on the storage directory. Only SYSTEM, the
+Administrators and the owner of the directory get access. The owner must be SYSTEM, the
+Administrators or the user of the client. If another user owns the directory, the client does not
+start, because that user can change the access list. On other systems, the client does not start
+if another user owns the directory or can write in it. Outputs outside the storage directory
+keep the access list of their directory. Set it yourself, see [docs/ansible.md](docs/ansible.md).
+
+```powershell
+sc.exe create intercert start= auto binPath= "C:\intercert\intercert.exe client --service --config C:\intercert\config.yaml --storage C:\intercert\data"
+sc.exe start intercert
+```
+
+On Linux, use a systemd unit. On macOS, use launchd.
 
 ## Policy
 

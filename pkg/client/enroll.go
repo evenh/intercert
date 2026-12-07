@@ -36,6 +36,9 @@ func Enroll(ctx context.Context, config *config.ClientConfig, userAgent string, 
 	if config.Hostname == "" {
 		return errors.New("the server hostname is empty")
 	}
+	if err := makeStorage(config.Storage); err != nil {
+		return err
+	}
 	id, err := loadIdentity(config.IdentityDir())
 	if err != nil {
 		return err
