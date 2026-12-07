@@ -47,7 +47,12 @@ func init() {
 		"URL of the ACME directory",
 	)
 	flags.StringP("dns-provider", "P", "", "DNS provider for DNS-01 challenges (digitalocean)")
-	flags.StringSliceP("domains", "d", nil, "Domain allowlist: base domains that the server issues certificates for")
+	flags.StringSliceP(
+		"domains",
+		"d",
+		nil,
+		"Domain allowlist: the domains that the server issues certificates for, and the names under them",
+	)
 	flags.StringP("email", "e", "", "Contact email for the ACME account")
 	flags.String("database-url", "", "Postgres connection URL. The database keeps all server state")
 	flags.String("encryption-key-file", "",
