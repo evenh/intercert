@@ -165,6 +165,19 @@ func parseCA(certPEM, keyPEM []byte) (*CA, error) {
 	return &CA{cert: pair.Leaf, key: key}, nil
 }
 
+// LoadRoots returns a certificate pool with the PEM certificates in file.
+func LoadRoots(file string) (*x509.CertPool, error) {
+	caPEM, err := os.ReadFile(file)
+	if err != nil {
+		return nil, fmt.Errorf("read the server CA file: %w", err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(caPEM) {
+		return nil, fmt.Errorf("the server CA file %s has no PEM certificates", file)
+	}
+	return pool, nil
+}
+
 // Pool returns a certificate pool that contains only the CA certificate.
 func (ca *CA) Pool() *x509.CertPool {
 	pool := x509.NewCertPool()

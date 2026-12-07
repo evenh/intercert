@@ -258,14 +258,12 @@ func (s *EnrollmentService) roomForPending(ctx context.Context, id string) error
 // enrollmentKey returns the name of the enrollment key in the metadata of ctx, or "" if the
 // call has no key. A key that does not match or that expired gives an error.
 func (s *EnrollmentService) enrollmentKey(ctx context.Context, now time.Time) (string, error) {
-	md, _ := metadata.FromIncomingContext(ctx)
-	values := md.Get("authorization")
-	if len(values) == 0 {
+	if len(metadata.ValueFromIncomingContext(ctx, "authorization")) == 0 {
 		return "", nil
 	}
-	key, ok := strings.CutPrefix(values[0], "Bearer ")
-	if !ok || key == "" {
-		return "", errors.New("the authorization metadata must be \"Bearer <enrollment key>\"")
+	key, err := bearerToken(ctx)
+	if err != nil {
+		return "", err
 	}
 	hash := identity.HashEnrollmentKey(key)
 	for _, k := range s.policy.Keys {

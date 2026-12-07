@@ -3,6 +3,7 @@ package config
 import (
 	"net"
 	"net/netip"
+	"path/filepath"
 	"strconv"
 	"time"
 )
@@ -155,10 +156,10 @@ func (c *ClientConfig) DialAddr() string {
 
 // IdentityDir returns the directory with the identity of the machine: key.pem and cert.pem.
 func (c *ClientConfig) IdentityDir() string {
-	return c.Storage + "/identity"
+	return filepath.Join(c.Storage, "identity")
 }
 
 // CertDir returns the directory where the client writes certificates.
 func (c *ClientConfig) CertDir() string {
-	return c.Storage + "/certs"
+	return filepath.Join(c.Storage, "certs")
 }

@@ -4,13 +4,11 @@ import (
 	"context"
 	"crypto/sha256"
 	"crypto/tls"
-	"crypto/x509"
 	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
 	"net"
-	"os"
 	"runtime"
 	"sync"
 	"time"
@@ -112,13 +110,9 @@ func dial(
 		return nil
 	}
 	if config.ServerCAFile != "" {
-		caPEM, err := os.ReadFile(config.ServerCAFile)
-		if err != nil {
-			return nil, fmt.Errorf("read the server CA file: %w", err)
-		}
-		tlsConfig.RootCAs = x509.NewCertPool()
-		if !tlsConfig.RootCAs.AppendCertsFromPEM(caPEM) {
-			return nil, fmt.Errorf("the server CA file %s has no PEM certificates", config.ServerCAFile)
+		var err error
+		if tlsConfig.RootCAs, err = identity.LoadRoots(config.ServerCAFile); err != nil {
+			return nil, err
 		}
 	}
 	addr := config.DialAddr()
