@@ -5,13 +5,11 @@ import (
 	"log/slog"
 	"slices"
 	"strings"
-
-	"github.com/bobesa/go-domain-util/domainutil"
 )
 
-// allowlist holds the base domains that the server can issue certificates for.
+// allowlist holds the domains that the server can issue certificates for.
 type allowlist struct {
-	domains []string // lowercase base domains, for example "example.com"
+	domains []string // lowercase domains, for example "example.com"
 	logger  *slog.Logger
 }
 
@@ -19,7 +17,7 @@ type allowlist struct {
 func newAllowlist(domains []string, logger *slog.Logger) *allowlist {
 	lowercased := make([]string, len(domains))
 	for i, domain := range domains {
-		lowercased[i] = strings.ToLower(domain)
+		lowercased[i] = strings.TrimSuffix(strings.ToLower(domain), ".")
 	}
 
 	if len(lowercased) == 0 {
@@ -31,19 +29,15 @@ func newAllowlist(domains []string, logger *slog.Logger) *allowlist {
 	return &allowlist{domains: lowercased, logger: logger}
 }
 
-// isDNSNameAllowed returns nil when the base domain of dnsName is in the allowlist.
+// isDNSNameAllowed returns nil when dnsName is a domain of the allowlist or a name under it.
 // An empty allowlist allows all names.
 func (a *allowlist) isDNSNameAllowed(dnsName string) error {
 	if len(a.domains) == 0 {
 		return nil
 	}
-
-	base := domainutil.Domain(dnsName)
-	if base == "" {
-		return fmt.Errorf("cannot find the base domain of %q", dnsName)
+	name := strings.TrimSuffix(strings.ToLower(dnsName), ".")
+	if slices.ContainsFunc(a.domains, func(d string) bool { return name == d || strings.HasSuffix(name, "."+d) }) {
+		return nil
 	}
-	if !slices.Contains(a.domains, base) {
-		return fmt.Errorf("base domain %q is not in the allowlist", base)
-	}
-	return nil
+	return fmt.Errorf("%q is not in the domain allowlist", dnsName)
 }

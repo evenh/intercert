@@ -30,7 +30,7 @@ secret itself is never a key.
 | `server.directory` | `-D`, `--directory` | Let's Encrypt staging | URL of the ACME directory. For real certificates, use `https://acme-v02.api.letsencrypt.org/directory`. |
 | `server.dns-provider` | `-P`, `--dns-provider` | | DNS provider for DNS-01 challenges: `digitalocean`. The token comes from `DO_AUTH_TOKEN`. |
 | `server.dns-propagation-delay` | `--dns-propagation-delay` | `0` | Time to wait after the server writes a DNS-01 record and before it checks propagation. |
-| `server.domains` | `-d`, `--domains` | | Domain allowlist: base domains that the server issues certificates for. |
+| `server.domains` | `-d`, `--domains` | | Domain allowlist: the domains that the server issues certificates for. Each name under a domain is also in the allowlist. |
 | `server.expiry` | `-x`, `--expiry` | `30m` | Interval between two checks for certificates to renew. |
 | `server.database-url` | `--database-url` | | Postgres connection URL. Required. pgx also reads `PGPASSWORD` and `PGPASSFILE`. |
 | `server.encryption-key-file` | `--encryption-key-file` | | File with the base64 key that encrypts the stored values (`openssl rand -base64 32`). Required. |

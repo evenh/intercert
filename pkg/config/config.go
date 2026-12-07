@@ -22,7 +22,7 @@ type ServerConfig struct {
 	Agree       bool
 	Directory   string // URL of the ACME directory.
 	DNSProvider string // Name of the DNS provider that solves DNS-01 challenges.
-	// Domains is the domain allowlist: base domains such as "example.com".
+	// Domains is the domain allowlist, for example "example.com". Names under a domain are also allowed.
 	// An empty list allows all names.
 	Domains []string
 	Email   string // Contact email for the ACME account.
