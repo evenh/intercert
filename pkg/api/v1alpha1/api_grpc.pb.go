@@ -22,6 +22,7 @@ const (
 	CertificateIssuerService_IssueCert_FullMethodName            = "/api.v1alpha1.CertificateIssuerService/IssueCert"
 	CertificateIssuerService_Ping_FullMethodName                 = "/api.v1alpha1.CertificateIssuerService/Ping"
 	CertificateIssuerService_OnCertificateRenewal_FullMethodName = "/api.v1alpha1.CertificateIssuerService/OnCertificateRenewal"
+	CertificateIssuerService_ReportStatus_FullMethodName         = "/api.v1alpha1.CertificateIssuerService/ReportStatus"
 )
 
 // CertificateIssuerServiceClient is the client API for CertificateIssuerService service.
@@ -31,6 +32,9 @@ type CertificateIssuerServiceClient interface {
 	IssueCert(ctx context.Context, in *IssueCertRequest, opts ...grpc.CallOption) (*IssueCertResponse, error)
 	Ping(ctx context.Context, in *PingRequest, opts ...grpc.CallOption) (*PingResponse, error)
 	OnCertificateRenewal(ctx context.Context, in *OnCertificateRenewalRequest, opts ...grpc.CallOption) (grpc.ServerStreamingClient[OnCertificateRenewalResponse], error)
+	// ReportStatus records the state of certificates on the machine. The client calls it after
+	// each delivery and after each check request.
+	ReportStatus(ctx context.Context, in *ReportStatusRequest, opts ...grpc.CallOption) (*ReportStatusResponse, error)
 }
 
 type certificateIssuerServiceClient struct {
@@ -80,6 +84,16 @@ func (c *certificateIssuerServiceClient) OnCertificateRenewal(ctx context.Contex
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type CertificateIssuerService_OnCertificateRenewalClient = grpc.ServerStreamingClient[OnCertificateRenewalResponse]
 
+func (c *certificateIssuerServiceClient) ReportStatus(ctx context.Context, in *ReportStatusRequest, opts ...grpc.CallOption) (*ReportStatusResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReportStatusResponse)
+	err := c.cc.Invoke(ctx, CertificateIssuerService_ReportStatus_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // CertificateIssuerServiceServer is the server API for CertificateIssuerService service.
 // All implementations must embed UnimplementedCertificateIssuerServiceServer
 // for forward compatibility.
@@ -87,6 +101,9 @@ type CertificateIssuerServiceServer interface {
 	IssueCert(context.Context, *IssueCertRequest) (*IssueCertResponse, error)
 	Ping(context.Context, *PingRequest) (*PingResponse, error)
 	OnCertificateRenewal(*OnCertificateRenewalRequest, grpc.ServerStreamingServer[OnCertificateRenewalResponse]) error
+	// ReportStatus records the state of certificates on the machine. The client calls it after
+	// each delivery and after each check request.
+	ReportStatus(context.Context, *ReportStatusRequest) (*ReportStatusResponse, error)
 	mustEmbedUnimplementedCertificateIssuerServiceServer()
 }
 
@@ -105,6 +122,9 @@ func (UnimplementedCertificateIssuerServiceServer) Ping(context.Context, *PingRe
 }
 func (UnimplementedCertificateIssuerServiceServer) OnCertificateRenewal(*OnCertificateRenewalRequest, grpc.ServerStreamingServer[OnCertificateRenewalResponse]) error {
 	return status.Error(codes.Unimplemented, "method OnCertificateRenewal not implemented")
+}
+func (UnimplementedCertificateIssuerServiceServer) ReportStatus(context.Context, *ReportStatusRequest) (*ReportStatusResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReportStatus not implemented")
 }
 func (UnimplementedCertificateIssuerServiceServer) mustEmbedUnimplementedCertificateIssuerServiceServer() {
 }
@@ -175,6 +195,24 @@ func _CertificateIssuerService_OnCertificateRenewal_Handler(srv interface{}, str
 // This type alias is provided for backwards compatibility with existing code that references the prior non-generic stream type by name.
 type CertificateIssuerService_OnCertificateRenewalServer = grpc.ServerStreamingServer[OnCertificateRenewalResponse]
 
+func _CertificateIssuerService_ReportStatus_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReportStatusRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(CertificateIssuerServiceServer).ReportStatus(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: CertificateIssuerService_ReportStatus_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(CertificateIssuerServiceServer).ReportStatus(ctx, req.(*ReportStatusRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // CertificateIssuerService_ServiceDesc is the grpc.ServiceDesc for CertificateIssuerService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -189,6 +227,10 @@ var CertificateIssuerService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "Ping",
 			Handler:    _CertificateIssuerService_Ping_Handler,
+		},
+		{
+			MethodName: "ReportStatus",
+			Handler:    _CertificateIssuerService_ReportStatus_Handler,
 		},
 	},
 	Streams: []grpc.StreamDesc{

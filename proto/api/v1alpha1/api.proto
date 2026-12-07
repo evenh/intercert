@@ -32,10 +32,40 @@ message OnCertificateRenewalRequest {
     repeated string dns_names = 1;
 }
 
-// Response for a certificate that has been renewed on the server
+// An event on the renewal stream. Without check_id, the server renewed the certificate for
+// dns_name. With check_id, an administrator asks the client to check dns_name now.
 message OnCertificateRenewalResponse {
     // Example: foo.bar.com
     string dns_name = 1;
+    // The client sends this ID back in ReportStatus.
+    string check_id = 2;
+}
+
+// The state of a certificate on a machine.
+message CertificateStatus {
+    string dns_name = 1;
+    // The certificate that the client wrote to its outputs last. Not set if none.
+    CertificateInfo delivered = 2;
+    // The address that the client connected to for the check. Empty if the configuration of
+    // the certificate has no check address.
+    string check_address = 3;
+    // The certificate that the address shows. Not set if the check failed or is off.
+    CertificateInfo served = 4;
+    // Why the check failed. Empty if it did not fail.
+    string check_error = 5;
+    // The time of the report, in Unix seconds. The server sets it.
+    int64 reported = 6;
+    // The certificate that intercert has now. Only the admin API sets it.
+    CertificateInfo current = 7;
+}
+
+message ReportStatusRequest {
+    repeated CertificateStatus statuses = 1;
+    // The check_id of the event, if the report answers a check request.
+    string check_id = 2;
+}
+
+message ReportStatusResponse {
 }
 
 service CertificateIssuerService {
@@ -44,6 +74,9 @@ service CertificateIssuerService {
     rpc Ping (PingRequest) returns (PingResponse) {
     }
     rpc OnCertificateRenewal (OnCertificateRenewalRequest) returns (stream OnCertificateRenewalResponse) {}
+    // ReportStatus records the state of certificates on the machine. The client calls it after
+    // each delivery and after each check request.
+    rpc ReportStatus (ReportStatusRequest) returns (ReportStatusResponse) {}
 }
 
 // The enrollment state of a machine.
@@ -130,6 +163,8 @@ message Machine {
     int64 created = 7;
     // The names for which the policy gives "manual", and their states.
     repeated MachineName names = 8;
+    // The certificates that the machine reported. Only GetMachine sets it.
+    repeated CertificateStatus certificates = 9;
 }
 
 message ListMachinesRequest {
@@ -208,8 +243,11 @@ message CertificateInfo {
 message CheckCertificateRequest {
     // The host name to connect to. The server must have a certificate for it, or for its wildcard.
     string dns_name = 1;
-    // The TCP port. The default is 443.
+    // The TCP port. The default is 443. The server ignores it if machine_id is set.
     uint32 port = 2;
+    // If set, the machine checks the address in its configuration, not the server. The machine
+    // must be connected to the renewal stream.
+    string machine_id = 3;
 }
 
 // The result of a check. The server connects to the host with TLS and compares the certificate

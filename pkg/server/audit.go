@@ -118,6 +118,16 @@ func (a *auditLog) record(
 	if r, ok := req.(interface{ GetDnsNames() []string }); ok {
 		attrs = append(attrs, auditNames(r.GetDnsNames())...)
 	}
+	if r, ok := req.(*api.ReportStatusRequest); ok {
+		names := make([]string, 0, len(r.GetStatuses()))
+		for _, st := range r.GetStatuses() {
+			names = append(names, st.GetDnsName())
+		}
+		attrs = append(attrs, auditNames(names)...)
+	}
+	if r, ok := req.(interface{ GetCheckId() string }); ok && r.GetCheckId() != "" {
+		attrs = append(attrs, "check_id", clip(r.GetCheckId()))
+	}
 	if r, ok := res.(interface{ GetState() api.EnrollmentState }); ok {
 		attrs = append(attrs, "state", r.GetState().String())
 	}

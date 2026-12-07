@@ -32,7 +32,7 @@ func TestAdminService(t *testing.T) {
 	if _, err := store.RequestName(ctx, db, "m1", "vault.example.com", 10); err != nil {
 		t.Fatal(err)
 	}
-	s := NewAdminService(db, nil, slog.New(slog.DiscardHandler))
+	s := NewAdminService(db, nil, nil, slog.New(slog.DiscardHandler))
 	viewer, admin := withPrincipal(ctx, roleViewer), withPrincipal(ctx, roleAdmin)
 	decide := &api.DecideMachineRequest{MachineId: "m1"}
 

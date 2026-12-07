@@ -56,6 +56,21 @@ func RequestName(ctx context.Context, db *sql.DB, machineID, dnsName string, max
 	return state, nil
 }
 
+// NameStateOf returns the state of dnsName for the machine with the ID machineID, or an empty
+// state if the database has none. It records nothing.
+func NameStateOf(ctx context.Context, db *sql.DB, machineID, dnsName string) (NameState, error) {
+	var state NameState
+	err := db.QueryRowContext(ctx, "SELECT state FROM machine_names WHERE machine_id = $1 AND dns_name = $2",
+		machineID, dnsName).Scan(&state)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", nil
+	}
+	if err != nil {
+		return "", fmt.Errorf("read the state of %s for machine %s: %w", dnsName, machineID, err)
+	}
+	return state, nil
+}
+
 // DecideNames records the decision of an administrator for dnsNames of the machine. If
 // dnsNames is empty, the decision applies to all pending names of the machine.
 func DecideNames(ctx context.Context, db Execer, machineID string, state NameState, dnsNames []string) error {

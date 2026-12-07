@@ -40,6 +40,8 @@ func init() {
 	flags.StringSlice("scopes", []string{oidc.ScopeOpenID, "profile", oidc.ScopeOfflineAccess},
 		"OAuth scopes. For Entra ID, add the scope of the API, for example api://<client ID>/admin")
 	bindPrefixedFlags(adminCmd, "admin", "server", "server-ca-file", "issuer", "client-id", "scopes")
+	checkCmd.Flags().String("machine", "",
+		"ID of the machine that checks the address in its configuration. Without it, the server checks")
 	adminCmd.AddCommand(machinesCmd, approveCmd, denyCmd, revokeCmd, whoamiCmd, auditCmd, checkCmd)
 }
 
@@ -173,10 +175,13 @@ var checkCmd = &cobra.Command{
 	Short: "Make sure that a host shows the certificate that intercert has now",
 	Long: `Make sure that a host shows the certificate that intercert has now.
 The server connects to the host with TLS. The default port is 443.
-If the host shows another certificate, or if the server cannot connect, the command fails.`,
+With --machine, the machine connects to the check address in its configuration instead.
+Use it if the server cannot reach the host. The machine must be connected.
+If the host shows another certificate, or if the check cannot connect, the command fails.`,
 	Args: cobra.RangeArgs(1, 2), //nolint:mnd // A host name and an optional port.
 	RunE: func(cmd *cobra.Command, args []string) error {
-		req := &api.CheckCertificateRequest{DnsName: args[0]}
+		machine, _ := cmd.Flags().GetString("machine")
+		req := &api.CheckCertificateRequest{DnsName: args[0], MachineId: machine}
 		if len(args) == 2 { //nolint:mnd // The port is the second argument.
 			port, err := strconv.ParseUint(args[1], 10, 16)
 			if err != nil {
@@ -215,7 +220,7 @@ func printCheck(out io.Writer, res *api.CheckCertificateResponse) error {
 	}
 	switch {
 	case res.GetError() != "":
-		return fmt.Errorf("the server did not get a certificate: %s", res.GetError())
+		return fmt.Errorf("the check did not get a certificate: %s", res.GetError())
 	case !res.GetMatch():
 		return errors.New("the host shows another certificate")
 	}

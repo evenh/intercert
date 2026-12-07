@@ -16,6 +16,7 @@ import (
 
 	"github.com/caddyserver/certmagic"
 
+	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 	"github.com/evenh/intercert/pkg/store"
 	"github.com/evenh/intercert/pkg/store/storetest"
 )
@@ -45,7 +46,7 @@ func newUITest(t *testing.T) *uiTest {
 		t.Context(),
 		c,
 		tokens,
-		NewAdminService(db, noCertificate, logger),
+		NewAdminService(db, noCertificate, nil, logger),
 		&certmagic.FileStorage{Path: t.TempDir()},
 		newAuditLog(logger),
 		logger,
@@ -196,12 +197,39 @@ func TestUIActions(t *testing.T) {
 		t.Errorf("/machines/none = %d, want 404", res.StatusCode)
 	}
 	res, body = u.request(http.MethodGet, "/check?dns_name=web1.example.com", viewer, nil)
+	if res.StatusCode != http.StatusOK || strings.Contains(body, "no certificate") {
+		t.Errorf("GET /check = %d, want the form only", res.StatusCode)
+	}
+	res, body = u.request(http.MethodPost, "/check", viewer, url.Values{"dns_name": {"web1.example.com"}})
 	if res.StatusCode != http.StatusNotFound || !strings.Contains(body, "no certificate for web1.example.com") {
 		t.Errorf("/check of an unknown name = %d, want 404 with the reason", res.StatusCode)
 	}
 }
 
 func noCertificate(context.Context, string) (*x509.Certificate, error) { return nil, fs.ErrNotExist }
+
+// TestCertState makes sure that the state of a certificate on a machine uses the best evidence.
+func TestCertState(t *testing.T) {
+	t.Parallel()
+	cur, old := &api.CertificateInfo{Sha256: "AA"}, &api.CertificateInfo{Sha256: "BB"}
+	tests := []struct {
+		s    *api.CertificateStatus
+		want string
+	}{
+		{&api.CertificateStatus{Delivered: cur}, "unknown"},
+		{&api.CertificateStatus{Current: cur, Delivered: old, Served: cur}, "current"},
+		{&api.CertificateStatus{Current: cur, Delivered: cur, Served: old}, "outdated"},
+		{&api.CertificateStatus{Current: cur, Delivered: cur, CheckError: "refused"}, "check failed"},
+		{&api.CertificateStatus{Current: cur, Delivered: cur}, "delivered"},
+		{&api.CertificateStatus{Current: cur, Delivered: old}, "outdated"},
+		{&api.CertificateStatus{Current: cur}, "outdated"},
+	}
+	for i, tt := range tests {
+		if got := certState(tt.s); got != tt.want {
+			t.Errorf("%d: certState = %q, want %q", i, got, tt.want)
+		}
+	}
+}
 
 // TestLocalPath makes sure that the login goes back only to a path on the server.
 func TestLocalPath(t *testing.T) {

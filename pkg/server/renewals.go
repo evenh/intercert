@@ -4,15 +4,41 @@ import (
 	"context"
 	"strings"
 	"sync"
+
+	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 )
 
-// renewalSubscriptions sends renewal events to the renewal streams of the machines.
+// subscriber is a renewal stream: the machine and the names that it wants.
+type subscriber struct {
+	machineID string
+	names     map[string]struct{}
+}
+
+// renewalSubscriptions sends renewal events and check requests to the renewal streams of the
+// machines.
 type renewalSubscriptions struct {
 	mu          sync.Mutex
-	subscribers map[chan string]map[string]struct{}
+	subscribers map[chan *api.OnCertificateRenewalResponse]subscriber
 	// notify tells all replicas about a renewal. Each replica then calls deliver. If notify is
 	// nil, publish delivers to the streams of this replica only.
 	notify func(ctx context.Context, dnsName string) error
+}
+
+// maxRenewalStreams is the largest number of renewal streams of one machine. A client opens
+// one. The margin is for a stream that the server has not closed yet after a reconnect.
+const maxRenewalStreams = 4
+
+// streams returns the number of open streams of the machine.
+func (s *renewalSubscriptions) streams(machineID string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	n := 0
+	for _, sub := range s.subscribers {
+		if sub.machineID == machineID {
+			n++
+		}
+	}
+	return n
 }
 
 // count returns the number of open streams.
@@ -22,17 +48,21 @@ func (s *renewalSubscriptions) count() int {
 	return len(s.subscribers)
 }
 
-func (s *renewalSubscriptions) subscribe(names []string) (<-chan string, func()) {
+// subscribe returns the events for the stream of the machine with the names.
+func (s *renewalSubscriptions) subscribe(
+	machineID string,
+	names []string,
+) (<-chan *api.OnCertificateRenewalResponse, func()) {
 	wanted := make(map[string]struct{}, len(names))
 	for _, name := range names {
 		wanted[renewalName(name)] = struct{}{}
 	}
-	events := make(chan string, len(wanted))
+	events := make(chan *api.OnCertificateRenewalResponse, len(wanted)+1)
 	s.mu.Lock()
 	if s.subscribers == nil {
-		s.subscribers = make(map[chan string]map[string]struct{})
+		s.subscribers = make(map[chan *api.OnCertificateRenewalResponse]subscriber)
 	}
-	s.subscribers[events] = wanted
+	s.subscribers[events] = subscriber{machineID: machineID, names: wanted}
 	s.mu.Unlock()
 	return events, func() {
 		s.mu.Lock()
@@ -68,12 +98,26 @@ func (s *renewalSubscriptions) deliver(dnsName string) {
 	name := renewalName(dnsName)
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for events, wanted := range s.subscribers {
-		if _, ok := wanted[name]; ok {
+	for events, sub := range s.subscribers {
+		if _, ok := sub.names[name]; ok {
 			select {
-			case events <- name:
+			case events <- &api.OnCertificateRenewalResponse{DnsName: name}:
 			default:
 				// ponytail: drop the event for a slow client. The hourly reconcile of the client gets the certificate.
+			}
+		}
+	}
+}
+
+// deliverCheck sends a check request to each stream of the machine on this replica.
+func (s *renewalSubscriptions) deliverCheck(machineID, dnsName, checkID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for events, sub := range s.subscribers {
+		if sub.machineID == machineID {
+			select {
+			case events <- &api.OnCertificateRenewalResponse{DnsName: dnsName, CheckId: checkID}:
+			default: // The request times out, and the administrator can try again.
 			}
 		}
 	}

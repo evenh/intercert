@@ -23,10 +23,11 @@ TLS-ALPN-01 challenges.
 | `pkg/api/v1alpha1/` | Generated code. Do not edit it by hand. |
 | `pkg/server/` | Issuer service (CertMagic), policy (domain allowlist, rules, defaults), enrollment service, distribution of renewal events, the audit, metrics and auth interceptors, the admin API, the HTTP listener (`/healthz`, `/readyz`, `/metrics`), the web UI (`ui.go`, templates and static files in `web/`), the server certificate sources. |
 | `pkg/identity/` | Identity CA, `MachineID` (SHA-256 of the SPKI), enrollment keys and `TLSConfig`, which the server and the client share. |
+| `pkg/tlscheck/` | `Presented` (the certificate that a TLS host shows) and `Info`. The certificate check of the server and of the client use it. |
 | `pkg/store/storetest/` | `OpenDB(t)`: a migrated test database in its own schema, for tests outside `pkg/store`. |
 | `pkg/client/` | Client run loop, worker queue, renewal stream, reconcile, delivery to the outputs and the hooks. |
 | `pkg/client/output/` | Output types (`pem`, `pem-bundle`, `pkcs12`, `windows-store`). To add a type, add a file with its `Factory`, a line in `factories`, and a row in `TestOutputs`. |
-| `pkg/store/` | Postgres: `Open` (pgx, embedded migrations under an advisory lock), `PostgresStorage`, the CertMagic storage (AES-256-GCM values, lease locks, `LISTEN`/`NOTIFY` on unlock), and `NotifyRenewed`/`ListenRenewed`, the renewal fan-out to all replicas. |
+| `pkg/store/` | Postgres: `Open` (pgx, embedded migrations under an advisory lock), `PostgresStorage`, the CertMagic storage (AES-256-GCM values, lease locks, `LISTEN`/`NOTIFY` on unlock), and `Notify`/`Listen`, the fan-out of renewals and check requests to all replicas, and the certificate status of the machines. |
 | `pkg/dnsprovider/` | DNS providers for libdns (DigitalOcean). To add a provider, add a `case` in `New` and a constructor file. |
 | `pkg/logging/` | `NewLogger(w, debug)` and the bridge from CertMagic (zap) to slog. |
 | `.github/workflows/ci.yml` | CI: vet, race tests, golangci-lint, the Kubernetes check, cross-builds. |
@@ -176,6 +177,8 @@ The gRPC transport uses TLS 1.3 and client certificates. The policy decides each
     only the server itself. Do not use inline styles or scripts.
   - `CheckCertificate` connects only to a name that has a certificate in storage. Keep this
     limit, so that the method cannot reach other hosts from the server.
+  - A check request on the renewal stream has a name and an ID only. The client connects
+    only to the `check` address in its own configuration. Do not send an address to a client.
   - Each admin method calls `require` with its role first. A decision writes its audit entry in
     the same transaction (`store.InTx`).
 - Each path that gives a certificate or a renewal event to a machine must call
