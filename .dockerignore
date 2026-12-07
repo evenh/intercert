@@ -1,0 +1,6 @@
+# Secrets and local files must not go into the build context.
+deploy/compose/secrets/
+**/.env
+dist/
+.idea/
+.claude/

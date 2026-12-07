@@ -41,12 +41,11 @@ COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 # Import the compiled executable from the first stage.
 COPY --from=builder /intercert /intercert
 
-# Declare the port on which the server will be exposed.
+# Declare the gRPC port and the HTTP port of the server.
 # As we're going to run the executable as an unprivileged user, we can't bind
 # to ports below 1024.
-EXPOSE 6300
+EXPOSE 6300 6301
 
-VOLUME /.intercert/server-data
 VOLUME /.intercert/client-data
 
 # Perform any further action as an unprivileged user.

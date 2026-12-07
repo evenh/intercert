@@ -1,0 +1,89 @@
+# Resources that Skiperator does not make. Change the namespace, the host name and the gateway.
+#
+# The gateway sends the gRPC port to the replicas with TLS passthrough, so mTLS ends in the
+# replica. It puts a PROXY v2 header before the TLS bytes, so the replica sees the address of
+# the machine.
+apiVersion: gateway.networking.k8s.io/v1
+kind: ListenerSet
+metadata:
+  name: intercert-grpc
+  namespace: intercert
+spec:
+  parentRef:
+    group: gateway.networking.k8s.io
+    kind: Gateway
+    name: istio-external
+    namespace: istio-gateways
+  listeners:
+    - name: grpc
+      hostname: intercert.corp.example
+      port: 6300
+      protocol: TLS
+      tls: {mode: Passthrough}
+      allowedRoutes:
+        namespaces: {from: Same}
+---
+apiVersion: gateway.networking.k8s.io/v1
+kind: TLSRoute
+metadata:
+  name: intercert-grpc
+  namespace: intercert
+spec:
+  parentRefs:
+    - group: gateway.networking.k8s.io
+      kind: ListenerSet
+      name: intercert-grpc
+  hostnames: [intercert.corp.example]
+  rules:
+    - backendRefs:
+        - name: intercert-grpc
+          port: 6300
+---
+# The Service of Skiperator has port 6301 too. The PROXY header must go only to port 6300, so
+# this Service has only that port.
+apiVersion: v1
+kind: Service
+metadata:
+  name: intercert-grpc
+  namespace: intercert
+spec:
+  selector:
+    app: intercert
+  ports:
+    - name: tls-grpc
+      port: 6300
+      targetPort: 6300
+---
+# The gateway writes a PROXY v2 header on each connection. Port 6300 has no sidecar, so the
+# gateway must not start mesh TLS to it.
+apiVersion: networking.istio.io/v1
+kind: DestinationRule
+metadata:
+  name: intercert-grpc
+  namespace: intercert
+spec:
+  host: intercert-grpc.intercert.svc.cluster.local
+  trafficPolicy:
+    tls: {mode: DISABLE}
+    proxyProtocol: {version: V2}
+---
+# The ingress serves the web UI on port 6301. /metrics has the DNS names, so the gateway must
+# not serve it. Prometheus gets it from inside the cluster.
+apiVersion: security.istio.io/v1
+kind: AuthorizationPolicy
+metadata:
+  name: intercert-deny-metrics
+  namespace: intercert
+spec:
+  selector:
+    matchLabels:
+      app: intercert
+  action: DENY
+  rules:
+    - from:
+        - source:
+            namespaces: [istio-gateways]
+      to:
+        - operation:
+            ports: ["6301"]
+            paths: [/metrics]
