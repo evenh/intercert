@@ -20,6 +20,7 @@ import (
 	"github.com/evenh/intercert/pkg/store"
 
 	"github.com/caddyserver/certmagic"
+	"github.com/prometheus/client_golang/prometheus"
 	"golang.org/x/sync/singleflight"
 	"golang.org/x/time/rate"
 	"google.golang.org/grpc/codes"
@@ -38,6 +39,9 @@ type IssuerService struct {
 	renewals *renewalSubscriptions
 	policy   *policy
 	logger   *slog.Logger
+
+	acmeEvents *prometheus.CounterVec // Nil in tests that make an IssuerService directly.
+	expiry     *prometheus.GaugeVec
 
 	orders  newOrders          // Limits the new ACME orders of each machine.
 	obtains singleflight.Group // Concurrent requests for one name share one ManageSync.
@@ -110,6 +114,10 @@ func NewIssuerService(
 			return notifyErr
 		}
 	}
+	acmeEvents := prometheus.NewCounterVec(prometheus.CounterOpts{
+		Name: "intercert_acme_events_total",
+		Help: "CertMagic events on this replica, for example cert_obtained and cert_failed.",
+	}, []string{"event"})
 	var magic *certmagic.Config
 	cache := certmagic.NewCache(certmagic.CacheOptions{
 		RenewCheckInterval: config.ExpiryCheckAt,
@@ -123,7 +131,10 @@ func NewIssuerService(
 		MustStaple: false,
 		KeySource:  certmagic.StandardKeyGenerator{KeyType: keyType},
 		Storage:    storage,
-		OnEvent:    renewals.publish,
+		OnEvent: func(ctx context.Context, event string, data map[string]any) error {
+			acmeEvents.WithLabelValues(event).Inc()
+			return renewals.publish(ctx, event, data)
+		},
 	})
 
 	acmeIssuer := certmagic.NewACMEIssuer(magic, certmagic.ACMEIssuer{
@@ -145,6 +156,11 @@ func NewIssuerService(
 	magic.Issuers = []certmagic.Issuer{acmeIssuer}
 
 	issuer := &IssuerService{
+		acmeEvents: acmeEvents,
+		expiry: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "intercert_certificate_expiry_timestamp_seconds",
+			Help: "End of validity of each certificate that this replica sent to a machine.",
+		}, []string{"name"}),
 		renewals: renewals,
 		magic:    magic,
 		cache:    cache,
@@ -227,6 +243,9 @@ func (s *IssuerService) IssueCert(ctx context.Context, req *api.IssueCertRequest
 		return nil, status.Error(codes.Internal, "cannot encode the private key")
 	}
 
+	if s.expiry != nil && cert.Leaf != nil {
+		s.expiry.WithLabelValues(dnsName).Set(float64(cert.Leaf.NotAfter.Unix()))
+	}
 	reqLog.InfoContext(ctx, "sent the certificate and private key to the client")
 	return &api.IssueCertResponse{
 		Certificate: pemEncodeCerts(cert.Certificate),
@@ -295,4 +314,15 @@ func pemEncodeCerts(cert tls.Certificate) string {
 		) // A strings.Builder does not return write errors.
 	}
 	return b.String()
+}
+
+// collectors returns the metrics of the issuer.
+func (s *IssuerService) collectors() []prometheus.Collector {
+	return []prometheus.Collector{
+		s.acmeEvents, s.expiry,
+		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+			Name: "intercert_renewal_subscribers",
+			Help: "Open renewal streams on this replica.",
+		}, func() float64 { return float64(s.renewals.count()) }),
+	}
 }

@@ -55,6 +55,7 @@ func processCertRequest(
 		attemptCtx, cancel := context.WithTimeout(ctx, issuanceTimeout)
 		response, err := client.IssueCert(attemptCtx, request)
 		cancel()
+		d.metrics.requests.WithLabelValues(status.Code(err).String()).Inc()
 		if err == nil {
 			if deliverErr := d.deliver(ctx, job.DNSName, response); deliverErr != nil {
 				log.WarnContext(ctx, "cannot deliver the certificate", "error", deliverErr)

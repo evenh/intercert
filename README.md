@@ -84,6 +84,36 @@ The client logs the certificate of the server at each TLS handshake: the subject
 and the SHA-256 fingerprint. After each enrollment or renewal, it logs the subject and the key
 ID of the identity CA. Thus the logs of the machine show who controls the server.
 
+### Health and metrics
+
+The server has an HTTP listener on `--http-addr` (default `:6301`):
+
+- `GET /healthz` gives 200 while the process runs. Use it for the liveness probe.
+- `GET /readyz` gives 200 when the gRPC listener accepts calls and the database is available.
+  Use it for the readiness probe.
+- `GET /metrics` gives the Prometheus metrics.
+
+At SIGTERM, `/readyz` gives 503 at once. After `--shutdown-delay` (default `5s`), the server
+stops the gRPC listener. The calls in progress then have 20 seconds to complete.
+
+| Metric | Description |
+|---|---|
+| `intercert_grpc_requests_total{method,code}` | gRPC calls. For `IssueCert`, `PermissionDenied` is a denied name and `FailedPrecondition` a pending name. |
+| `intercert_grpc_request_duration_seconds{method}` | Duration of the unary calls. |
+| `intercert_acme_events_total{event}` | CertMagic events, for example `cert_obtained` and `cert_failed`. |
+| `intercert_certificate_expiry_timestamp_seconds{name}` | End of validity of each certificate that the replica sent. |
+| `intercert_renewal_subscribers` | Open renewal streams on the replica. |
+| `intercert_machines{state}` | Machines by state, from the database. |
+| `intercert_policy_names{state}` | DNS names with a decision of an administrator, by state. |
+
+The metrics from the database are the same on all replicas. Use `max()`, not `sum()`, for them.
+
+The client serves `/metrics` if `--metrics-addr` is set, for example `127.0.0.1:6302`:
+`intercert_client_certificate_expiry_timestamp_seconds{name}`,
+`intercert_client_identity_expiry_timestamp_seconds`, `intercert_client_requests_total{code}`,
+`intercert_client_hook_runs_total{name,result}`, `intercert_client_renewal_stream_connected` and
+`intercert_client_last_success_timestamp_seconds`.
+
 ### Audit log
 
 The server writes one audit event for each call from a machine, also for a refused call. Health

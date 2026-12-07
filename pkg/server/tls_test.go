@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -76,8 +77,14 @@ func TestMutualTLS(t *testing.T) {
 	}}
 	logger := slog.New(slog.DiscardHandler)
 	getCert := func(*tls.ClientHelloInfo) (*tls.Certificate, error) { return &serverCert, nil }
-	s := newGRPCServer(serverTLSConfig(getCert, ca), newAuditLog(logger), newAuthenticator(fake.seen, logger),
-		&IssuerService{renewals: &renewalSubscriptions{}, logger: logger}, &EnrollmentService{logger: logger})
+	s := newGRPCServer(
+		serverTLSConfig(getCert, ca),
+		newGRPCMetrics(prometheus.NewRegistry()),
+		newAuditLog(logger),
+		newAuthenticator(fake.seen, logger),
+		&IssuerService{renewals: &renewalSubscriptions{}, logger: logger},
+		&EnrollmentService{logger: logger},
+	)
 
 	var lc net.ListenConfig
 	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")

@@ -17,6 +17,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
+
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 	"github.com/evenh/intercert/pkg/config"
 )
@@ -110,6 +113,12 @@ func TestHooks(t *testing.T) {
 	if len(runs()) != 6 {
 		t.Fatalf("hook runs = %v, want a second run for the new certificate", runs())
 	}
+	if got := testutil.ToFloat64(d.metrics.hooks.WithLabelValues("example.com", "ok")); got != 2 {
+		t.Errorf("hook runs metric = %v, want 2", got)
+	}
+	if testutil.ToFloat64(d.metrics.lastSuccess) == 0 {
+		t.Error("the last success metric is not set")
+	}
 }
 
 func TestHookTimeout(t *testing.T) {
@@ -142,7 +151,7 @@ func TestNewDeliveryRejectsBadConfiguration(t *testing.T) {
 	}
 	for name, certs := range tests {
 		c := &config.ClientConfig{Storage: t.TempDir(), Certificates: certs}
-		if _, err := newDelivery(c, slog.New(slog.DiscardHandler)); err == nil {
+		if _, err := newDelivery(c, newMetrics(prometheus.NewRegistry()), slog.New(slog.DiscardHandler)); err == nil {
 			t.Errorf("%s: newDelivery = nil error", name)
 		}
 	}
@@ -150,7 +159,7 @@ func TestNewDeliveryRejectsBadConfiguration(t *testing.T) {
 
 func newTestDelivery(t *testing.T, c *config.ClientConfig) *delivery {
 	t.Helper()
-	d, err := newDelivery(c, slog.New(slog.DiscardHandler))
+	d, err := newDelivery(c, newMetrics(prometheus.NewRegistry()), slog.New(slog.DiscardHandler))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -183,4 +192,9 @@ func testCertificate(t *testing.T, now, expires time.Time) *api.IssueCertRespons
 		Certificate: string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})),
 		PrivateKey:  string(pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: privateKey})),
 	}
+}
+
+// emptyDelivery returns a delivery without names, for tests that only need the metrics.
+func emptyDelivery() *delivery {
+	return &delivery{metrics: newMetrics(prometheus.NewRegistry()), log: slog.New(slog.DiscardHandler)}
 }

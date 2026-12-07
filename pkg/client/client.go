@@ -9,11 +9,13 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"os"
 	"runtime"
 	"sync"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/backoff"
 	"google.golang.org/grpc/credentials"
@@ -35,7 +37,8 @@ func Run(ctx context.Context, config *config.ClientConfig, userAgent string, log
 	if err := validateConfig(config); err != nil {
 		return fmt.Errorf("invalid client configuration: %w", err)
 	}
-	d, err := newDelivery(config, logger.With("subsystem", "delivery"))
+	reg := prometheus.NewRegistry()
+	d, err := newDelivery(config, newMetrics(reg), logger.With("subsystem", "delivery"))
 	if err != nil {
 		return fmt.Errorf("invalid client configuration: %w", err)
 	}
@@ -45,6 +48,19 @@ func Run(ctx context.Context, config *config.ClientConfig, userAgent string, log
 	id, err := loadIdentity(config.IdentityDir())
 	if err != nil {
 		return err
+	}
+	reg.MustRegister(identityExpiry(id))
+	var wg sync.WaitGroup
+	defer wg.Wait()
+	ctx, cancel := context.WithCancel(ctx) // Stops the metrics listener if Run returns early.
+	defer cancel()
+	if config.MetricsAddr != "" {
+		var lc net.ListenConfig
+		ln, listenErr := lc.Listen(ctx, "tcp", config.MetricsAddr)
+		if listenErr != nil {
+			return fmt.Errorf("listen on %s: %w", config.MetricsAddr, listenErr)
+		}
+		wg.Go(func() { serveMetrics(ctx, ln, reg, logger.With("subsystem", "metrics")) })
 	}
 	if err = ensureIdentity(ctx, config, id, userAgent, logger); err != nil {
 		if ctx.Err() != nil {
@@ -68,12 +84,10 @@ func Run(ctx context.Context, config *config.ClientConfig, userAgent string, log
 		return fmt.Errorf("ping intercert at %s: %w", addr, err)
 	}
 	logger.InfoContext(ctx, "the client is running", "address", addr)
-	var wg sync.WaitGroup
 	wg.Go(func() {
 		renewIdentity(ctx, api.NewEnrollmentServiceClient(conn), id, logger.With("subsystem", "identity"))
 	})
 	runClient(ctx, client, d, logger)
-	wg.Wait()
 	return nil
 }
 
@@ -143,7 +157,7 @@ func runClient(
 		})
 	}
 	workers.Go(func() {
-		watchRenewals(ctx, domains, client, jobs, logger.With("subsystem", "tasks.renewal"))
+		watchRenewals(ctx, domains, client, jobs, d.metrics.stream, logger.With("subsystem", "tasks.renewal"))
 	})
 	workers.Go(func() {
 		reconcile := func() { reconcileCertificates(ctx, domains, jobs) }

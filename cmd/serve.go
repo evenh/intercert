@@ -26,6 +26,7 @@ const (
 	defaultExpiryCheck = 30 * time.Minute
 	// defaultIdentityLifetime is the default lifetime of an identity certificate.
 	defaultIdentityLifetime = 30 * 24 * time.Hour
+	defaultShutdownDelay    = 5 * time.Second
 	// minIdentityLifetime and maxIdentityLifetime limit the identity lifetime.
 	minIdentityLifetime = time.Hour
 	maxIdentityLifetime = 365 * 24 * time.Hour
@@ -60,6 +61,9 @@ func init() {
 	flags.Duration("identity-lifetime", defaultIdentityLifetime,
 		"Lifetime of a machine identity certificate, from 1h to 8760h. The client renews it at 2/3 of the lifetime")
 	flags.DurationP("expiry", "x", defaultExpiryCheck, "Interval between two checks for certificates to renew")
+	flags.String("http-addr", ":6301", "Address of the HTTP listener for /healthz, /readyz and /metrics")
+	flags.Duration("shutdown-delay", defaultShutdownDelay,
+		"Time between SIGTERM and the stop of the gRPC listener. In this time /readyz gives 503")
 	flags.Duration("dns-propagation-delay", 0,
 		"Time to wait after the server writes a DNS-01 record and before it checks propagation")
 
@@ -67,7 +71,8 @@ func init() {
 	bindPrefixedFlags(serveCmd, "server",
 		"port", "agree", "directory", "dns-provider", "domains", "email", "expiry",
 		"database-url", "encryption-key-file", "hostname", "tls-cert-file", "tls-key-file",
-		"identity-ca-cert-file", "identity-ca-key-file", "identity-lifetime", "dns-propagation-delay")
+		"identity-ca-cert-file", "identity-ca-key-file", "identity-lifetime", "dns-propagation-delay",
+		"http-addr", "shutdown-delay")
 }
 
 var serveCmd = &cobra.Command{
@@ -80,6 +85,8 @@ var serveCmd = &cobra.Command{
 
 		c := config.ServerConfig{
 			Port:              viper.GetInt("server.port"),
+			HTTPAddr:          viper.GetString("server.http-addr"),
+			ShutdownDelay:     viper.GetDuration("server.shutdown-delay"),
 			Agree:             viper.GetBool("server.agree"),
 			Directory:         viper.GetString("server.directory"),
 			DNSProvider:       viper.GetString("server.dns-provider"),

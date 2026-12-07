@@ -27,6 +27,8 @@ func init() {
 	clientCmd.PersistentFlags().String("server-ca-file", "",
 		"PEM file with the CA certificates for the server certificate. Without it, the client uses the system roots")
 	clientCmd.PersistentFlags().StringArrayP("domains", "D", []string{}, "DNS names to get certificates for")
+	clientCmd.PersistentFlags().String("metrics-addr", "",
+		"Address of the /metrics listener, for example 127.0.0.1:6302. If empty, the listener is off")
 	clientCmd.Flags().Bool("service", false,
 		"Run under the Windows service control manager. The log goes to client.log in the storage directory")
 
@@ -40,6 +42,7 @@ func init() {
 		"domains",
 		"server-ca-file",
 		"enrollment-key-file",
+		"metrics-addr",
 	)
 	clientCmd.AddCommand(enrollCmd)
 }
@@ -98,5 +101,6 @@ func clientConfig() (*config.ClientConfig, error) {
 		Domains:           viper.GetStringSlice("client.domains"),
 		ServerCAFile:      viper.GetString("client.server-ca-file"),
 		EnrollmentKeyFile: viper.GetString("client.enrollment-key-file"),
+		MetricsAddr:       viper.GetString("client.metrics-addr"),
 	}, nil
 }

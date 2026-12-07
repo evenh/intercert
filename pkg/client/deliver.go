@@ -44,12 +44,15 @@ type delivery struct {
 	certs   map[string]*certificate
 	hookDir string // Holds the serial of the last certificate for which the hooks succeeded.
 	log     *slog.Logger
+	metrics *metrics
 }
 
 // newDelivery makes the outputs of all names in c. A name without outputs gets the default
 // output: PEM files in the certificate directory.
-func newDelivery(c *config.ClientConfig, logger *slog.Logger) (*delivery, error) {
-	d := &delivery{certs: map[string]*certificate{}, hookDir: filepath.Join(c.Storage, "hooks"), log: logger}
+func newDelivery(c *config.ClientConfig, m *metrics, logger *slog.Logger) (*delivery, error) {
+	d := &delivery{
+		certs: map[string]*certificate{}, hookDir: filepath.Join(c.Storage, "hooks"), log: logger, metrics: m,
+	}
 	for _, cc := range c.Certificates {
 		cert, err := newCertificate(cc)
 		if err != nil {
@@ -154,7 +157,12 @@ func (d *delivery) deliver(ctx context.Context, name string, response *api.Issue
 	if err = errors.Join(errs...); err != nil {
 		return fmt.Errorf("write the certificate for %s: %w", cert.name, err)
 	}
-	return d.runHooks(ctx, cert, serial, env)
+	d.metrics.expiry.WithLabelValues(cert.name).Set(float64(b.Leaf().NotAfter.Unix()))
+	if err = d.runHooks(ctx, cert, serial, env); err != nil {
+		return err
+	}
+	d.metrics.lastSuccess.SetToCurrentTime()
+	return nil
 }
 
 // runHooks runs the hooks of cert in order, if they did not succeed for serial before. It stops
@@ -183,10 +191,12 @@ func (d *delivery) runHooks(ctx context.Context, cert *certificate, serial strin
 		// only its start.
 		log := d.log.With("dns_name", cert.name, "hook", i+1, "command", h.Command[0])
 		if runErr != nil {
+			d.metrics.hooks.WithLabelValues(cert.name, "error").Inc()
 			log.WarnContext(ctx, "the hook failed, the client will run it again on the next reconcile",
 				"error", runErr, "output", string(out[:min(len(out), maxHookOutput)]))
 			return fmt.Errorf("hook %d of %s: %w", i+1, cert.name, runErr)
 		}
+		d.metrics.hooks.WithLabelValues(cert.name, "ok").Inc()
 		log.InfoContext(ctx, "the hook succeeded")
 	}
 	if err = os.MkdirAll(d.hookDir, 0o700); err != nil {
