@@ -17,7 +17,6 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
-	"math/big"
 	"net/url"
 	"os"
 	"time"
@@ -30,8 +29,6 @@ const (
 	caLifetime = 10 * 365 * 24 * time.Hour
 	// clockSkew moves NotBefore back, so that a machine with a slow clock accepts a new certificate.
 	clockSkew = 5 * time.Minute
-	// serialBits is the size of a random certificate serial number.
-	serialBits = 128
 
 	caCertStorageKey = "intercert/identity-ca/ca.crt"
 	caKeyStorageKey  = "intercert/identity-ca/ca.key"
@@ -130,13 +127,9 @@ func newCA() ([]byte, []byte, error) {
 	if err != nil {
 		return nil, nil, fmt.Errorf("make the identity CA key: %w", err)
 	}
-	serial, err := randomSerial()
-	if err != nil {
-		return nil, nil, err
-	}
 	now := time.Now()
+	// x509.CreateCertificate makes a random serial number.
 	template := &x509.Certificate{
-		SerialNumber:          serial,
 		Subject:               pkix.Name{CommonName: "intercert identity CA"},
 		NotBefore:             now.Add(-clockSkew),
 		NotAfter:              now.Add(caLifetime),
@@ -186,31 +179,18 @@ func (ca *CA) Sign(pub crypto.PublicKey, hostname string, lifetime time.Duration
 	if err != nil {
 		return nil, err
 	}
-	serial, err := randomSerial()
-	if err != nil {
-		return nil, err
-	}
 	now := time.Now()
 	template := &x509.Certificate{
-		SerialNumber: serial,
-		Subject:      pkix.Name{CommonName: hostname},
-		URIs:         []*url.URL{{Scheme: "intercert", Opaque: "machine:" + id}},
-		NotBefore:    now.Add(-clockSkew),
-		NotAfter:     now.Add(lifetime),
-		KeyUsage:     x509.KeyUsageDigitalSignature,
-		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
+		Subject:     pkix.Name{CommonName: hostname},
+		URIs:        []*url.URL{{Scheme: "intercert", Opaque: "machine:" + id}},
+		NotBefore:   now.Add(-clockSkew),
+		NotAfter:    now.Add(lifetime),
+		KeyUsage:    x509.KeyUsageDigitalSignature,
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageClientAuth},
 	}
 	der, err := x509.CreateCertificate(rand.Reader, template, ca.cert, pub, ca.key)
 	if err != nil {
 		return nil, fmt.Errorf("sign the certificate of machine %s: %w", id, err)
 	}
 	return der, nil
-}
-
-func randomSerial() (*big.Int, error) {
-	serial, err := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), serialBits))
-	if err != nil {
-		return nil, fmt.Errorf("make a serial number: %w", err)
-	}
-	return serial, nil
 }

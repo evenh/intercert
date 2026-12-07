@@ -19,11 +19,8 @@ var keygenCmd = &cobra.Command{
 Give the key to the machines, for example in Ansible Vault.
 Put only the hash in server.policy.keys in the server configuration.`,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		key, hash, err := identity.NewEnrollmentKey()
-		if err != nil {
-			return err
-		}
-		_, err = fmt.Fprintf(cmd.OutOrStdout(), "key:    %s\nsha256: %s\n", key, hash)
+		key, hash := identity.NewEnrollmentKey()
+		_, err := fmt.Fprintf(cmd.OutOrStdout(), "key:    %s\nsha256: %s\n", key, hash)
 		return err
 	},
 }

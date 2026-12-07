@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"encoding/hex"
-	"fmt"
 )
 
 // enrollmentKeySize is the number of random bytes in an enrollment key.
@@ -13,13 +12,11 @@ const enrollmentKeySize = 32
 
 // NewEnrollmentKey returns a new random enrollment key and its hash for the server
 // configuration.
-func NewEnrollmentKey() (string, string, error) {
+func NewEnrollmentKey() (string, string) {
 	b := make([]byte, enrollmentKeySize)
-	if _, err := rand.Read(b); err != nil {
-		return "", "", fmt.Errorf("make an enrollment key: %w", err)
-	}
+	_, _ = rand.Read(b) // rand.Read never returns an error.
 	key := base64.RawURLEncoding.EncodeToString(b)
-	return key, HashEnrollmentKey(key), nil
+	return key, HashEnrollmentKey(key)
 }
 
 // HashEnrollmentKey returns the hex SHA-256 of key. The server configuration holds only this
