@@ -19,7 +19,7 @@ const (
 func pingServer(ctx context.Context, client api.CertificateIssuerServiceClient) error {
 	ctx, cancel := context.WithTimeout(ctx, pingTimeout)
 	defer cancel()
-	_, err := client.Ping(ctx, &api.PingRequest{Msg: "ping"})
+	_, err := client.Ping(ctx, &api.PingRequest{})
 	return err
 }
 

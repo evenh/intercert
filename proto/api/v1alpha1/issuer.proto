@@ -3,41 +3,38 @@ package api.v1alpha1;
 
 import "api/v1alpha1/certificate.proto";
 
-// Request for a certificate to be issued
+// A request for the certificate of a DNS name.
 message IssueCertRequest {
-    // Example: foo.bar.com
+    // For example www.example.com.
     string dns_name = 1;
 }
 
-// A successful response containing a issued certificate
+// The certificate of a DNS name and its private key.
 message IssueCertResponse {
-    // A blob containing the cert
+    // The PEM certificate chain, the leaf first.
     string certificate = 1;
-    // A blob containing the private key
+    // The PEM private key.
     string private_key = 2;
-    // The DNS names this certificate is valid for
+    // The DNS names of the certificate.
     repeated string names = 3;
 }
 
-// A request for ping
+// A request that makes sure that the machine can call the server.
 message PingRequest {
-    string msg = 1;
 }
 
-// A response for ping
 message PingResponse {
-    string msg = 2;
 }
 
 message OnCertificateRenewalRequest {
-    // A list of DNS names to monitor for renewals
+    // The DNS names to get renewal events for.
     repeated string dns_names = 1;
 }
 
 // An event on the renewal stream. Without check_id, the server renewed the certificate for
 // dns_name. With check_id, an administrator asks the client to check dns_name now.
 message OnCertificateRenewalResponse {
-    // Example: foo.bar.com
+    // For example www.example.com.
     string dns_name = 1;
     // The client sends this ID back in ReportStatus.
     string check_id = 2;
