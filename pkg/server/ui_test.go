@@ -1,0 +1,223 @@
+package server
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"io"
+	"log/slog"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"strings"
+	"testing"
+
+	"github.com/caddyserver/certmagic"
+
+	"github.com/evenh/intercert/pkg/store"
+	"github.com/evenh/intercert/pkg/store/storetest"
+)
+
+// uiTest is a web UI on a test database, with a fake OIDC provider.
+type uiTest struct {
+	t      *testing.T
+	issuer *fakeIssuer
+	ui     *ui
+	mux    *http.ServeMux
+}
+
+func newUITest(t *testing.T) *uiTest {
+	t.Helper()
+	db := storetest.OpenDB(t)
+	if _, err := store.EnrollMachine(t.Context(), db, store.Machine{
+		ID: "m1", Hostname: "web1", State: store.MachinePending, PublicKey: []byte{1},
+	}); err != nil {
+		t.Fatal(err)
+	}
+	f := newFakeIssuer(t)
+	c := f.config()
+	c.PublicURL = "https://intercert.example.com"
+	tokens := testVerifier(t, f)
+	logger := slog.New(slog.DiscardHandler)
+	u, err := newUI(t.Context(), c, tokens, NewAdminService(db, logger), &certmagic.FileStorage{Path: t.TempDir()},
+		newAuditLog(logger), logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mux := http.NewServeMux()
+	u.register(mux)
+	return &uiTest{t: t, issuer: f, ui: u, mux: mux}
+}
+
+// do sends a request and returns the response with its body.
+func (u *uiTest) do(req *http.Request) (*http.Response, string) {
+	rec := httptest.NewRecorder()
+	u.mux.ServeHTTP(rec, req)
+	res := rec.Result()
+	body, _ := io.ReadAll(res.Body)
+	return res, string(body)
+}
+
+// login runs the login with an ID token that has roles, and returns the session cookie.
+func (u *uiTest) login(roles []string) (*http.Response, *http.Cookie) {
+	t := u.t
+	t.Helper()
+	res, _ := u.do(httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/login", nil))
+	if res.StatusCode != http.StatusFound {
+		t.Fatalf("/login = %d", res.StatusCode)
+	}
+	redirect, err := url.Parse(res.Header.Get("Location"))
+	if err != nil || !strings.HasPrefix(redirect.String(), u.issuer.URL+"/authorize") ||
+		redirect.Query().Get("code_challenge_method") != "S256" {
+		t.Fatalf("/login redirects to %v, want the provider with PKCE", redirect)
+	}
+	loginCookie := res.Cookies()[0]
+	u.issuer.token = map[string]any{
+		"access_token": "a", "token_type": "Bearer",
+		"id_token": u.issuer.sign(t, map[string]any{"nonce": redirect.Query().Get("nonce"), "roles": roles}),
+	}
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
+		"/callback?code=c&state="+url.QueryEscape(redirect.Query().Get("state")), nil)
+	req.AddCookie(loginCookie)
+	res, _ = u.do(req)
+	for _, c := range res.Cookies() {
+		if c.Name == sessionCookie && c.Value != "" {
+			if !c.HttpOnly || !c.Secure || c.SameSite != http.SameSiteLaxMode {
+				t.Errorf("session cookie = %+v, want HttpOnly, Secure and SameSite=Lax", c)
+			}
+			return res, c
+		}
+	}
+	return res, nil
+}
+
+func (u *uiTest) request(method, path string, session *http.Cookie, form url.Values) (*http.Response, string) {
+	var body io.Reader
+	if form != nil {
+		body = strings.NewReader(form.Encode())
+	}
+	req := httptest.NewRequestWithContext(u.t.Context(), method, path, body)
+	if form != nil {
+		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	}
+	req.Header.Set("Sec-Fetch-Site", "same-origin")
+	if session != nil {
+		req.AddCookie(session)
+	}
+	return u.do(req)
+}
+
+// TestUILogin makes sure that a page needs a session, that the login makes one, and that a
+// user without a role gets no session.
+func TestUILogin(t *testing.T) {
+	t.Parallel()
+	u := newUITest(t)
+	if res, _ := u.request(http.MethodGet, "/machines", nil, nil); res.StatusCode != http.StatusSeeOther ||
+		res.Header.Get("Location") != "/login?next=%2Fmachines" {
+		t.Fatalf("/machines without a session = %d %s, want a redirect to /login",
+			res.StatusCode, res.Header.Get("Location"))
+	}
+	if res, _ := u.request(http.MethodPost, "/machines/m1/approve", nil, url.Values{}); res.StatusCode !=
+		http.StatusUnauthorized {
+		t.Errorf("POST without a session = %d, want 401", res.StatusCode)
+	}
+	res, session := u.login([]string{"intercert.read"})
+	if session == nil || res.Header.Get("Location") != "/machines" {
+		t.Fatalf("login = %d, no session", res.StatusCode)
+	}
+	res, body := u.request(http.MethodGet, "/machines", session, nil)
+	if res.StatusCode != http.StatusOK || !strings.Contains(body, "web1") || strings.Contains(body, "Approve") {
+		t.Fatalf("/machines as viewer = %d, want web1 without the Approve button", res.StatusCode)
+	}
+	if csp := res.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self'") {
+		t.Errorf("Content-Security-Policy = %q", csp)
+	}
+
+	tampered := *session
+	tampered.Value = strings.Replace(session.Value, ".", "x.", 1)
+	if res, _ = u.request(http.MethodGet, "/machines", &tampered, nil); res.StatusCode != http.StatusSeeOther {
+		t.Errorf("/machines with a changed cookie = %d, want a redirect", res.StatusCode)
+	}
+	if res, session = u.login(nil); session != nil || res.StatusCode != http.StatusForbidden {
+		t.Errorf("login without a role = %d with session %v, want 403 and no session", res.StatusCode, session)
+	}
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/callback?code=c&state=x", nil)
+	if res, _ = u.do(req); res.StatusCode != http.StatusBadRequest {
+		t.Errorf("/callback without a login = %d, want 400", res.StatusCode)
+	}
+}
+
+// TestUIActions makes sure that an admin can decide, that a viewer cannot, and that a request
+// from another origin cannot.
+func TestUIActions(t *testing.T) {
+	t.Parallel()
+	u := newUITest(t)
+	_, viewer := u.login([]string{"intercert.read"})
+	_, admin := u.login([]string{"intercert.admin"})
+
+	if res, _ := u.request(http.MethodPost, "/machines/m1/approve", viewer, url.Values{}); res.StatusCode !=
+		http.StatusForbidden {
+		t.Errorf("approve as viewer = %d, want 403", res.StatusCode)
+	}
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodPost, "/machines/m1/approve", nil)
+	req.Header.Set("Sec-Fetch-Site", "cross-site")
+	req.AddCookie(admin)
+	if res, _ := u.do(req); res.StatusCode != http.StatusForbidden {
+		t.Errorf("cross-origin approve = %d, want 403", res.StatusCode)
+	}
+	res, _ := u.request(http.MethodPost, "/machines/m1/approve", admin, url.Values{})
+	if res.StatusCode != http.StatusSeeOther || res.Header.Get("Location") != "/machines/m1" {
+		t.Fatalf("approve as admin = %d %s", res.StatusCode, res.Header.Get("Location"))
+	}
+	res, body := u.request(http.MethodGet, "/machines/m1", admin, nil)
+	if res.StatusCode != http.StatusOK || !strings.Contains(body, ">approved<") {
+		t.Errorf("/machines/m1 after approve = %d, want state approved", res.StatusCode)
+	}
+	res, _ = u.request(http.MethodPost, "/machines/m1/names", admin,
+		url.Values{"state": {"denied"}, "dns_name": {"vault.example.com"}})
+	if res.StatusCode != http.StatusSeeOther {
+		t.Errorf("deny a name = %d", res.StatusCode)
+	}
+	res, body = u.request(http.MethodGet, "/audit", viewer, nil)
+	if res.StatusCode != http.StatusOK || !strings.Contains(body, "approve_machine") ||
+		!strings.Contains(body, "deny_names") {
+		t.Errorf("/audit = %d, want both decisions", res.StatusCode)
+	}
+	if res, _ = u.request(http.MethodGet, "/machines/none", viewer, nil); res.StatusCode != http.StatusNotFound {
+		t.Errorf("/machines/none = %d, want 404", res.StatusCode)
+	}
+}
+
+// TestLocalPath makes sure that the login goes back only to a path on the server.
+func TestLocalPath(t *testing.T) {
+	t.Parallel()
+	for in, want := range map[string]string{
+		"/machines?q=web1":         "/machines?q=web1",
+		"":                         "/machines",
+		"https://evil.example.com": "/machines",
+		"//evil.example.com":       "/machines",
+		`/\evil.example.com`:       "/machines",
+		"/\t/evil.example.com":     "/machines",
+		"/\n/evil.example.com":     "/machines",
+		"/%09/evil.example.com":    "/%09/evil.example.com",
+	} {
+		if got := localPath(in); got != want {
+			t.Errorf("localPath(%q) = %q, want %q", in, got, want)
+		}
+	}
+}
+
+// TestStaticFiles makes sure that the pinned Bootstrap file did not change by mistake.
+func TestStaticFiles(t *testing.T) {
+	t.Parallel()
+	data, err := webFiles.ReadFile("web/static/bootstrap.min.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sum := sha256.Sum256(data)
+	if got := hex.EncodeToString(sum[:]); got != "9caac977a0af0c2229abd397eee3345899c4020da2a1a0b711c1cc543fe3719d" {
+		t.Errorf("SHA-256 of bootstrap.min.css = %s. If you changed it, update the comment in ui.go", got)
+	}
+	if _, err = parsePages(); err != nil {
+		t.Fatal(err)
+	}
+}

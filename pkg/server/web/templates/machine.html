@@ -1,0 +1,43 @@
+{{define "content"}}
+{{$m := .Data.Machine}}
+<nav aria-label="breadcrumb"><ol class="breadcrumb mb-2"><li class="breadcrumb-item"><a href="/machines">Machines</a></li><li class="breadcrumb-item active">{{$m.GetHostname}}</li></ol></nav>
+<div class="d-flex align-items-center justify-content-between mb-3">
+  <h1 class="h4 mb-0">{{$m.GetHostname}} {{template "state" (machineState $m)}}</h1>
+  {{if .Admin}}<div class="text-nowrap">
+    {{if ne (machineState $m) "approved"}}<form method="post" action="/machines/{{$m.GetId}}/approve" class="d-inline"><button class="btn btn-sm btn-primary">Approve</button></form>{{end}}
+    {{if eq (machineState $m) "pending"}}<form method="post" action="/machines/{{$m.GetId}}/deny" class="d-inline" data-confirm="Deny {{$m.GetHostname}}?"><button class="btn btn-sm btn-outline-danger">Deny</button></form>{{end}}
+    {{if ne (machineState $m) "revoked"}}<form method="post" action="/machines/{{$m.GetId}}/revoke" class="d-inline" data-confirm="Revoke {{$m.GetHostname}}? It cannot use the server or enroll again with the same key."><button class="btn btn-sm btn-danger">Revoke</button></form>{{end}}
+  </div>{{end}}
+</div>
+<div class="panel p-3 mb-4">
+  <dl class="row fields mb-0">
+    <dt class="col-sm-3">Machine ID</dt><dd class="col-sm-9">{{template "id" $m.GetId}}</dd>
+    <dt class="col-sm-3">Enrollment key</dt><dd class="col-sm-9">{{or $m.GetEnrollmentKey "none"}}</dd>
+    <dt class="col-sm-3">Last address</dt><dd class="col-sm-9 mono">{{or $m.GetLastIp "unknown"}}</dd>
+    <dt class="col-sm-3">Last seen</dt><dd class="col-sm-9">{{when $m.GetLastSeen}}</dd>
+    <dt class="col-sm-3 mb-0">Enrolled</dt><dd class="col-sm-9 mb-0">{{when $m.GetCreated}}</dd>
+  </dl>
+</div>
+<h2 class="h6 text-secondary text-uppercase mb-2">DNS names for a decision</h2>
+<div class="panel">
+{{if $m.GetNames}}
+  <table class="table align-middle">
+    <thead><tr><th>DNS name</th><th>State</th>{{if .Admin}}<th></th>{{end}}</tr></thead>
+    <tbody>
+    {{range $m.GetNames}}
+      <tr>
+        <td class="mono">{{.GetDnsName}}</td>
+        <td>{{template "state" (nameState .)}}</td>
+        {{if $.Admin}}<td class="text-end text-nowrap">
+          {{if ne (nameState .) "allowed"}}<form method="post" action="/machines/{{$m.GetId}}/names" class="d-inline"><input type="hidden" name="state" value="allowed"><input type="hidden" name="dns_name" value="{{.GetDnsName}}"><button class="btn btn-sm btn-outline-primary">Allow</button></form>{{end}}
+          {{if ne (nameState .) "denied"}}<form method="post" action="/machines/{{$m.GetId}}/names" class="d-inline" data-confirm="Deny {{.GetDnsName}} for {{$m.GetHostname}}?"><input type="hidden" name="state" value="denied"><input type="hidden" name="dns_name" value="{{.GetDnsName}}"><button class="btn btn-sm btn-outline-danger">Deny</button></form>{{end}}
+        </td>{{end}}
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+{{else}}
+  <p class="empty mb-0">No DNS names wait for a decision. The policy decides the other names of this machine.</p>
+{{end}}
+</div>
+{{end}}

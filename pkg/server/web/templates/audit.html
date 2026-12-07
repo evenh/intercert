@@ -1,0 +1,24 @@
+{{define "content"}}
+<h1 class="h4 mb-3">Audit</h1>
+<p class="text-secondary">The newest decisions of administrators. The calls of machines go to the audit log of the server.</p>
+<div class="panel">
+{{if .Data.Entries}}
+  <table class="table align-middle">
+    <thead><tr><th>Time</th><th>Actor</th><th>Action</th><th>Machine ID</th><th>DNS names</th></tr></thead>
+    <tbody>
+    {{range .Data.Entries}}
+      <tr>
+        <td class="text-secondary text-nowrap">{{when .GetTime}}</td>
+        <td>{{.GetActor}}</td>
+        <td><span class="mono">{{.GetAction}}</span></td>
+        <td><a href="/machines/{{.GetMachineId}}" class="mono">{{short .GetMachineId}}</a></td>
+        <td class="mono">{{join .GetDnsNames}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+{{else}}
+  <p class="empty mb-0">No decisions yet. Decisions show here when an administrator approves, denies or revokes a machine or a name.</p>
+{{end}}
+</div>
+{{end}}

@@ -1,0 +1,578 @@
+package server
+
+import (
+	"cmp"
+	"context"
+	"crypto/hmac"
+	"crypto/rand"
+	"crypto/sha256"
+	"embed"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"html/template"
+	"io/fs"
+	"log/slog"
+	"net"
+	"net/http"
+	"net/url"
+	"os"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/caddyserver/certmagic"
+	"github.com/coreos/go-oidc/v3/oidc"
+	"golang.org/x/oauth2"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
+
+	api "github.com/evenh/intercert/pkg/api/v1alpha1"
+	"github.com/evenh/intercert/pkg/config"
+)
+
+// The web UI is server-rendered from embedded templates. static/bootstrap.min.css is Bootstrap
+// 5.3.9 from https://cdn.jsdelivr.net/npm/bootstrap@5.3.9/dist/css/bootstrap.min.css, SHA-256
+// 9caac977a0af0c2229abd397eee3345899c4020da2a1a0b711c1cc543fe3719d. TestStaticFiles makes sure
+// of the hash, so a change of the file is deliberate.
+//
+//go:embed web
+var webFiles embed.FS
+
+const (
+	sessionCookie   = "intercert_session"
+	loginCookie     = "intercert_login"
+	sessionLifetime = 8 * time.Hour
+	loginLifetime   = 10 * time.Minute
+	sessionKeyName  = "intercert/ui/session-key"
+	sessionKeyLock  = "intercert/ui/session-key"
+	sessionKeySize  = 32
+	loginFailed     = "Login failed"
+	// contentSecurityPolicy allows scripts, styles and forms only from the server itself.
+	contentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; " +
+		"connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+)
+
+// ui is the web UI. Each page calls the methods of AdminService with the principal of the
+// session, so the UI and the gRPC API have one authorization path.
+type ui struct {
+	admin      *AdminService
+	oauth      *oauth2.Config
+	idVerifier *oidc.IDTokenVerifier
+	tokens     *tokenVerifier
+	key        []byte // HMAC key of the cookies. All replicas use the same key.
+	secure     bool   // The cookies are Secure, because the public URL is https.
+	pages      map[string]*template.Template
+	audit      *auditLog
+	logger     *slog.Logger
+}
+
+// newUI returns the web UI. The session key comes from storage, so a session is valid on all
+// replicas.
+func newUI(
+	ctx context.Context,
+	c config.OIDC,
+	tokens *tokenVerifier,
+	admin *AdminService,
+	storage certmagic.Storage,
+	audit *auditLog,
+	logger *slog.Logger,
+) (*ui, error) {
+	public, err := url.Parse(c.PublicURL)
+	if err != nil || public.Host == "" {
+		return nil, fmt.Errorf("server.oidc.public-url %q is not a valid URL", c.PublicURL)
+	}
+	var secret string
+	if c.ClientSecretFile != "" {
+		data, readErr := os.ReadFile(c.ClientSecretFile)
+		if readErr != nil {
+			return nil, fmt.Errorf("read the OIDC client secret: %w", readErr)
+		}
+		secret = strings.TrimSpace(string(data))
+	}
+	key, err := loadOrCreateKey(ctx, storage)
+	if err != nil {
+		return nil, err
+	}
+	pages, err := parsePages()
+	if err != nil {
+		return nil, err
+	}
+	return &ui{
+		admin: admin,
+		oauth: &oauth2.Config{
+			ClientID: c.ClientID, ClientSecret: secret, Endpoint: tokens.provider.Endpoint(),
+			RedirectURL: strings.TrimSuffix(public.String(), "/") + "/callback",
+			Scopes:      []string{oidc.ScopeOpenID, "profile", "email"},
+		},
+		idVerifier: tokens.provider.Verifier(&oidc.Config{ClientID: c.ClientID}),
+		tokens:     tokens,
+		key:        key,
+		secure:     public.Scheme == "https",
+		pages:      pages,
+		audit:      audit,
+		logger:     logger,
+	}, nil
+}
+
+// loadOrCreateKey returns the session key from storage. If storage has none, it makes one.
+func loadOrCreateKey(ctx context.Context, storage certmagic.Storage) ([]byte, error) {
+	if err := storage.Lock(ctx, sessionKeyLock); err != nil {
+		return nil, fmt.Errorf("lock the session key: %w", err)
+	}
+	defer func() { _ = storage.Unlock(context.WithoutCancel(ctx), sessionKeyLock) }()
+	key, err := storage.Load(ctx, sessionKeyName)
+	if err == nil {
+		return key, nil
+	}
+	if !errors.Is(err, fs.ErrNotExist) {
+		return nil, fmt.Errorf("load the session key: %w", err)
+	}
+	key = make([]byte, sessionKeySize)
+	_, _ = rand.Read(key)
+	if err = storage.Store(ctx, sessionKeyName, key); err != nil {
+		return nil, fmt.Errorf("store the session key: %w", err)
+	}
+	return key, nil
+}
+
+// staticVersion returns a short hash of the static files. The layout adds it to the URLs of the
+// files, so a browser loads the new files after an upgrade, in spite of the cache.
+func staticVersion() string {
+	h := sha256.New()
+	_ = fs.WalkDir(webFiles, "web/static", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, readErr := webFiles.ReadFile(path)
+		h.Write(data)
+		return readErr
+	})
+	return hex.EncodeToString(h.Sum(nil))[:12]
+}
+
+// templateFuncs returns the functions of the templates.
+func templateFuncs() template.FuncMap {
+	version := staticVersion()
+	return template.FuncMap{
+		"static": func(name string) string { return "/static/" + name + "?v=" + version },
+		"short": func(s string) string {
+			const n = 12
+			if len(s) <= n {
+				return s
+			}
+			return s[:n] + "…"
+		},
+		"when": func(unix int64) string {
+			if unix == 0 {
+				return "never"
+			}
+			return time.Unix(unix, 0).UTC().Format("2006-01-02 15:04 UTC")
+		},
+		"join": func(s []string) string { return strings.Join(s, " ") },
+		"machineState": func(m *api.Machine) string {
+			return strings.ToLower(strings.TrimPrefix(m.GetState().String(), "ENROLLMENT_STATE_"))
+		},
+		"nameState": func(n *api.MachineName) string {
+			return strings.ToLower(strings.TrimPrefix(n.GetState().String(), "NAME_STATE_"))
+		},
+		"pendingNames": func(m *api.Machine) int {
+			n := 0
+			for _, name := range m.GetNames() {
+				if name.GetState() == api.NameState_NAME_STATE_PENDING {
+					n++
+				}
+			}
+			return n
+		},
+		// badge gives the Bootstrap classes for a state: green allowed, amber pending, red refused.
+		"badge": func(state string) string {
+			switch state {
+			case "approved", "allowed":
+				return "bg-success-subtle text-success-emphasis border-success-subtle"
+			case "pending":
+				return "bg-warning-subtle text-warning-emphasis border-warning-subtle"
+			case "denied", "revoked":
+				return "bg-danger-subtle text-danger-emphasis border-danger-subtle"
+			}
+			return "bg-secondary-subtle text-secondary-emphasis border-secondary-subtle"
+		},
+	}
+}
+
+// parsePages returns one template for each page, with the layout.
+func parsePages() (map[string]*template.Template, error) {
+	pages := map[string]*template.Template{}
+	for _, name := range []string{"machines", "machine", "audit", "error"} {
+		t, err := template.New(name).Funcs(templateFuncs()).
+			ParseFS(webFiles, "web/templates/layout.html", "web/templates/"+name+".html")
+		if err != nil {
+			return nil, fmt.Errorf("parse the template %s: %w", name, err)
+		}
+		pages[name] = t
+	}
+	return pages, nil
+}
+
+// register adds the routes of the UI to mux.
+func (u *ui) register(mux *http.ServeMux) {
+	static, _ := fs.Sub(webFiles, "web/static")
+	files := http.FileServerFS(static)
+	mux.Handle(
+		"GET /static/",
+		http.StripPrefix("/static/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.Header().Set("Cache-Control", "public, max-age=86400")
+			files.ServeHTTP(w, r)
+		})),
+	)
+	mux.HandleFunc("GET /login", u.login)
+	mux.HandleFunc("GET /callback", u.callback)
+	protect := http.NewCrossOriginProtection()
+	page := func(pattern string, h func(http.ResponseWriter, *http.Request, principal)) {
+		mux.Handle(pattern, protect.Handler(u.withSession(h)))
+	}
+	page("POST /logout", u.logout)
+	page("GET /{$}", func(w http.ResponseWriter, r *http.Request, _ principal) {
+		http.Redirect(w, r, "/machines", http.StatusSeeOther)
+	})
+	page("GET /machines", u.machines)
+	page("GET /machines/{id}", u.machine)
+	page("POST /machines/{id}/{action}", u.decide)
+	page("GET /audit", u.auditPage)
+}
+
+// withSession calls h with the principal of the session. Without a session, a GET goes to the
+// login, and a POST gets 401.
+func (u *ui) withSession(h func(http.ResponseWriter, *http.Request, principal)) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Security-Policy", contentSecurityPolicy)
+		w.Header().Set("X-Content-Type-Options", "nosniff")
+		w.Header().Set("Referrer-Policy", "same-origin")
+		var s session
+		if c, err := r.Cookie(sessionCookie); err == nil && u.verifyCookie(c.Value, &s) == nil &&
+			time.Now().Unix() < s.Expires {
+			p := principal{subject: s.Subject, name: s.Name, role: s.Role}
+			h(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, p)), p)
+			return
+		}
+		if r.Method != http.MethodGet {
+			http.Error(w, "log in first", http.StatusUnauthorized)
+			return
+		}
+		http.Redirect(w, r, "/login?next="+url.QueryEscape(r.URL.RequestURI()), http.StatusSeeOther)
+	})
+}
+
+// session is the content of the session cookie.
+// ponytail: the role is fixed at the login. A changed role applies at the next login, at the
+// latest after sessionLifetime.
+type session struct {
+	Subject string `json:"sub"`
+	Name    string `json:"name"`
+	Role    role   `json:"role"`
+	Expires int64  `json:"exp"`
+}
+
+// loginState is the content of the login cookie, from the redirect to the provider to the callback.
+type loginState struct {
+	State    string `json:"state"`
+	Nonce    string `json:"nonce"`
+	Verifier string `json:"verifier"`
+	Next     string `json:"next"` // The local path to open after the login.
+	Expires  int64  `json:"exp"`
+}
+
+// signCookie returns v as JSON with an HMAC-SHA256 signature.
+func (u *ui) signCookie(v any) string {
+	data, _ := json.Marshal(v)
+	payload := base64.RawURLEncoding.EncodeToString(data)
+	mac := hmac.New(sha256.New, u.key)
+	mac.Write([]byte(payload))
+	return payload + "." + base64.RawURLEncoding.EncodeToString(mac.Sum(nil))
+}
+
+// verifyCookie puts the signed value into v if the signature is valid.
+func (u *ui) verifyCookie(value string, v any) error {
+	payload, sig, ok := strings.Cut(value, ".")
+	if !ok {
+		return errors.New("the cookie has no signature")
+	}
+	got, err := base64.RawURLEncoding.DecodeString(sig)
+	if err != nil {
+		return err
+	}
+	mac := hmac.New(sha256.New, u.key)
+	mac.Write([]byte(payload))
+	if !hmac.Equal(got, mac.Sum(nil)) {
+		return errors.New("the signature of the cookie is not valid")
+	}
+	data, err := base64.RawURLEncoding.DecodeString(payload)
+	if err != nil {
+		return err
+	}
+	return json.Unmarshal(data, v)
+}
+
+func (u *ui) setCookie(w http.ResponseWriter, name, value string, lifetime time.Duration) {
+	//nolint:gosec // Secure follows the scheme of the public URL. Only a local test uses http.
+	http.SetCookie(w, &http.Cookie{
+		Name: name, Value: value, Path: "/", MaxAge: int(lifetime.Seconds()),
+		HttpOnly: true, Secure: u.secure, SameSite: http.SameSiteLaxMode,
+	})
+}
+
+// login sends the browser to the provider with PKCE, a state and a nonce.
+func (u *ui) login(w http.ResponseWriter, r *http.Request) {
+	l := loginState{
+		State: rand.Text(), Nonce: rand.Text(), Verifier: oauth2.GenerateVerifier(),
+		Next: localPath(r.URL.Query().Get("next")), Expires: time.Now().Add(loginLifetime).Unix(),
+	}
+	u.setCookie(w, loginCookie, u.signCookie(l), loginLifetime)
+	http.Redirect(w, r, u.oauth.AuthCodeURL(l.State, oauth2.S256ChallengeOption(l.Verifier), oidc.Nonce(l.Nonce)),
+		http.StatusFound)
+}
+
+// callback exchanges the code for tokens, verifies the ID token and starts the session.
+func (u *ui) callback(w http.ResponseWriter, r *http.Request) {
+	ctx := r.Context()
+	var l loginState
+	c, err := r.Cookie(loginCookie)
+	if err != nil || u.verifyCookie(c.Value, &l) != nil || time.Now().Unix() >= l.Expires ||
+		r.URL.Query().Get("state") != l.State {
+		u.render(w, r, http.StatusBadRequest, "error", page{Title: loginFailed, Data: message{
+			loginFailed, "The login expired or did not start here. Open the UI again.",
+		}})
+		return
+	}
+	u.setCookie(w, loginCookie, "", -1)
+	token, err := u.oauth.Exchange(ctx, r.URL.Query().Get("code"), oauth2.VerifierOption(l.Verifier))
+	if err != nil {
+		u.loginFailed(w, r, fmt.Errorf("exchange the code: %w", err))
+		return
+	}
+	raw, _ := token.Extra("id_token").(string)
+	idToken, err := u.idVerifier.Verify(ctx, raw)
+	if err != nil {
+		u.loginFailed(w, r, fmt.Errorf("verify the ID token: %w", err))
+		return
+	}
+	if idToken.Nonce != l.Nonce {
+		u.loginFailed(w, r, errors.New("the nonce of the ID token does not match"))
+		return
+	}
+	var claims map[string]any
+	if err = idToken.Claims(&claims); err != nil {
+		u.loginFailed(w, r, fmt.Errorf("read the claims: %w", err))
+		return
+	}
+	p := u.tokens.principal(idToken.Subject, claims)
+	u.audit.logger.InfoContext(ctx, "web login", "event", "ui", methodKey, "Login", "ip", clientIP(r),
+		"actor", p.actor(), "role", p.role.String())
+	if p.role == roleNone {
+		u.render(w, r, http.StatusForbidden, "error", page{Title: "No access", Data: message{
+			"No access", "You logged in as " + p.actor() + ", but you have no intercert role. Ask an administrator.",
+		}})
+		return
+	}
+	u.setCookie(w, sessionCookie, u.signCookie(session{
+		Subject: p.subject, Name: p.name, Role: p.role, Expires: time.Now().Add(sessionLifetime).Unix(),
+	}), sessionLifetime)
+	http.Redirect(w, r, l.Next, http.StatusSeeOther)
+}
+
+// localPath returns p if it is a path on this server, else "/machines". It stops an open
+// redirect through the next parameter of the login. Browsers remove tabs and line breaks from
+// a URL, so a control character can make "/\t/host" into "//host".
+func localPath(p string) string {
+	u, err := url.Parse(p)
+	if err != nil || u.Scheme != "" || u.Host != "" || !strings.HasPrefix(p, "/") ||
+		strings.HasPrefix(p, "//") || strings.HasPrefix(p, "/\\") || strings.ContainsFunc(p, unicode.IsControl) {
+		return "/machines"
+	}
+	return p
+}
+
+func (u *ui) loginFailed(w http.ResponseWriter, r *http.Request, err error) {
+	u.logger.WarnContext(r.Context(), "a web login failed", "error", err)
+	u.render(w, r, http.StatusUnauthorized, "error", page{Title: loginFailed, Data: message{
+		loginFailed, "The provider did not confirm the login. Open the UI again.",
+	}})
+}
+
+func (u *ui) logout(w http.ResponseWriter, r *http.Request, _ principal) {
+	u.setCookie(w, sessionCookie, "", -1)
+	u.render(w, r, http.StatusOK, "error", page{Title: "Logged out", Data: message{
+		"Logged out", "You logged out of intercert. Open the UI again to log in.",
+	}})
+}
+
+// page is the data of a template.
+type page struct {
+	Title string
+	Nav   string
+	User  *userView
+	Admin bool
+	Data  any
+}
+
+type userView struct{ Name, Role string }
+
+type message struct{ Title, Message string }
+
+func (u *ui) page(p principal, title, nav string, data any) page {
+	return page{
+		Title: title, Nav: nav, Admin: p.role >= roleAdmin, Data: data,
+		User: &userView{Name: cmp.Or(p.name, p.subject), Role: p.role.String()},
+	}
+}
+
+func (u *ui) render(w http.ResponseWriter, r *http.Request, code int, name string, data page) {
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Security-Policy", contentSecurityPolicy)
+	w.WriteHeader(code)
+	if err := u.pages[name].ExecuteTemplate(w, "layout", data); err != nil {
+		u.logger.ErrorContext(r.Context(), "cannot render the page", "page", name, "error", err)
+	}
+}
+
+// fail renders the error page for an error of AdminService.
+func (u *ui) fail(w http.ResponseWriter, r *http.Request, p principal, err error) {
+	var code int
+	switch status.Code(err) { //nolint:exhaustive // The other codes give 500.
+	case codes.PermissionDenied:
+		code = http.StatusForbidden
+	case codes.NotFound:
+		code = http.StatusNotFound
+	case codes.InvalidArgument:
+		code = http.StatusBadRequest
+	case codes.Unavailable:
+		code = http.StatusServiceUnavailable
+	default:
+		code = http.StatusInternalServerError
+	}
+	u.render(w, r, code, "error", u.page(p, http.StatusText(code), "", message{
+		http.StatusText(code), status.Convert(err).Message(),
+	}))
+}
+
+func (u *ui) machines(w http.ResponseWriter, r *http.Request, p principal) {
+	res, err := u.admin.ListMachines(r.Context(), &api.ListMachinesRequest{})
+	if err != nil {
+		u.fail(w, r, p, err)
+		return
+	}
+	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
+	machines := slices.DeleteFunc(res.GetMachines(), func(m *api.Machine) bool { return !matches(m, q) })
+	// The machines that wait for a decision come first.
+	slices.SortStableFunc(machines, func(a, b *api.Machine) int {
+		return cmp.Compare(waitRank(a), waitRank(b))
+	})
+	u.render(w, r, http.StatusOK, "machines", u.page(p, "Machines", "machines", struct {
+		Machines []*api.Machine
+		Query    string
+	}{machines, r.URL.Query().Get("q")}))
+}
+
+// waitRank is 0 for a machine that waits for a decision, and 1 for the others.
+func waitRank(m *api.Machine) int {
+	if m.GetState() == api.EnrollmentState_ENROLLMENT_STATE_PENDING {
+		return 0
+	}
+	for _, n := range m.GetNames() {
+		if n.GetState() == api.NameState_NAME_STATE_PENDING {
+			return 0
+		}
+	}
+	return 1
+}
+
+// matches reports whether the filter q matches m. An empty q matches all machines.
+func matches(m *api.Machine, q string) bool {
+	if q == "" {
+		return true
+	}
+	fields := []string{
+		m.GetId(), strings.ToLower(m.GetHostname()), strings.ToLower(m.GetState().String()),
+		strings.ToLower(m.GetEnrollmentKey()),
+	}
+	for _, n := range m.GetNames() {
+		fields = append(fields, n.GetDnsName())
+	}
+	return slices.ContainsFunc(fields, func(f string) bool { return strings.Contains(f, q) })
+}
+
+func (u *ui) machine(w http.ResponseWriter, r *http.Request, p principal) {
+	m, err := u.admin.GetMachine(r.Context(), &api.GetMachineRequest{MachineId: r.PathValue("id")})
+	if err != nil {
+		u.fail(w, r, p, err)
+		return
+	}
+	u.render(w, r, http.StatusOK, "machine", u.page(p, m.GetHostname(), "machines", struct {
+		Machine *api.Machine
+	}{m}))
+}
+
+// decide runs an action of an administrator and goes back to the machine.
+func (u *ui) decide(w http.ResponseWriter, r *http.Request, p principal) {
+	ctx, id, action := r.Context(), r.PathValue("id"), r.PathValue("action")
+	req := &api.DecideMachineRequest{MachineId: id}
+	var err error
+	var names []string
+	switch action {
+	case "approve":
+		_, err = u.admin.ApproveMachine(ctx, req)
+	case "deny":
+		_, err = u.admin.DenyMachine(ctx, req)
+	case "revoke":
+		_, err = u.admin.RevokeMachine(ctx, req)
+	case "names":
+		state := api.NameState_NAME_STATE_ALLOWED
+		if r.PostFormValue("state") == "denied" {
+			state = api.NameState_NAME_STATE_DENIED
+		}
+		names = r.PostForm["dns_name"]
+		if len(names) == 0 {
+			err = status.Error(codes.InvalidArgument, "select a DNS name")
+			break
+		}
+		_, err = u.admin.DecideNames(ctx, &api.DecideNamesRequest{MachineId: id, State: state, DnsNames: names})
+	default:
+		http.NotFound(w, r)
+		return
+	}
+	u.audit.logger.InfoContext(ctx, "web action", "event", "ui", methodKey, action, "ip", clientIP(r),
+		"actor", p.actor(), "machine_id", id, "dns_names", names, "code", status.Code(err).String())
+	if err != nil {
+		u.fail(w, r, p, err)
+		return
+	}
+	http.Redirect(w, r, "/machines/"+url.PathEscape(id), http.StatusSeeOther)
+}
+
+func (u *ui) auditPage(w http.ResponseWriter, r *http.Request, p principal) {
+	res, err := u.admin.ListAudit(r.Context(), &api.ListAuditRequest{})
+	if err != nil {
+		u.fail(w, r, p, err)
+		return
+	}
+	u.render(w, r, http.StatusOK, "audit", u.page(p, "Audit", "audit", struct {
+		Entries []*api.AuditEntry
+	}{res.GetEntries()}))
+}
+
+// clientIP returns the address of the browser for the audit log. Behind the Istio gateway,
+// X-Envoy-External-Address has the address that the gateway trusts. The address is only for
+// the log and never authorizes a request.
+func clientIP(r *http.Request) string {
+	if a := r.Header.Get("X-Envoy-External-Address"); a != "" {
+		return a
+	}
+	host, _, err := net.SplitHostPort(r.RemoteAddr)
+	if err != nil {
+		return r.RemoteAddr
+	}
+	return host
+}
