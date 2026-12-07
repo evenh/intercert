@@ -372,6 +372,29 @@ intercert admin audit                                     # the newest decisions
 A decision applies to all replicas in not more than 30 seconds. Each decision goes to the
 `admin_audit` table with the name and the subject of the user, in the same transaction.
 
+### Web UI
+
+The server serves a web UI on the HTTP listener if `server.oidc.public-url` is set. The UI has
+pages for the machines, each machine with its DNS names, and the audit. An admin can approve,
+deny and revoke machines, and allow or deny names. A viewer can only read.
+
+```yaml
+server:
+  oidc:
+    # ... as above
+    public-url: https://intercert.example.com  # The redirect URL is <public-url>/callback.
+    client-secret-file: /secrets/oidc-client-secret  # Optional. Without it, the UI uses PKCE only.
+```
+
+- The login uses the authorization code flow with PKCE. The role comes from the ID token.
+- The session is a signed cookie for 8 hours. The key is in the database, so the session is
+  valid on all replicas. A changed role applies at the next login.
+- Each action and each login goes to the audit log on stdout with `event=ui`. The address
+  comes from `X-Envoy-External-Address` (the Istio gateway), or from the TCP peer. The address
+  is only for the log.
+- The UI needs no JavaScript. A Content-Security-Policy allows scripts and styles only from
+  the server. The CSS is a pinned copy of Bootstrap 5.3.9 with a small theme.
+
 **Break-glass.** If the OIDC provider is not available, change the state in the database:
 
 ```sql

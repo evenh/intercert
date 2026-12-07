@@ -21,7 +21,7 @@ TLS-ALPN-01 challenges.
 | `main.go`, `cmd/` | Cobra commands: `serve`, `client`, `client enroll`, `keygen`, `admin` (the admin API with a device login), `version`. Viper reads the configuration from `--config` or `~/.intercert/config.yaml`. `client --service` runs under the Windows service control manager. |
 | `proto/api/v1alpha1/api.proto` | API definition. Run `make proto` after a change (`buf` is necessary). |
 | `pkg/api/v1alpha1/` | Generated code. Do not edit it by hand. |
-| `pkg/server/` | Issuer service (CertMagic), policy (domain allowlist, rules, defaults), enrollment service, distribution of renewal events, the audit, metrics and auth interceptors, the HTTP listener (`/healthz`, `/readyz`, `/metrics`), the server certificate sources. |
+| `pkg/server/` | Issuer service (CertMagic), policy (domain allowlist, rules, defaults), enrollment service, distribution of renewal events, the audit, metrics and auth interceptors, the admin API, the HTTP listener (`/healthz`, `/readyz`, `/metrics`), the web UI (`ui.go`, templates and static files in `web/`), the server certificate sources. |
 | `pkg/identity/` | Identity CA, `MachineID` (SHA-256 of the SPKI), enrollment keys and `TLSConfig`, which the server and the client share. |
 | `pkg/store/storetest/` | `OpenDB(t)`: a migrated test database in its own schema, for tests outside `pkg/store`. |
 | `pkg/client/` | Client run loop, worker queue, renewal stream, reconcile, delivery to the outputs and the hooks. |
@@ -170,6 +170,10 @@ The gRPC transport uses TLS 1.3 and client certificates. The policy decides each
 - Administration goes through `AdminService` with OIDC. Do not add other admin paths.
   - Each admin method needs a bearer token that `tokenVerifier` verifies. A client certificate
     never authorizes an admin method, and a token never authorizes a machine method.
+  - The web UI calls the `AdminService` methods in the process. Do not add a database call
+    to a UI handler.
+  - Do not load a script or a style from another origin. The Content-Security-Policy allows
+    only the server itself. Do not use inline styles or scripts.
   - Each admin method calls `require` with its role first. A decision writes its audit entry in
     the same transaction (`store.InTx`).
 - Each path that gives a certificate or a renewal event to a machine must call

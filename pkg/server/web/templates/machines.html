@@ -1,0 +1,37 @@
+{{define "content"}}
+<div class="d-flex align-items-baseline justify-content-between mb-3">
+  <h1 class="h4 mb-0">Machines <span class="text-secondary fw-normal">{{len .Data.Machines}}</span></h1>
+</div>
+<form method="get" action="/machines" class="mb-3" role="search">
+  <input type="search" name="q" value="{{.Data.Query}}" class="form-control" placeholder="Filter by hostname, machine ID, state, enrollment key or DNS name" aria-label="Filter">
+</form>
+<div class="panel">
+{{if .Data.Machines}}
+  <table class="table table-hover align-middle">
+    <thead><tr><th>Hostname</th><th>Machine ID</th><th>State</th><th>DNS names</th><th>Last seen</th><th>Enrollment key</th>{{if .Admin}}<th></th>{{end}}</tr></thead>
+    <tbody>
+    {{range .Data.Machines}}
+      <tr>
+        <td><a href="/machines/{{.GetId}}" class="fw-medium">{{.GetHostname}}</a></td>
+        <td>{{template "id" .GetId}}</td>
+        <td>{{template "state" (machineState .)}}</td>
+        <td>{{with pendingNames .}}<span class="badge state {{badge "pending"}}">{{.}} pending</span>{{else}}<span class="text-secondary">{{len .GetNames}}</span>{{end}}</td>
+        <td class="text-secondary">{{when .GetLastSeen}}</td>
+        <td class="text-secondary">{{.GetEnrollmentKey}}</td>
+        {{if $.Admin}}<td class="text-end text-nowrap">
+          {{if eq (machineState .) "pending"}}
+          <form method="post" action="/machines/{{.GetId}}/approve" class="d-inline"><button class="btn btn-sm btn-primary">Approve</button></form>
+          <form method="post" action="/machines/{{.GetId}}/deny" class="d-inline" data-confirm="Deny {{.GetHostname}}?"><button class="btn btn-sm btn-outline-danger">Deny</button></form>
+          {{end}}
+        </td>{{end}}
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+{{else if .Data.Query}}
+  <p class="empty mb-0">No machine matches “{{.Data.Query}}”.</p>
+{{else}}
+  <p class="empty mb-0">No machines yet. To enroll a machine, run <code>intercert client enroll --host &lt;server&gt; --enrollment-key-file &lt;file&gt;</code> on it.</p>
+{{end}}
+</div>
+{{end}}

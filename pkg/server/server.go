@@ -61,9 +61,18 @@ func Run(ctx context.Context, config *config.ServerConfig, userAgent string, log
 	wg.Go(func() {
 		store.ListenRenewed(ctx, db, logger.With("component", "renewals"), issuerService.renewals.deliver)
 	})
+	auth := newAuthenticator(func(ctx context.Context, id, ip string) (store.Machine, error) {
+		return store.SeenMachine(ctx, db, id, ip)
+	}, logger.With("component", "auth"))
+	admin := NewAdminService(db, logger.With("component", "admin"))
+	audit := newAuditLog(logger.With("component", "audit"))
+	web, err := newWeb(ctx, config.OIDC, auth, admin, storage, audit, logger)
+	if err != nil {
+		return err
+	}
 	// The HTTP listener starts first, so the liveness probe works while CertMagic gets the
 	// server certificate.
-	health, grpcMetrics, err := startHTTP(ctx, &wg, config, db, issuerService, logger)
+	health, grpcMetrics, err := startHTTP(ctx, &wg, config, db, issuerService, web, logger)
 	if err != nil {
 		return err
 	}
@@ -80,19 +89,9 @@ func Run(ctx context.Context, config *config.ServerConfig, userAgent string, log
 	}
 	health.serving.Store(true)
 
-	auth := newAuthenticator(func(ctx context.Context, id, ip string) (store.Machine, error) {
-		return store.SeenMachine(ctx, db, id, ip)
-	}, logger.With("component", "auth"))
-	if config.OIDC.Issuer != "" {
-		if auth.tokens, err = newTokenVerifier(ctx, config.OIDC); err != nil {
-			return err
-		}
-	}
 	enrollment := NewEnrollmentService(db, ca, issuerService.policy, config.IdentityLifetime,
 		logger.With("component", "enrollment"))
-	s := newGRPCServer(serverTLSConfig(getCertificate, ca), grpcMetrics,
-		newAuditLog(logger.With("component", "audit")), auth, issuerService, enrollment,
-		NewAdminService(db, logger.With("component", "admin")))
+	s := newGRPCServer(serverTLSConfig(getCertificate, ca), grpcMetrics, audit, auth, issuerService, enrollment, admin)
 	logger.InfoContext(ctx, "listening", "port", config.Port, "http_addr", config.HTTPAddr)
 
 	// At shutdown, /readyz gives 503 at once. GracefulStop comes after ShutdownDelay, so load
@@ -114,6 +113,7 @@ func startHTTP(
 	config *config.ServerConfig,
 	db *sql.DB,
 	issuer *IssuerService,
+	web *ui,
 	logger *slog.Logger,
 ) (*readiness, *grpcMetrics, error) {
 	reg := newRegistry()
@@ -125,8 +125,36 @@ func startHTTP(
 	if err != nil {
 		return nil, nil, fmt.Errorf("listen on %s: %w", config.HTTPAddr, err)
 	}
-	wg.Go(func() { serveHTTP(ctx, ln, newHTTPHandler(reg, health), logger.With("component", "http")) })
+	mux := newHTTPHandler(reg, health)
+	if web != nil {
+		web.register(mux)
+	}
+	wg.Go(func() { serveHTTP(ctx, ln, mux, logger.With("component", "http")) })
 	return health, newGRPCMetrics(reg), nil
+}
+
+// newWeb sets the token verifier of auth if OIDC is configured. Then it returns the web UI, or
+// nil if the UI has no public URL.
+func newWeb(
+	ctx context.Context,
+	c config.OIDC,
+	auth *authenticator,
+	admin *AdminService,
+	storage certmagic.Storage,
+	audit *auditLog,
+	logger *slog.Logger,
+) (*ui, error) {
+	if c.Issuer == "" {
+		return nil, nil //nolint:nilnil // A nil UI means that the UI is off.
+	}
+	var err error
+	if auth.tokens, err = newTokenVerifier(ctx, c); err != nil {
+		return nil, err
+	}
+	if c.PublicURL == "" {
+		return nil, nil //nolint:nilnil // A nil UI means that the UI is off.
+	}
+	return newUI(ctx, c, auth.tokens, admin, storage, audit, logger.With("component", "ui"))
 }
 
 // identityCA returns the identity CA from files, or from storage if no files are configured.

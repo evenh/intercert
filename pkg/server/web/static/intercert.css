@@ -1,0 +1,146 @@
+/* intercert.css sets the theme of the web UI on top of Bootstrap 5.3. It changes only the
+   Bootstrap CSS variables and a few classes: a quiet console in the style of Tailscale and
+   Vault, with one accent color. Color shows state only. */
+:root {
+  --bs-body-font-family: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --bs-body-font-size: 0.875rem;
+  --bs-body-bg: #f7f8fa;
+  --bs-body-color: #1f2328;
+  --bs-secondary-color: #6b7280;
+  --bs-border-color: #e4e7ec;
+  --bs-primary: #4f46e5;
+  --bs-primary-rgb: 79, 70, 229;
+  --bs-link-color: #4f46e5;
+  --bs-link-color-rgb: 79, 70, 229;
+  --bs-link-hover-color: #3730a3;
+  --bs-link-hover-color-rgb: 55, 48, 163;
+  --bs-border-radius: 0.375rem;
+}
+
+.btn-primary {
+  --bs-btn-bg: #4f46e5;
+  --bs-btn-border-color: #4f46e5;
+  --bs-btn-hover-bg: #4338ca;
+  --bs-btn-hover-border-color: #4338ca;
+  --bs-btn-active-bg: #3730a3;
+  --bs-btn-active-border-color: #3730a3;
+}
+
+.topbar {
+  background: #fff;
+  border-bottom: 1px solid var(--bs-border-color);
+}
+
+.topbar .navbar-brand {
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.topbar .nav-link {
+  color: var(--bs-secondary-color);
+  font-weight: 500;
+}
+
+.topbar .nav-link.active {
+  color: var(--bs-body-color);
+  box-shadow: inset 0 -2px 0 var(--bs-primary);
+}
+
+.panel {
+  background: #fff;
+  border: 1px solid var(--bs-border-color);
+  border-radius: var(--bs-border-radius);
+  box-shadow: 0 1px 2px rgba(16, 24, 40, 0.04);
+}
+
+/* A wide table scrolls inside its panel on a small screen. */
+.panel:has(> .table) {
+  overflow-x: auto;
+}
+
+.panel > .table {
+  margin-bottom: 0;
+}
+
+.table > :not(caption) > * > * {
+  padding: 0.6rem 0.9rem;
+}
+
+.table thead th {
+  color: var(--bs-secondary-color);
+  font-size: 0.72rem;
+  font-weight: 500;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  background: #fafbfc;
+}
+
+.mono {
+  font-family: var(--bs-font-monospace);
+  font-size: 0.8rem;
+}
+
+.state {
+  font-weight: 500;
+  border: 1px solid transparent;
+}
+
+.empty {
+  color: var(--bs-secondary-color);
+  padding: 2.5rem 1rem;
+  text-align: center;
+}
+
+.copy {
+  border: 0;
+  background: none;
+  color: var(--bs-secondary-color);
+  padding: 0 0.25rem;
+  vertical-align: baseline;
+}
+
+.copy:hover {
+  color: var(--bs-body-color);
+}
+
+dl.fields dt {
+  color: var(--bs-secondary-color);
+  font-weight: 500;
+}
+
+.narrow {
+  max-width: 36rem;
+}
+
+/* The confirmation dialog is a native dialog element with the Bootstrap modal classes. It needs
+   no Bootstrap JavaScript. The variables come from the Bootstrap .modal class, which the dialog
+   cannot use, because .modal hides the element. */
+dialog.confirm {
+  --bs-modal-padding: 1rem;
+  --bs-modal-color: var(--bs-body-color);
+  --bs-modal-bg: #fff;
+  --bs-modal-border-color: var(--bs-border-color);
+  --bs-modal-border-width: var(--bs-border-width);
+  --bs-modal-border-radius: var(--bs-border-radius-lg);
+  --bs-modal-inner-border-radius: calc(var(--bs-border-radius-lg) - (var(--bs-border-width)));
+  --bs-modal-header-padding: 1rem 1rem;
+  --bs-modal-header-border-color: var(--bs-border-color);
+  --bs-modal-header-border-width: var(--bs-border-width);
+  --bs-modal-title-line-height: 1.5;
+  --bs-modal-footer-gap: 0.5rem;
+  --bs-modal-footer-border-color: var(--bs-border-color);
+  --bs-modal-footer-border-width: var(--bs-border-width);
+  width: 100%;
+  max-width: 28rem;
+  padding: 0;
+  border: 0;
+  background: none;
+}
+
+dialog.confirm::backdrop {
+  background: rgba(16, 24, 40, 0.45);
+}
+
+dialog.confirm .modal-content {
+  box-shadow: 0 10px 30px rgba(16, 24, 40, 0.2);
+}
