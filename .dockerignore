@@ -4,3 +4,4 @@ deploy/compose/secrets/
 dist/
 .idea/
 .claude/
+.git/

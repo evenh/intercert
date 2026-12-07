@@ -6,7 +6,7 @@ deps:
 	go mod download
 
 build:
-	go build -race -ldflags "-s -w -X main.Version=DEV-SNAPSHOT -X main.Commit=$(COMMIT)" -o dist/intercert github.com/evenh/intercert
+	go build -ldflags "-s -w -X github.com/evenh/intercert/cmd.Commit=$(COMMIT)" -o dist/intercert github.com/evenh/intercert
 
 proto:
 	@ if ! which buf > /dev/null; then \

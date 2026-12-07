@@ -7,7 +7,7 @@ builds:
   - CGO_ENABLED=0
   binary: intercert
   ldflags:
-    - -s -w -X main.Version={{.Version}} -X main.Commit={{.ShortCommit}}
+    - -s -w -X github.com/evenh/intercert/cmd.Version={{.Version}} -X github.com/evenh/intercert/cmd.Commit={{.ShortCommit}}
   goos:
     - linux
     - windows
@@ -15,16 +15,6 @@ builds:
   goarch:
     - amd64
     - arm64
-  goarm:
-    - 6
-    - 7
-  ignore:
-    - goos: darwin
-      goarch: arm64
-    - goos: darwin
-      goarch: i386
-    - goos: windows
-      goarch: arm64
 archives:
   - id: distribution
     formats: [tar.gz]
