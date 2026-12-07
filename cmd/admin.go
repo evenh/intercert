@@ -2,59 +2,66 @@ package cmd
 
 import (
 	"context"
-	"database/sql"
+	"crypto/x509"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
 	"text/tabwriter"
 	"time"
 
+	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
+	"golang.org/x/oauth2"
+	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials"
+	"google.golang.org/grpc/metadata"
 
-	"github.com/evenh/intercert/pkg/store"
+	api "github.com/evenh/intercert/pkg/api/v1alpha1"
+	"github.com/evenh/intercert/pkg/identity"
 )
+
+// adminTimeout is the deadline of each admin call, the login included.
+const adminTimeout = 5 * time.Minute
 
 func init() {
 	rootCmd.AddCommand(adminCmd)
-	adminCmd.PersistentFlags().String("database-url", "",
-		"Postgres connection URL of the server. The default is server.database-url in the configuration file")
-	adminCmd.AddCommand(machinesCmd, approveCmd, denyCmd, revokeCmd)
+	flags := adminCmd.PersistentFlags()
+	flags.String("server", "", "Address of the gRPC port of the server, for example intercert.example.com:6300")
+	flags.String("server-ca-file", "",
+		"PEM file with the CA certificates for the server certificate. Without it, the CLI uses the system roots")
+	flags.String("issuer", "", "URL of the OIDC issuer")
+	flags.String("client-id", "", "OIDC client ID of the CLI")
+	flags.StringSlice("scopes", []string{oidc.ScopeOpenID, "profile", oidc.ScopeOfflineAccess},
+		"OAuth scopes. For Entra ID, add the scope of the API, for example api://<client ID>/admin")
+	bindPrefixedFlags(adminCmd, "admin", "server", "server-ca-file", "issuer", "client-id", "scopes")
+	adminCmd.AddCommand(machinesCmd, approveCmd, denyCmd, revokeCmd, whoamiCmd, auditCmd)
 }
 
 var adminCmd = &cobra.Command{
 	Use:   "admin",
-	Short: "Manage machines and DNS names",
-	Long: `Manage machines and DNS names in the database of the server.
+	Short: "Manage machines and DNS names through the admin API",
+	Long: `Manage machines and DNS names through the admin API of the server.
+The first command opens a device login of the OIDC provider. The CLI keeps the token in
+` + DefaultIntercertDir + `/admin-token.json. To log out, remove the file.
 A change applies to all replicas in not more than 30 seconds.`,
 }
 
 var machinesCmd = &cobra.Command{
 	Use:   "machines",
-	Short: "Show the machines and the DNS names that wait for a decision",
+	Short: "Show the machines and their DNS names",
 	Args:  cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, _ []string) error {
-		return withDB(cmd, func(ctx context.Context, db *sql.DB) error {
-			machines, err := store.ListMachines(ctx, db)
+		return withAdmin(cmd, func(ctx context.Context, c api.AdminServiceClient) error {
+			res, err := c.ListMachines(ctx, &api.ListMachinesRequest{})
 			if err != nil {
 				return err
 			}
-			names, err := store.ListNames(ctx, db)
-			if err != nil {
-				return err
-			}
-			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0) //nolint:mnd // Column padding.
-			_, _ = fmt.Fprintln(w, "MACHINE ID\tHOSTNAME\tSTATE\tLAST IP\tLAST SEEN\tENROLLMENT KEY")
-			for _, m := range machines {
-				_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n",
-					m.ID, m.Hostname, m.State, m.LastIP, m.LastSeen.Format(time.RFC3339), m.EnrollmentKey)
-			}
-			if len(names) > 0 {
-				_, _ = fmt.Fprintln(w, "\nMACHINE ID\tDNS NAME\tSTATE")
-				for _, n := range names {
-					_, _ = fmt.Fprintf(w, "%s\t%s\t%s\n", n.MachineID, n.DNSName, n.State)
-				}
-			}
-			return w.Flush()
+			return printMachines(cmd.OutOrStdout(), res.GetMachines())
 		})
 	},
 }
@@ -66,7 +73,18 @@ var approveCmd = &cobra.Command{
 The policy decides the other names. This command only decides names for which the policy gives "manual".`,
 	Args: cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return decide(cmd, args[0], store.MachineApproved, store.NameAllowed, args[1:])
+		return withAdmin(cmd, func(ctx context.Context, c api.AdminServiceClient) error {
+			m, err := c.ApproveMachine(ctx, &api.DecideMachineRequest{MachineId: args[0]})
+			if err == nil && len(args) > 1 {
+				m, err = c.DecideNames(ctx, &api.DecideNamesRequest{
+					MachineId: args[0], State: api.NameState_NAME_STATE_ALLOWED, DnsNames: args[1:],
+				})
+			}
+			if err != nil {
+				return err
+			}
+			return printMachines(cmd.OutOrStdout(), []*api.Machine{m})
+		})
 	},
 }
 
@@ -75,10 +93,21 @@ var denyCmd = &cobra.Command{
 	Short: "Deny a machine, or only the DNS names that you give",
 	Args:  cobra.MinimumNArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		if len(args) > 1 {
-			return decide(cmd, args[0], "", store.NameDenied, args[1:])
-		}
-		return decide(cmd, args[0], store.MachineDenied, "", nil)
+		return withAdmin(cmd, func(ctx context.Context, c api.AdminServiceClient) error {
+			var m *api.Machine
+			var err error
+			if len(args) > 1 {
+				m, err = c.DecideNames(ctx, &api.DecideNamesRequest{
+					MachineId: args[0], State: api.NameState_NAME_STATE_DENIED, DnsNames: args[1:],
+				})
+			} else {
+				m, err = c.DenyMachine(ctx, &api.DecideMachineRequest{MachineId: args[0]})
+			}
+			if err != nil {
+				return err
+			}
+			return printMachines(cmd.OutOrStdout(), []*api.Machine{m})
+		})
 	},
 }
 
@@ -87,55 +116,212 @@ var revokeCmd = &cobra.Command{
 	Short: "Revoke a machine. It cannot use the server or enroll again with the same machine key",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return decide(cmd, args[0], store.MachineRevoked, "", nil)
+		return withAdmin(cmd, func(ctx context.Context, c api.AdminServiceClient) error {
+			m, err := c.RevokeMachine(ctx, &api.DecideMachineRequest{MachineId: args[0]})
+			if err != nil {
+				return err
+			}
+			return printMachines(cmd.OutOrStdout(), []*api.Machine{m})
+		})
 	},
 }
 
-// decide sets the state of the machine if machineState is not empty. Then it records
-// nameState for names.
-func decide(
-	cmd *cobra.Command,
-	machineID string,
-	machineState store.MachineState,
-	nameState store.NameState,
-	names []string,
-) error {
-	return withDB(cmd, func(ctx context.Context, db *sql.DB) error {
-		if machineState != "" {
-			if err := store.SetMachineState(ctx, db, machineID, machineState); err != nil {
+var whoamiCmd = &cobra.Command{
+	Use:   "whoami",
+	Short: "Show the user and the role that the server sees",
+	Args:  cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		return withAdmin(cmd, func(ctx context.Context, c api.AdminServiceClient) error {
+			res, err := c.WhoAmI(ctx, &api.WhoAmIRequest{})
+			if err != nil {
 				return err
 			}
-		} else if _, err := store.LookupMachine(ctx, db, machineID); err != nil {
+			role := res.GetRole()
+			if role == "" {
+				role = "none"
+			}
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s (%s), role: %s\n", res.GetName(), res.GetSubject(), role)
 			return err
-		}
-		if len(names) > 0 {
-			if err := store.DecideNames(ctx, db, machineID, nameState, names); err != nil {
-				return err
-			}
-		}
-		logger.InfoContext(ctx, "recorded the decision", "machine_id", machineID,
-			"state", machineState, "dns_names", names, "dns_name_state", nameState)
-		return nil
-	})
+		})
+	},
 }
 
-// withDB opens the database of the server and calls run.
-func withDB(cmd *cobra.Command, run func(context.Context, *sql.DB) error) error {
-	url, err := cmd.Flags().GetString("database-url")
+var auditCmd = &cobra.Command{
+	Use:   "audit",
+	Short: "Show the newest actions of administrators",
+	Args:  cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		return withAdmin(cmd, func(ctx context.Context, c api.AdminServiceClient) error {
+			res, err := c.ListAudit(ctx, &api.ListAuditRequest{})
+			if err != nil {
+				return err
+			}
+			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0) //nolint:mnd // Column padding.
+			_, _ = fmt.Fprintln(w, "TIME\tACTOR\tACTION\tMACHINE ID\tDNS NAMES")
+			for _, e := range res.GetEntries() {
+				_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", time.Unix(e.GetTime(), 0).Format(time.RFC3339),
+					e.GetActor(), e.GetAction(), e.GetMachineId(), strings.Join(e.GetDnsNames(), " "))
+			}
+			return w.Flush()
+		})
+	},
+}
+
+func printMachines(out io.Writer, machines []*api.Machine) error {
+	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0) //nolint:mnd // Column padding.
+	_, _ = fmt.Fprintln(w, "MACHINE ID\tHOSTNAME\tSTATE\tLAST IP\tLAST SEEN\tENROLLMENT KEY\tDNS NAMES")
+	for _, m := range machines {
+		seen := ""
+		if m.GetLastSeen() != 0 {
+			seen = time.Unix(m.GetLastSeen(), 0).Format(time.RFC3339)
+		}
+		var names []string
+		for _, n := range m.GetNames() {
+			state := strings.ToLower(strings.TrimPrefix(n.GetState().String(), "NAME_STATE_"))
+			names = append(names, n.GetDnsName()+"="+state)
+		}
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", m.GetId(), m.GetHostname(),
+			strings.ToLower(strings.TrimPrefix(m.GetState().String(), "ENROLLMENT_STATE_")),
+			m.GetLastIp(), seen, m.GetEnrollmentKey(), strings.Join(names, " "))
+	}
+	return w.Flush()
+}
+
+// withAdmin gets a token, connects to the server and calls run with the token in the metadata.
+func withAdmin(cmd *cobra.Command, run func(context.Context, api.AdminServiceClient) error) error {
+	addr := viper.GetString("admin.server")
+	if addr == "" {
+		return errors.New("set --server, or admin.server in the configuration file")
+	}
+	ctx, cancel := context.WithTimeout(cmd.Context(), adminTimeout)
+	defer cancel()
+	token, err := adminToken(ctx, oidcLogin{
+		issuer:   viper.GetString("admin.issuer"),
+		clientID: viper.GetString("admin.client-id"),
+		scopes:   viper.GetStringSlice("admin.scopes"),
+		cache:    filepath.Join(DefaultIntercertDir, "admin-token.json"),
+		prompt:   cmd.ErrOrStderr(),
+	})
 	if err != nil {
 		return err
 	}
-	if url == "" {
-		url = viper.GetString("server.database-url")
+	tlsConfig := identity.TLSConfig()
+	if file := viper.GetString("admin.server-ca-file"); file != "" {
+		caPEM, readErr := os.ReadFile(file)
+		if readErr != nil {
+			return fmt.Errorf("read the server CA file: %w", readErr)
+		}
+		tlsConfig.RootCAs = x509.NewCertPool()
+		if !tlsConfig.RootCAs.AppendCertsFromPEM(caPEM) {
+			return fmt.Errorf("the server CA file %s has no PEM certificates", file)
+		}
 	}
-	if url == "" {
-		return errors.New("set --database-url, or server.database-url in the configuration file")
+	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(credentials.NewTLS(tlsConfig)),
+		grpc.WithUserAgent(UserAgent()+";"))
+	if err != nil {
+		return fmt.Errorf("configure the connection to %s: %w", addr, err)
 	}
-	ctx := cmd.Context()
-	db, err := store.Open(ctx, url)
+	defer conn.Close()
+	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+token)
+	return run(ctx, api.NewAdminServiceClient(conn))
+}
+
+// oidcLogin is the configuration of the device login of the CLI.
+type oidcLogin struct {
+	issuer   string
+	clientID string
+	scopes   []string
+	cache    string    // The file with the cached token.
+	prompt   io.Writer // Gets the URL and the code of the device login.
+}
+
+// adminToken returns an access token. It uses the cached token if it is valid, or refreshes it.
+// If neither works, it does a device login (RFC 8628) and caches the new token.
+func adminToken(ctx context.Context, l oidcLogin) (string, error) {
+	cached, _ := readToken(l.cache)
+	if cached.Valid() {
+		return cached.AccessToken, nil
+	}
+	if l.issuer == "" || l.clientID == "" {
+		return "", errors.New("set --issuer and --client-id, or admin.issuer and admin.client-id")
+	}
+	provider, err := oidc.NewProvider(ctx, l.issuer)
+	if err != nil {
+		return "", fmt.Errorf("get the OIDC discovery document: %w", err)
+	}
+	var discovery struct {
+		DeviceAuthURL string `json:"device_authorization_endpoint"`
+	}
+	if err = provider.Claims(&discovery); err != nil {
+		return "", fmt.Errorf("read the OIDC discovery document: %w", err)
+	}
+	endpoint := provider.Endpoint()
+	endpoint.DeviceAuthURL = discovery.DeviceAuthURL
+	c := &oauth2.Config{ClientID: l.clientID, Endpoint: endpoint, Scopes: l.scopes}
+
+	var token *oauth2.Token
+	if cached != nil && cached.RefreshToken != "" {
+		token, err = c.TokenSource(ctx, cached).Token()
+	}
+	if token == nil || err != nil {
+		if token, err = deviceLogin(ctx, c, l.prompt); err != nil {
+			return "", err
+		}
+	}
+	if err = writeToken(l.cache, token); err != nil {
+		return "", err
+	}
+	return token.AccessToken, nil
+}
+
+func deviceLogin(ctx context.Context, c *oauth2.Config, prompt io.Writer) (*oauth2.Token, error) {
+	if c.Endpoint.DeviceAuthURL == "" {
+		return nil, errors.New("the OIDC provider has no device authorization endpoint")
+	}
+	device, err := c.DeviceAuth(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("start the device login: %w", err)
+	}
+	_, _ = fmt.Fprintf(prompt, "To log in, open %s and type the code %s\n", device.VerificationURI, device.UserCode)
+	token, err := c.DeviceAccessToken(ctx, device)
+	if err != nil {
+		return nil, fmt.Errorf("complete the device login: %w", err)
+	}
+	return token, nil
+}
+
+func readToken(path string) (*oauth2.Token, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	var t oauth2.Token
+	if err = json.Unmarshal(data, &t); err != nil {
+		return nil, err
+	}
+	return &t, nil
+}
+
+// writeToken writes t to path with mode 0600, through a temporary file.
+func writeToken(path string, t *oauth2.Token) error {
+	data, err := json.Marshal(t) //nolint:gosec // The cache must keep the token. The file has mode 0600.
 	if err != nil {
 		return err
 	}
-	defer func() { _ = db.Close() }()
-	return run(ctx, db)
+	if err = os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
+		return fmt.Errorf("create %s: %w", filepath.Dir(path), err)
+	}
+	tmp, err := os.CreateTemp(filepath.Dir(path), ".admin-token-*")
+	if err != nil {
+		return fmt.Errorf("cache the token: %w", err)
+	}
+	defer func() { _ = os.Remove(tmp.Name()) }()
+	_, err = tmp.Write(data)
+	if err = errors.Join(err, tmp.Close()); err != nil {
+		return fmt.Errorf("cache the token: %w", err)
+	}
+	if err = os.Rename(tmp.Name(), path); err != nil {
+		return fmt.Errorf("cache the token: %w", err)
+	}
+	return nil
 }
