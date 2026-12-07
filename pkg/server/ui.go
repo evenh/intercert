@@ -20,6 +20,7 @@ import (
 	"net/url"
 	"os"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -172,6 +173,8 @@ func templateFuncs() template.FuncMap {
 			}
 			return time.Unix(unix, 0).UTC().Format("2006-01-02 15:04 UTC")
 		},
+		// date formats a time of a certificate. Unlike when, 0 is a time, not "never".
+		"date": func(unix int64) string { return time.Unix(unix, 0).UTC().Format("2006-01-02 15:04 UTC") },
 		"join": func(s []string) string { return strings.Join(s, " ") },
 		"machineState": func(m *api.Machine) string {
 			return strings.ToLower(strings.TrimPrefix(m.GetState().String(), "ENROLLMENT_STATE_"))
@@ -206,7 +209,7 @@ func templateFuncs() template.FuncMap {
 // parsePages returns one template for each page, with the layout.
 func parsePages() (map[string]*template.Template, error) {
 	pages := map[string]*template.Template{}
-	for _, name := range []string{"machines", "machine", "audit", "error"} {
+	for _, name := range []string{"machines", "machine", "audit", "check", "error"} {
 		t, err := template.New(name).Funcs(templateFuncs()).
 			ParseFS(webFiles, "web/templates/layout.html", "web/templates/"+name+".html")
 		if err != nil {
@@ -242,6 +245,7 @@ func (u *ui) register(mux *http.ServeMux) {
 	page("GET /machines/{id}", u.machine)
 	page("POST /machines/{id}/{action}", u.decide)
 	page("GET /audit", u.auditPage)
+	page("GET /check", u.check)
 }
 
 // withSession calls h with the principal of the session. Without a session, a GET goes to the
@@ -438,21 +442,25 @@ func (u *ui) render(w http.ResponseWriter, r *http.Request, code int, name strin
 	}
 }
 
-// fail renders the error page for an error of AdminService.
-func (u *ui) fail(w http.ResponseWriter, r *http.Request, p principal, err error) {
-	var code int
+// httpStatus returns the HTTP status for an error of AdminService.
+func httpStatus(err error) int {
 	switch status.Code(err) { //nolint:exhaustive // The other codes give 500.
 	case codes.PermissionDenied:
-		code = http.StatusForbidden
+		return http.StatusForbidden
 	case codes.NotFound:
-		code = http.StatusNotFound
+		return http.StatusNotFound
 	case codes.InvalidArgument:
-		code = http.StatusBadRequest
+		return http.StatusBadRequest
 	case codes.Unavailable:
-		code = http.StatusServiceUnavailable
+		return http.StatusServiceUnavailable
 	default:
-		code = http.StatusInternalServerError
+		return http.StatusInternalServerError
 	}
+}
+
+// fail renders the error page for an error of AdminService.
+func (u *ui) fail(w http.ResponseWriter, r *http.Request, p principal, err error) {
+	code := httpStatus(err)
 	u.render(w, r, code, "error", u.page(p, http.StatusText(code), "", message{
 		http.StatusText(code), status.Convert(err).Message(),
 	}))
@@ -561,6 +569,33 @@ func (u *ui) auditPage(w http.ResponseWriter, r *http.Request, p principal) {
 	u.render(w, r, http.StatusOK, "audit", u.page(p, "Audit", "audit", struct {
 		Entries []*api.AuditEntry
 	}{res.GetEntries()}))
+}
+
+// check shows the form of the certificate check. If the query has a host name, it also shows
+// the result.
+func (u *ui) check(w http.ResponseWriter, r *http.Request, p principal) {
+	ctx := r.Context()
+	data := struct {
+		Name, Port, Error string
+		Result            *api.CheckCertificateResponse
+	}{Name: r.URL.Query().Get("dns_name"), Port: cmp.Or(r.URL.Query().Get("port"), strconv.Itoa(defaultPort))}
+	code := http.StatusOK
+	if data.Name != "" {
+		port, err := strconv.ParseUint(data.Port, 10, 16)
+		if err != nil {
+			err = status.Errorf(codes.InvalidArgument, "%q is not a valid port", data.Port)
+		} else {
+			data.Result, err = u.admin.CheckCertificate(ctx, &api.CheckCertificateRequest{
+				DnsName: data.Name, Port: uint32(port),
+			})
+		}
+		u.audit.logger.InfoContext(ctx, "web check", "event", "ui", methodKey, "check", "ip", clientIP(r),
+			"actor", p.actor(), "dns_name", data.Name, "port", data.Port, "code", status.Code(err).String())
+		if err != nil {
+			code, data.Error = httpStatus(err), status.Convert(err).Message()
+		}
+	}
+	u.render(w, r, code, "check", u.page(p, "Check", "check", data))
 }
 
 // clientIP returns the address of the browser for the audit log. Behind the Istio gateway,

@@ -27,7 +27,7 @@
     {{range $m.GetNames}}
       <tr>
         <td class="mono">{{.GetDnsName}}</td>
-        <td>{{template "state" (nameState .)}}</td>
+        <td>{{template "state" (nameState .)}}{{if eq (nameState .) "allowed"}} <a href="/check?dns_name={{.GetDnsName}}" class="ms-2 small">Check</a>{{end}}</td>
         {{if $.Admin}}<td class="text-end text-nowrap">
           {{if ne (nameState .) "allowed"}}<form method="post" action="/machines/{{$m.GetId}}/names" class="d-inline"><input type="hidden" name="state" value="allowed"><input type="hidden" name="dns_name" value="{{.GetDnsName}}"><button class="btn btn-sm btn-outline-primary">Allow</button></form>{{end}}
           {{if ne (nameState .) "denied"}}<form method="post" action="/machines/{{$m.GetId}}/names" class="d-inline" data-confirm="Deny {{.GetDnsName}} for {{$m.GetHostname}}?"><input type="hidden" name="state" value="denied"><input type="hidden" name="dns_name" value="{{.GetDnsName}}"><button class="btn btn-sm btn-outline-danger">Deny</button></form>{{end}}

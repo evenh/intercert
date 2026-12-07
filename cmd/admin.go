@@ -9,6 +9,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"text/tabwriter"
 	"time"
@@ -39,7 +40,7 @@ func init() {
 	flags.StringSlice("scopes", []string{oidc.ScopeOpenID, "profile", oidc.ScopeOfflineAccess},
 		"OAuth scopes. For Entra ID, add the scope of the API, for example api://<client ID>/admin")
 	bindPrefixedFlags(adminCmd, "admin", "server", "server-ca-file", "issuer", "client-id", "scopes")
-	adminCmd.AddCommand(machinesCmd, approveCmd, denyCmd, revokeCmd, whoamiCmd, auditCmd)
+	adminCmd.AddCommand(machinesCmd, approveCmd, denyCmd, revokeCmd, whoamiCmd, auditCmd, checkCmd)
 }
 
 var adminCmd = &cobra.Command{
@@ -165,6 +166,61 @@ var auditCmd = &cobra.Command{
 			return w.Flush()
 		})
 	},
+}
+
+var checkCmd = &cobra.Command{
+	Use:   "check <host name> [port]",
+	Short: "Make sure that a host shows the certificate that intercert has now",
+	Long: `Make sure that a host shows the certificate that intercert has now.
+The server connects to the host with TLS. The default port is 443.
+If the host shows another certificate, or if the server cannot connect, the command fails.`,
+	Args: cobra.RangeArgs(1, 2), //nolint:mnd // A host name and an optional port.
+	RunE: func(cmd *cobra.Command, args []string) error {
+		req := &api.CheckCertificateRequest{DnsName: args[0]}
+		if len(args) == 2 { //nolint:mnd // The port is the second argument.
+			port, err := strconv.ParseUint(args[1], 10, 16)
+			if err != nil {
+				return fmt.Errorf("%q is not a valid port", args[1])
+			}
+			req.Port = uint32(port)
+		}
+		return withAdmin(cmd, func(ctx context.Context, c api.AdminServiceClient) error {
+			res, err := c.CheckCertificate(ctx, req)
+			if err != nil {
+				return err
+			}
+			return printCheck(cmd.OutOrStdout(), res)
+		})
+	},
+}
+
+// printCheck writes the result of a check. It returns an error if the host does not show the
+// certificate of intercert.
+func printCheck(out io.Writer, res *api.CheckCertificateResponse) error {
+	e, p := res.GetExpected(), res.GetPresented()
+	unix := func(t int64) string {
+		if t == 0 {
+			return ""
+		}
+		return time.Unix(t, 0).UTC().Format(time.RFC3339)
+	}
+	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0) //nolint:mnd // Column padding.
+	_, _ = fmt.Fprintf(w, "ADDRESS\t%s\n\tINTERCERT\tHOST\n", res.GetAddress())
+	_, _ = fmt.Fprintf(w, "SERIAL\t%s\t%s\n", e.GetSerial(), p.GetSerial())
+	_, _ = fmt.Fprintf(w, "SHA-256\t%s\t%s\n", e.GetSha256(), p.GetSha256())
+	_, _ = fmt.Fprintf(w, "NOT AFTER\t%s\t%s\n", unix(e.GetNotAfter()), unix(p.GetNotAfter()))
+	_, _ = fmt.Fprintf(w, "DNS NAMES\t%s\t%s\n", strings.Join(e.GetDnsNames(), " "), strings.Join(p.GetDnsNames(), " "))
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	switch {
+	case res.GetError() != "":
+		return fmt.Errorf("the server did not get a certificate: %s", res.GetError())
+	case !res.GetMatch():
+		return errors.New("the host shows another certificate")
+	}
+	_, err := fmt.Fprintln(out, "The host shows the certificate that intercert has now.")
+	return err
 }
 
 func printMachines(out io.Writer, machines []*api.Machine) error {

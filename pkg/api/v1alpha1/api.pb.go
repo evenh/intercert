@@ -1339,6 +1339,233 @@ func (x *WhoAmIResponse) GetRole() string {
 	return ""
 }
 
+// A certificate, as the check shows it.
+type CertificateInfo struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The serial number in uppercase hex, as "openssl x509 -serial" shows it.
+	Serial string `protobuf:"bytes,1,opt,name=serial,proto3" json:"serial,omitempty"`
+	// The SHA-256 fingerprint of the certificate in uppercase hex with colons, as
+	// "openssl x509 -fingerprint -sha256" shows it.
+	Sha256 string `protobuf:"bytes,2,opt,name=sha256,proto3" json:"sha256,omitempty"`
+	// In Unix seconds.
+	NotBefore int64    `protobuf:"varint,3,opt,name=not_before,json=notBefore,proto3" json:"not_before,omitempty"`
+	NotAfter  int64    `protobuf:"varint,4,opt,name=not_after,json=notAfter,proto3" json:"not_after,omitempty"`
+	DnsNames  []string `protobuf:"bytes,5,rep,name=dns_names,json=dnsNames,proto3" json:"dns_names,omitempty"`
+	// The common name of the issuer, for example "E7".
+	Issuer        string `protobuf:"bytes,6,opt,name=issuer,proto3" json:"issuer,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CertificateInfo) Reset() {
+	*x = CertificateInfo{}
+	mi := &file_api_v1alpha1_api_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CertificateInfo) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CertificateInfo) ProtoMessage() {}
+
+func (x *CertificateInfo) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_api_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CertificateInfo.ProtoReflect.Descriptor instead.
+func (*CertificateInfo) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_api_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *CertificateInfo) GetSerial() string {
+	if x != nil {
+		return x.Serial
+	}
+	return ""
+}
+
+func (x *CertificateInfo) GetSha256() string {
+	if x != nil {
+		return x.Sha256
+	}
+	return ""
+}
+
+func (x *CertificateInfo) GetNotBefore() int64 {
+	if x != nil {
+		return x.NotBefore
+	}
+	return 0
+}
+
+func (x *CertificateInfo) GetNotAfter() int64 {
+	if x != nil {
+		return x.NotAfter
+	}
+	return 0
+}
+
+func (x *CertificateInfo) GetDnsNames() []string {
+	if x != nil {
+		return x.DnsNames
+	}
+	return nil
+}
+
+func (x *CertificateInfo) GetIssuer() string {
+	if x != nil {
+		return x.Issuer
+	}
+	return ""
+}
+
+type CheckCertificateRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The host name to connect to. The server must have a certificate for it, or for its wildcard.
+	DnsName string `protobuf:"bytes,1,opt,name=dns_name,json=dnsName,proto3" json:"dns_name,omitempty"`
+	// The TCP port. The default is 443.
+	Port          uint32 `protobuf:"varint,2,opt,name=port,proto3" json:"port,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CheckCertificateRequest) Reset() {
+	*x = CheckCertificateRequest{}
+	mi := &file_api_v1alpha1_api_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CheckCertificateRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CheckCertificateRequest) ProtoMessage() {}
+
+func (x *CheckCertificateRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_api_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CheckCertificateRequest.ProtoReflect.Descriptor instead.
+func (*CheckCertificateRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_api_proto_rawDescGZIP(), []int{24}
+}
+
+func (x *CheckCertificateRequest) GetDnsName() string {
+	if x != nil {
+		return x.DnsName
+	}
+	return ""
+}
+
+func (x *CheckCertificateRequest) GetPort() uint32 {
+	if x != nil {
+		return x.Port
+	}
+	return 0
+}
+
+// The result of a check. The server connects to the host with TLS and compares the certificate
+// that the host shows with the certificate that intercert has now.
+type CheckCertificateResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The address that the server connected to.
+	Address string `protobuf:"bytes,1,opt,name=address,proto3" json:"address,omitempty"`
+	// The certificate that intercert has now for the name.
+	Expected *CertificateInfo `protobuf:"bytes,2,opt,name=expected,proto3" json:"expected,omitempty"`
+	// The certificate that the host shows. Not set if the connection failed.
+	Presented *CertificateInfo `protobuf:"bytes,3,opt,name=presented,proto3" json:"presented,omitempty"`
+	// Why the server did not get a certificate from the host. Empty if it got one.
+	Error string `protobuf:"bytes,4,opt,name=error,proto3" json:"error,omitempty"`
+	// True if the host shows the certificate that intercert has now.
+	Match         bool `protobuf:"varint,5,opt,name=match,proto3" json:"match,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CheckCertificateResponse) Reset() {
+	*x = CheckCertificateResponse{}
+	mi := &file_api_v1alpha1_api_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CheckCertificateResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CheckCertificateResponse) ProtoMessage() {}
+
+func (x *CheckCertificateResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_api_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CheckCertificateResponse.ProtoReflect.Descriptor instead.
+func (*CheckCertificateResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_api_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *CheckCertificateResponse) GetAddress() string {
+	if x != nil {
+		return x.Address
+	}
+	return ""
+}
+
+func (x *CheckCertificateResponse) GetExpected() *CertificateInfo {
+	if x != nil {
+		return x.Expected
+	}
+	return nil
+}
+
+func (x *CheckCertificateResponse) GetPresented() *CertificateInfo {
+	if x != nil {
+		return x.Presented
+	}
+	return nil
+}
+
+func (x *CheckCertificateResponse) GetError() string {
+	if x != nil {
+		return x.Error
+	}
+	return ""
+}
+
+func (x *CheckCertificateResponse) GetMatch() bool {
+	if x != nil {
+		return x.Match
+	}
+	return false
+}
+
 var File_api_v1alpha1_api_proto protoreflect.FileDescriptor
 
 const file_api_v1alpha1_api_proto_rawDesc = "" +
@@ -1416,7 +1643,24 @@ const file_api_v1alpha1_api_proto_rawDesc = "" +
 	"\x0eWhoAmIResponse\x12\x18\n" +
 	"\asubject\x18\x01 \x01(\tR\asubject\x12\x12\n" +
 	"\x04name\x18\x02 \x01(\tR\x04name\x12\x12\n" +
-	"\x04role\x18\x03 \x01(\tR\x04role*\xab\x01\n" +
+	"\x04role\x18\x03 \x01(\tR\x04role\"\xb2\x01\n" +
+	"\x0fCertificateInfo\x12\x16\n" +
+	"\x06serial\x18\x01 \x01(\tR\x06serial\x12\x16\n" +
+	"\x06sha256\x18\x02 \x01(\tR\x06sha256\x12\x1d\n" +
+	"\n" +
+	"not_before\x18\x03 \x01(\x03R\tnotBefore\x12\x1b\n" +
+	"\tnot_after\x18\x04 \x01(\x03R\bnotAfter\x12\x1b\n" +
+	"\tdns_names\x18\x05 \x03(\tR\bdnsNames\x12\x16\n" +
+	"\x06issuer\x18\x06 \x01(\tR\x06issuer\"H\n" +
+	"\x17CheckCertificateRequest\x12\x19\n" +
+	"\bdns_name\x18\x01 \x01(\tR\adnsName\x12\x12\n" +
+	"\x04port\x18\x02 \x01(\rR\x04port\"\xd8\x01\n" +
+	"\x18CheckCertificateResponse\x12\x18\n" +
+	"\aaddress\x18\x01 \x01(\tR\aaddress\x129\n" +
+	"\bexpected\x18\x02 \x01(\v2\x1d.api.v1alpha1.CertificateInfoR\bexpected\x12;\n" +
+	"\tpresented\x18\x03 \x01(\v2\x1d.api.v1alpha1.CertificateInfoR\tpresented\x12\x14\n" +
+	"\x05error\x18\x04 \x01(\tR\x05error\x12\x14\n" +
+	"\x05match\x18\x05 \x01(\bR\x05match*\xab\x01\n" +
 	"\x0fEnrollmentState\x12 \n" +
 	"\x1cENROLLMENT_STATE_UNSPECIFIED\x10\x00\x12\x1c\n" +
 	"\x18ENROLLMENT_STATE_PENDING\x10\x01\x12\x1d\n" +
@@ -1435,7 +1679,7 @@ const file_api_v1alpha1_api_proto_rawDesc = "" +
 	"\x11EnrollmentService\x12E\n" +
 	"\x06Enroll\x12\x1b.api.v1alpha1.EnrollRequest\x1a\x1c.api.v1alpha1.EnrollResponse\"\x00\x12S\n" +
 	"\rGetEnrollment\x12\".api.v1alpha1.GetEnrollmentRequest\x1a\x1c.api.v1alpha1.EnrollResponse\"\x00\x12Z\n" +
-	"\rRenewIdentity\x12\".api.v1alpha1.RenewIdentityRequest\x1a#.api.v1alpha1.RenewIdentityResponse\"\x002\xf9\x04\n" +
+	"\rRenewIdentity\x12\".api.v1alpha1.RenewIdentityRequest\x1a#.api.v1alpha1.RenewIdentityResponse\"\x002\xde\x05\n" +
 	"\fAdminService\x12E\n" +
 	"\x06WhoAmI\x12\x1b.api.v1alpha1.WhoAmIRequest\x1a\x1c.api.v1alpha1.WhoAmIResponse\"\x00\x12W\n" +
 	"\fListMachines\x12!.api.v1alpha1.ListMachinesRequest\x1a\".api.v1alpha1.ListMachinesResponse\"\x00\x12F\n" +
@@ -1445,7 +1689,8 @@ const file_api_v1alpha1_api_proto_rawDesc = "" +
 	"\vDenyMachine\x12\".api.v1alpha1.DecideMachineRequest\x1a\x15.api.v1alpha1.Machine\"\x00\x12L\n" +
 	"\rRevokeMachine\x12\".api.v1alpha1.DecideMachineRequest\x1a\x15.api.v1alpha1.Machine\"\x00\x12H\n" +
 	"\vDecideNames\x12 .api.v1alpha1.DecideNamesRequest\x1a\x15.api.v1alpha1.Machine\"\x00\x12N\n" +
-	"\tListAudit\x12\x1e.api.v1alpha1.ListAuditRequest\x1a\x1f.api.v1alpha1.ListAuditResponse\"\x00B\xaa\x01\n" +
+	"\tListAudit\x12\x1e.api.v1alpha1.ListAuditRequest\x1a\x1f.api.v1alpha1.ListAuditResponse\"\x00\x12c\n" +
+	"\x10CheckCertificate\x12%.api.v1alpha1.CheckCertificateRequest\x1a&.api.v1alpha1.CheckCertificateResponse\"\x00B\xaa\x01\n" +
 	"\x10com.api.v1alpha1B\bApiProtoP\x01Z;github.com/evenh/intercert/pkg/api/api/v1alpha1;apiv1alpha1\xa2\x02\x03AXX\xaa\x02\fApi.V1alpha1\xca\x02\fApi\\V1alpha1\xe2\x02\x18Api\\V1alpha1\\GPBMetadata\xea\x02\rApi::V1alpha1b\x06proto3"
 
 var (
@@ -1461,7 +1706,7 @@ func file_api_v1alpha1_api_proto_rawDescGZIP() []byte {
 }
 
 var file_api_v1alpha1_api_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_api_v1alpha1_api_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
+var file_api_v1alpha1_api_proto_msgTypes = make([]protoimpl.MessageInfo, 26)
 var file_api_v1alpha1_api_proto_goTypes = []any{
 	(EnrollmentState)(0),                 // 0: api.v1alpha1.EnrollmentState
 	(NameState)(0),                       // 1: api.v1alpha1.NameState
@@ -1488,6 +1733,9 @@ var file_api_v1alpha1_api_proto_goTypes = []any{
 	(*ListAuditResponse)(nil),            // 22: api.v1alpha1.ListAuditResponse
 	(*WhoAmIRequest)(nil),                // 23: api.v1alpha1.WhoAmIRequest
 	(*WhoAmIResponse)(nil),               // 24: api.v1alpha1.WhoAmIResponse
+	(*CertificateInfo)(nil),              // 25: api.v1alpha1.CertificateInfo
+	(*CheckCertificateRequest)(nil),      // 26: api.v1alpha1.CheckCertificateRequest
+	(*CheckCertificateResponse)(nil),     // 27: api.v1alpha1.CheckCertificateResponse
 }
 var file_api_v1alpha1_api_proto_depIdxs = []int32{
 	0,  // 0: api.v1alpha1.EnrollResponse.state:type_name -> api.v1alpha1.EnrollmentState
@@ -1497,39 +1745,43 @@ var file_api_v1alpha1_api_proto_depIdxs = []int32{
 	14, // 4: api.v1alpha1.ListMachinesResponse.machines:type_name -> api.v1alpha1.Machine
 	1,  // 5: api.v1alpha1.DecideNamesRequest.state:type_name -> api.v1alpha1.NameState
 	21, // 6: api.v1alpha1.ListAuditResponse.entries:type_name -> api.v1alpha1.AuditEntry
-	2,  // 7: api.v1alpha1.CertificateIssuerService.IssueCert:input_type -> api.v1alpha1.IssueCertRequest
-	4,  // 8: api.v1alpha1.CertificateIssuerService.Ping:input_type -> api.v1alpha1.PingRequest
-	6,  // 9: api.v1alpha1.CertificateIssuerService.OnCertificateRenewal:input_type -> api.v1alpha1.OnCertificateRenewalRequest
-	8,  // 10: api.v1alpha1.EnrollmentService.Enroll:input_type -> api.v1alpha1.EnrollRequest
-	10, // 11: api.v1alpha1.EnrollmentService.GetEnrollment:input_type -> api.v1alpha1.GetEnrollmentRequest
-	11, // 12: api.v1alpha1.EnrollmentService.RenewIdentity:input_type -> api.v1alpha1.RenewIdentityRequest
-	23, // 13: api.v1alpha1.AdminService.WhoAmI:input_type -> api.v1alpha1.WhoAmIRequest
-	15, // 14: api.v1alpha1.AdminService.ListMachines:input_type -> api.v1alpha1.ListMachinesRequest
-	17, // 15: api.v1alpha1.AdminService.GetMachine:input_type -> api.v1alpha1.GetMachineRequest
-	18, // 16: api.v1alpha1.AdminService.ApproveMachine:input_type -> api.v1alpha1.DecideMachineRequest
-	18, // 17: api.v1alpha1.AdminService.DenyMachine:input_type -> api.v1alpha1.DecideMachineRequest
-	18, // 18: api.v1alpha1.AdminService.RevokeMachine:input_type -> api.v1alpha1.DecideMachineRequest
-	19, // 19: api.v1alpha1.AdminService.DecideNames:input_type -> api.v1alpha1.DecideNamesRequest
-	20, // 20: api.v1alpha1.AdminService.ListAudit:input_type -> api.v1alpha1.ListAuditRequest
-	3,  // 21: api.v1alpha1.CertificateIssuerService.IssueCert:output_type -> api.v1alpha1.IssueCertResponse
-	5,  // 22: api.v1alpha1.CertificateIssuerService.Ping:output_type -> api.v1alpha1.PingResponse
-	7,  // 23: api.v1alpha1.CertificateIssuerService.OnCertificateRenewal:output_type -> api.v1alpha1.OnCertificateRenewalResponse
-	9,  // 24: api.v1alpha1.EnrollmentService.Enroll:output_type -> api.v1alpha1.EnrollResponse
-	9,  // 25: api.v1alpha1.EnrollmentService.GetEnrollment:output_type -> api.v1alpha1.EnrollResponse
-	12, // 26: api.v1alpha1.EnrollmentService.RenewIdentity:output_type -> api.v1alpha1.RenewIdentityResponse
-	24, // 27: api.v1alpha1.AdminService.WhoAmI:output_type -> api.v1alpha1.WhoAmIResponse
-	16, // 28: api.v1alpha1.AdminService.ListMachines:output_type -> api.v1alpha1.ListMachinesResponse
-	14, // 29: api.v1alpha1.AdminService.GetMachine:output_type -> api.v1alpha1.Machine
-	14, // 30: api.v1alpha1.AdminService.ApproveMachine:output_type -> api.v1alpha1.Machine
-	14, // 31: api.v1alpha1.AdminService.DenyMachine:output_type -> api.v1alpha1.Machine
-	14, // 32: api.v1alpha1.AdminService.RevokeMachine:output_type -> api.v1alpha1.Machine
-	14, // 33: api.v1alpha1.AdminService.DecideNames:output_type -> api.v1alpha1.Machine
-	22, // 34: api.v1alpha1.AdminService.ListAudit:output_type -> api.v1alpha1.ListAuditResponse
-	21, // [21:35] is the sub-list for method output_type
-	7,  // [7:21] is the sub-list for method input_type
-	7,  // [7:7] is the sub-list for extension type_name
-	7,  // [7:7] is the sub-list for extension extendee
-	0,  // [0:7] is the sub-list for field type_name
+	25, // 7: api.v1alpha1.CheckCertificateResponse.expected:type_name -> api.v1alpha1.CertificateInfo
+	25, // 8: api.v1alpha1.CheckCertificateResponse.presented:type_name -> api.v1alpha1.CertificateInfo
+	2,  // 9: api.v1alpha1.CertificateIssuerService.IssueCert:input_type -> api.v1alpha1.IssueCertRequest
+	4,  // 10: api.v1alpha1.CertificateIssuerService.Ping:input_type -> api.v1alpha1.PingRequest
+	6,  // 11: api.v1alpha1.CertificateIssuerService.OnCertificateRenewal:input_type -> api.v1alpha1.OnCertificateRenewalRequest
+	8,  // 12: api.v1alpha1.EnrollmentService.Enroll:input_type -> api.v1alpha1.EnrollRequest
+	10, // 13: api.v1alpha1.EnrollmentService.GetEnrollment:input_type -> api.v1alpha1.GetEnrollmentRequest
+	11, // 14: api.v1alpha1.EnrollmentService.RenewIdentity:input_type -> api.v1alpha1.RenewIdentityRequest
+	23, // 15: api.v1alpha1.AdminService.WhoAmI:input_type -> api.v1alpha1.WhoAmIRequest
+	15, // 16: api.v1alpha1.AdminService.ListMachines:input_type -> api.v1alpha1.ListMachinesRequest
+	17, // 17: api.v1alpha1.AdminService.GetMachine:input_type -> api.v1alpha1.GetMachineRequest
+	18, // 18: api.v1alpha1.AdminService.ApproveMachine:input_type -> api.v1alpha1.DecideMachineRequest
+	18, // 19: api.v1alpha1.AdminService.DenyMachine:input_type -> api.v1alpha1.DecideMachineRequest
+	18, // 20: api.v1alpha1.AdminService.RevokeMachine:input_type -> api.v1alpha1.DecideMachineRequest
+	19, // 21: api.v1alpha1.AdminService.DecideNames:input_type -> api.v1alpha1.DecideNamesRequest
+	20, // 22: api.v1alpha1.AdminService.ListAudit:input_type -> api.v1alpha1.ListAuditRequest
+	26, // 23: api.v1alpha1.AdminService.CheckCertificate:input_type -> api.v1alpha1.CheckCertificateRequest
+	3,  // 24: api.v1alpha1.CertificateIssuerService.IssueCert:output_type -> api.v1alpha1.IssueCertResponse
+	5,  // 25: api.v1alpha1.CertificateIssuerService.Ping:output_type -> api.v1alpha1.PingResponse
+	7,  // 26: api.v1alpha1.CertificateIssuerService.OnCertificateRenewal:output_type -> api.v1alpha1.OnCertificateRenewalResponse
+	9,  // 27: api.v1alpha1.EnrollmentService.Enroll:output_type -> api.v1alpha1.EnrollResponse
+	9,  // 28: api.v1alpha1.EnrollmentService.GetEnrollment:output_type -> api.v1alpha1.EnrollResponse
+	12, // 29: api.v1alpha1.EnrollmentService.RenewIdentity:output_type -> api.v1alpha1.RenewIdentityResponse
+	24, // 30: api.v1alpha1.AdminService.WhoAmI:output_type -> api.v1alpha1.WhoAmIResponse
+	16, // 31: api.v1alpha1.AdminService.ListMachines:output_type -> api.v1alpha1.ListMachinesResponse
+	14, // 32: api.v1alpha1.AdminService.GetMachine:output_type -> api.v1alpha1.Machine
+	14, // 33: api.v1alpha1.AdminService.ApproveMachine:output_type -> api.v1alpha1.Machine
+	14, // 34: api.v1alpha1.AdminService.DenyMachine:output_type -> api.v1alpha1.Machine
+	14, // 35: api.v1alpha1.AdminService.RevokeMachine:output_type -> api.v1alpha1.Machine
+	14, // 36: api.v1alpha1.AdminService.DecideNames:output_type -> api.v1alpha1.Machine
+	22, // 37: api.v1alpha1.AdminService.ListAudit:output_type -> api.v1alpha1.ListAuditResponse
+	27, // 38: api.v1alpha1.AdminService.CheckCertificate:output_type -> api.v1alpha1.CheckCertificateResponse
+	24, // [24:39] is the sub-list for method output_type
+	9,  // [9:24] is the sub-list for method input_type
+	9,  // [9:9] is the sub-list for extension type_name
+	9,  // [9:9] is the sub-list for extension extendee
+	0,  // [0:9] is the sub-list for field type_name
 }
 
 func init() { file_api_v1alpha1_api_proto_init() }
@@ -1543,7 +1795,7 @@ func file_api_v1alpha1_api_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_api_v1alpha1_api_proto_rawDesc), len(file_api_v1alpha1_api_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   23,
+			NumMessages:   26,
 			NumExtensions: 0,
 			NumServices:   3,
 		},

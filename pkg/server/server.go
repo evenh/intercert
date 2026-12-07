@@ -64,7 +64,7 @@ func Run(ctx context.Context, config *config.ServerConfig, userAgent string, log
 	auth := newAuthenticator(func(ctx context.Context, id, ip string) (store.Machine, error) {
 		return store.SeenMachine(ctx, db, id, ip)
 	}, logger.With("component", "auth"))
-	admin := NewAdminService(db, logger.With("component", "admin"))
+	admin := NewAdminService(db, issuerService.storedCertificate, logger.With("component", "admin"))
 	audit := newAuditLog(logger.With("component", "audit"))
 	web, err := newWeb(ctx, config.OIDC, auth, admin, storage, audit, logger)
 	if err != nil {

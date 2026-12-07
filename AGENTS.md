@@ -174,6 +174,8 @@ The gRPC transport uses TLS 1.3 and client certificates. The policy decides each
     to a UI handler.
   - Do not load a script or a style from another origin. The Content-Security-Policy allows
     only the server itself. Do not use inline styles or scripts.
+  - `CheckCertificate` connects only to a name that has a certificate in storage. Keep this
+    limit, so that the method cannot reach other hosts from the server.
   - Each admin method calls `require` with its role first. A decision writes its audit entry in
     the same transaction (`store.InTx`).
 - Each path that gives a certificate or a renewal event to a machine must call
