@@ -57,7 +57,7 @@ client:
 
 - name: Install the binary
   ansible.builtin.unarchive:
-    src: "https://github.com/evenh/intercert/releases/download/v{{ intercert_version }}/intercert_{{ intercert_version }}_Linux_x86_64.tar.gz"
+    src: "https://github.com/evenh/intercert/releases/download/v{{ intercert_version }}/intercert_Linux_x86_64.tar.gz"
     dest: /usr/local/bin
     remote_src: true
     include: [intercert]
@@ -166,7 +166,7 @@ client:
 
 - name: Download the release
   ansible.windows.win_get_url:
-    url: "https://github.com/evenh/intercert/releases/download/v{{ intercert_version }}/intercert_{{ intercert_version }}_Windows_x86_64.zip"
+    url: "https://github.com/evenh/intercert/releases/download/v{{ intercert_version }}/intercert_Windows_x86_64.zip"
     dest: 'C:\intercert\intercert.zip'
 
 - name: Install the binary

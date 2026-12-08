@@ -35,6 +35,7 @@ TLS-ALPN-01 challenges.
 | `docs/deployment.md` | What each platform must supply: Postgres, the ports, the load balancer, the PROXY header. |
 | `docs/ansible.md`, `docs/hooks/` | The Ansible role skeleton for the client, and hook examples. |
 | `.github/workflows/ci.yml` | CI: vet, race tests, golangci-lint, buf lint, the Kubernetes check, cross-builds. |
+| `.goreleaser.yml`, `.github/workflows/release.yml` | Release on a `v*` tag: archives, images on ghcr.io for amd64 and arm64, cosign signatures and SBOMs. Run `goreleaser release --snapshot --clean --skip=sign,sbom,publish` to make sure that a change works. |
 
 `cmd/` owns the logger of the process and calls `slog.SetDefault`. All other packages get a
 `*slog.Logger` as a parameter.

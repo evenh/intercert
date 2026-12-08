@@ -19,8 +19,9 @@ COPY --from=builder /user/group /user/passwd /etc/
 # Import the Certificate-Authority certificates for enabling HTTPS.
 COPY --from=builder /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/
 
-# Import the compiled executable
-COPY intercert /
+# Import the compiled executable. GoReleaser puts the binary of each platform in its own directory.
+ARG TARGETPLATFORM
+COPY ${TARGETPLATFORM}/intercert /intercert
 
 # Declare the gRPC port and the HTTP port of the server.
 # As we're going to run the executable as an unprivileged user, we can't bind
