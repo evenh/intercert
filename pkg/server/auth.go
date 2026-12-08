@@ -92,20 +92,12 @@ type cachedMachine struct {
 	expires time.Time
 }
 
-func newAuthenticator(
-	seen func(ctx context.Context, id, ip string) (store.Machine, error),
-	logger *slog.Logger,
-) *authenticator {
+func newAuthenticator(seen func(ctx context.Context, id, ip string) (store.Machine, error), logger *slog.Logger) *authenticator {
 	return &authenticator{seen: seen, logger: logger, cache: map[string]cachedMachine{}}
 }
 
 // unary is the gRPC interceptor for unary calls.
-func (a *authenticator) unary(
-	ctx context.Context,
-	req any,
-	info *grpc.UnaryServerInfo,
-	handler grpc.UnaryHandler,
-) (any, error) {
+func (a *authenticator) unary(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 	ctx, err := a.authenticate(ctx, info.FullMethod)
 	if err != nil {
 		return nil, err
@@ -114,12 +106,7 @@ func (a *authenticator) unary(
 }
 
 // stream is the gRPC interceptor for streams.
-func (a *authenticator) stream(
-	srv any,
-	ss grpc.ServerStream,
-	info *grpc.StreamServerInfo,
-	handler grpc.StreamHandler,
-) error {
+func (a *authenticator) stream(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
 	ctx, err := a.authenticate(ss.Context(), info.FullMethod)
 	if err != nil {
 		return err
@@ -156,8 +143,7 @@ func (a *authenticator) authenticate(ctx context.Context, method string) (contex
 		return nil, status.Error(codes.Unavailable, "cannot look up the machine")
 	}
 	if m.State != store.MachineApproved {
-		a.logger.WarnContext(ctx, "refused a call from a machine that is not approved",
-			"machine_id", id, "state", m.State, "method", method)
+		a.logger.WarnContext(ctx, "refused a call from a machine that is not approved", "machine_id", id, "state", m.State, "method", method)
 		return nil, status.Error(codes.PermissionDenied, "the machine is "+string(m.State))
 	}
 	return context.WithValue(ctx, machineKey{}, m), nil

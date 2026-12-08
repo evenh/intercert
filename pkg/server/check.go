@@ -48,10 +48,7 @@ func (s *IssuerService) storedCertificate(ctx context.Context, dnsName string) (
 // intercert has now. Without a machine ID, the server connects to the host. The host must be a
 // name that has its own certificate in storage, so the server connects only to hosts that it
 // gave a certificate. With a machine ID, the machine checks the address in its configuration.
-func (s *AdminService) CheckCertificate(
-	ctx context.Context,
-	req *api.CheckCertificateRequest,
-) (*api.CheckCertificateResponse, error) {
+func (s *AdminService) CheckCertificate(ctx context.Context, req *api.CheckCertificateRequest) (*api.CheckCertificateResponse, error) {
 	if _, err := require(ctx, roleViewer); err != nil {
 		return nil, err
 	}

@@ -99,10 +99,7 @@ func (c *machineChecks) handle(channel, payload string) {
 
 // ReportStatus records the state of the certificates on the machine of the call. If the report
 // answers a check request, it tells the replica that waits for the answer.
-func (s *IssuerService) ReportStatus(
-	ctx context.Context,
-	req *api.ReportStatusRequest,
-) (*api.ReportStatusResponse, error) {
+func (s *IssuerService) ReportStatus(ctx context.Context, req *api.ReportStatusRequest) (*api.ReportStatusResponse, error) {
 	m, ok := machineFrom(ctx)
 	if !ok {
 		return nil, status.Error(codes.Unauthenticated, "the call has no machine")
@@ -126,8 +123,7 @@ func (s *IssuerService) ReportStatus(
 			return nil, status.Error(codes.Unavailable, "cannot authorize the DNS names")
 		}
 		if !can {
-			s.logger.WarnContext(ctx, "ignored the status of a name that the machine cannot have",
-				"machine_id", m.ID, "dns_name", name)
+			s.logger.WarnContext(ctx, "ignored the status of a name that the machine cannot have", "machine_id", m.ID, "dns_name", name)
 			continue
 		}
 		statuses = append(statuses, store.CertificateStatus{
@@ -142,8 +138,7 @@ func (s *IssuerService) ReportStatus(
 	}
 	if id := req.GetCheckId(); id != "" {
 		if err := s.checks.finish(ctx, id); err != nil {
-			s.logger.WarnContext(ctx, "cannot tell the replicas about the answer to a check", "machine_id", m.ID,
-				"error", err)
+			s.logger.WarnContext(ctx, "cannot tell the replicas about the answer to a check", "machine_id", m.ID, "error", err)
 		}
 	}
 	return &api.ReportStatusResponse{}, nil

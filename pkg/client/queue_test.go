@@ -98,11 +98,7 @@ type failingIssuer struct {
 	err   error // The error of each call. If nil, the error tells that the issuer is unavailable.
 }
 
-func (f *failingIssuer) IssueCert(
-	ctx context.Context,
-	req *api.IssueCertRequest,
-	_ ...grpc.CallOption,
-) (*api.IssueCertResponse, error) {
+func (f *failingIssuer) IssueCert(ctx context.Context, req *api.IssueCertRequest, _ ...grpc.CallOption) (*api.IssueCertResponse, error) {
 	select {
 	case f.calls <- issueCall{name: req.GetDnsName(), at: time.Now()}:
 	case <-ctx.Done():

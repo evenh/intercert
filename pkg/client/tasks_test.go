@@ -31,11 +31,7 @@ func TestWatchRenewalsReconnectsAfterEOF(t *testing.T) {
 		)
 		synctest.Wait()
 		if client.calls.Load() != 1 || len(jobs) != 0 {
-			t.Fatalf(
-				"expected disconnect on first subscription, got %d calls and %d jobs",
-				client.calls.Load(),
-				len(jobs),
-			)
+			t.Fatalf("expected disconnect on first subscription, got %d calls and %d jobs", client.calls.Load(), len(jobs))
 		}
 		time.Sleep(renewalReconnectDelay)
 		synctest.Wait()

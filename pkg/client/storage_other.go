@@ -20,8 +20,7 @@ func makeStorage(dir string) error {
 		return fmt.Errorf("read the storage directory: %w", err)
 	}
 	if st, ok := info.Sys().(*syscall.Stat_t); ok && int(st.Uid) != os.Geteuid() {
-		return fmt.Errorf("the storage directory %s has the owner %d: set the owner to the user of the client",
-			dir, st.Uid)
+		return fmt.Errorf("the storage directory %s has the owner %d: set the owner to the user of the client", dir, st.Uid)
 	}
 	if info.Mode().Perm()&0o022 != 0 {
 		return fmt.Errorf("other users can write in the storage directory %s: remove their write access", dir)

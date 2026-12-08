@@ -52,8 +52,7 @@ func ListStatus(ctx context.Context, db *sql.DB, machineID string) ([]Certificat
 	for rows.Next() {
 		var s CertificateStatus
 		var delivered, served []byte
-		if err = rows.Scan(&s.MachineID, &s.DNSName, &delivered, &s.CheckAddress, &served, &s.CheckError,
-			&s.Reported); err != nil {
+		if err = rows.Scan(&s.MachineID, &s.DNSName, &delivered, &s.CheckAddress, &served, &s.CheckError, &s.Reported); err != nil {
 			return nil, fmt.Errorf("list the statuses of machine %s: %w", machineID, err)
 		}
 		s.Delivered, s.Served = delivered, served

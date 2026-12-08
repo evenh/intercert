@@ -69,10 +69,7 @@ func (s *AdminService) WhoAmI(ctx context.Context, _ *api.WhoAmIRequest) (*api.W
 }
 
 // ListMachines returns all machines with their names, the most recently seen first.
-func (s *AdminService) ListMachines(
-	ctx context.Context,
-	_ *api.ListMachinesRequest,
-) (*api.ListMachinesResponse, error) {
+func (s *AdminService) ListMachines(ctx context.Context, _ *api.ListMachinesRequest) (*api.ListMachinesResponse, error) {
 	if _, err := require(ctx, roleViewer); err != nil {
 		return nil, err
 	}
@@ -104,10 +101,7 @@ func (s *AdminService) GetMachine(ctx context.Context, req *api.GetMachineReques
 }
 
 // ApproveMachine sets the state of the machine to approved.
-func (s *AdminService) ApproveMachine(
-	ctx context.Context,
-	req *api.ApproveMachineRequest,
-) (*api.ApproveMachineResponse, error) {
+func (s *AdminService) ApproveMachine(ctx context.Context, req *api.ApproveMachineRequest) (*api.ApproveMachineResponse, error) {
 	m, err := s.decideMachine(ctx, req.GetMachineId(), store.MachineApproved, "approve_machine")
 	if err != nil {
 		return nil, err
@@ -126,10 +120,7 @@ func (s *AdminService) DenyMachine(ctx context.Context, req *api.DenyMachineRequ
 
 // RevokeMachine sets the state of the machine to revoked. The machine cannot use the server or
 // enroll again with the same key.
-func (s *AdminService) RevokeMachine(
-	ctx context.Context,
-	req *api.RevokeMachineRequest,
-) (*api.RevokeMachineResponse, error) {
+func (s *AdminService) RevokeMachine(ctx context.Context, req *api.RevokeMachineRequest) (*api.RevokeMachineResponse, error) {
 	m, err := s.decideMachine(ctx, req.GetMachineId(), store.MachineRevoked, "revoke_machine")
 	if err != nil {
 		return nil, err
@@ -200,12 +191,7 @@ func (s *AdminService) ListAudit(ctx context.Context, req *api.ListAuditRequest)
 	return res, nil
 }
 
-func (s *AdminService) decideMachine(
-	ctx context.Context,
-	id string,
-	state store.MachineState,
-	action string,
-) (*api.Machine, error) {
+func (s *AdminService) decideMachine(ctx context.Context, id string, state store.MachineState, action string) (*api.Machine, error) {
 	p, err := require(ctx, roleAdmin)
 	if err != nil {
 		return nil, err

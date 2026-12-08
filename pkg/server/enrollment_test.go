@@ -85,8 +85,7 @@ func TestEnrollmentKey(t *testing.T) {
 		{"known key", withEnrollmentKey(t.Context(), testEnrollmentKey), "ansible", false},
 		{"unknown key", withEnrollmentKey(t.Context(), "wrong"), "", true},
 		{"expired key", withEnrollmentKey(t.Context(), "old-key"), "", true},
-		{"not a bearer value", metadata.NewIncomingContext(t.Context(),
-			metadata.Pairs("authorization", testEnrollmentKey)), "", true},
+		{"not a bearer value", metadata.NewIncomingContext(t.Context(), metadata.Pairs("authorization", testEnrollmentKey)), "", true},
 	}
 	for _, tt := range tests {
 		got, err := s.enrollmentKey(tt.ctx, time.Now())

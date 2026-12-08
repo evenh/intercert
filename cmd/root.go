@@ -36,8 +36,7 @@ var rootCmd = &cobra.Command{
 
 func init() {
 	cobra.OnInitialize(initConfig)
-	rootCmd.PersistentFlags().String("config", "",
-		"Configuration file. The default is config.yaml in "+DefaultIntercertDir)
+	rootCmd.PersistentFlags().String("config", "", "Configuration file. The default is config.yaml in "+DefaultIntercertDir)
 	rootCmd.PersistentFlags().Bool("debug", false, "Write debug messages to the log")
 	if err := viper.BindPFlag("debug", rootCmd.PersistentFlags().Lookup("debug")); err != nil {
 		PrintErrorAndExit(err)

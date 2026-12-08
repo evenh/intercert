@@ -42,8 +42,7 @@ const machineColumns = "id, hostname, state, public_key, coalesce(host(last_ip),
 func scanMachine(row interface{ Scan(dest ...any) error }) (Machine, error) {
 	var m Machine
 	var lastSeen sql.NullTime
-	if err := row.Scan(&m.ID, &m.Hostname, &m.State, &m.PublicKey, &m.LastIP, &lastSeen, &m.EnrollmentKey,
-		&m.Created); err != nil {
+	if err := row.Scan(&m.ID, &m.Hostname, &m.State, &m.PublicKey, &m.LastIP, &lastSeen, &m.EnrollmentKey, &m.Created); err != nil {
 		return Machine{}, err
 	}
 	m.LastSeen = lastSeen.Time

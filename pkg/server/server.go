@@ -66,12 +66,7 @@ func Run(ctx context.Context, config *config.ServerConfig, userAgent string, log
 	auth := newAuthenticator(func(ctx context.Context, id, ip string) (store.Machine, error) {
 		return store.SeenMachine(ctx, db, id, ip)
 	}, logger.With("component", "auth"))
-	admin := NewAdminService(
-		db,
-		issuerService.storedCertificate,
-		issuerService.checks,
-		logger.With("component", "admin"),
-	)
+	admin := NewAdminService(db, issuerService.storedCertificate, issuerService.checks, logger.With("component", "admin"))
 	audit := newAuditLog(logger.With("component", "audit"))
 	web, err := newWeb(ctx, config.OIDC, auth, admin, storage, audit, logger)
 	if err != nil {
@@ -99,8 +94,7 @@ func Run(ctx context.Context, config *config.ServerConfig, userAgent string, log
 	ln = proxyListener{Listener: ln, trusted: config.TrustedProxies}
 	health.serving.Store(true)
 
-	enrollment := NewEnrollmentService(db, ca, issuerService.policy, config.IdentityLifetime,
-		logger.With("component", "enrollment"))
+	enrollment := NewEnrollmentService(db, ca, issuerService.policy, config.IdentityLifetime, logger.With("component", "enrollment"))
 	s := newGRPCServer(serverTLSConfig(getCertificate, ca), grpcMetrics, audit, auth, issuerService, enrollment, admin)
 	logger.InfoContext(ctx, "listening", "port", config.Port, "http_addr", config.HTTPAddr)
 
@@ -208,10 +202,7 @@ func serverCertificate(
 // serverTLSConfig returns the TLS configuration of the gRPC listener. A client certificate is
 // optional in the handshake, so public methods work without one. The authenticator requires it
 // for all other methods.
-func serverTLSConfig(
-	getCertificate func(*tls.ClientHelloInfo) (*tls.Certificate, error),
-	ca *identity.CA,
-) *tls.Config {
+func serverTLSConfig(getCertificate func(*tls.ClientHelloInfo) (*tls.Certificate, error), ca *identity.CA) *tls.Config {
 	c := identity.TLSConfig()
 	c.GetCertificate = getCertificate
 	c.ClientAuth = tls.VerifyClientCertIfGiven

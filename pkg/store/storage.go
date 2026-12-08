@@ -63,11 +63,7 @@ type PostgresStorage struct {
 // NewPostgresStorage returns a PostgresStorage for db. encryptionKey must be 32 bytes.
 func NewPostgresStorage(db *sql.DB, encryptionKey []byte, logger *slog.Logger) (*PostgresStorage, error) {
 	if len(encryptionKey) != encryptionKeySize {
-		return nil, fmt.Errorf(
-			"the encryption key has %d bytes, it must have %d",
-			len(encryptionKey),
-			encryptionKeySize,
-		)
+		return nil, fmt.Errorf("the encryption key has %d bytes, it must have %d", len(encryptionKey), encryptionKeySize)
 	}
 	block, err := aes.NewCipher(encryptionKey)
 	if err != nil {
@@ -99,12 +95,7 @@ func ReadEncryptionKey(path string) ([]byte, error) {
 		return nil, fmt.Errorf("decode the encryption key in %s: %w", path, err)
 	}
 	if len(key) != encryptionKeySize {
-		return nil, fmt.Errorf(
-			"the encryption key in %s has %d bytes, it must have %d",
-			path,
-			len(key),
-			encryptionKeySize,
-		)
+		return nil, fmt.Errorf("the encryption key in %s has %d bytes, it must have %d", path, len(key), encryptionKeySize)
 	}
 	return key, nil
 }
@@ -147,8 +138,7 @@ func (s *PostgresStorage) Load(ctx context.Context, key string) ([]byte, error) 
 
 // Delete removes key and all keys below it. A key that does not exist is not an error.
 func (s *PostgresStorage) Delete(ctx context.Context, key string) error {
-	_, err := s.db.ExecContext(ctx,
-		"DELETE FROM certmagic_data WHERE key = $1 OR starts_with(key, $1 || '/')", key)
+	_, err := s.db.ExecContext(ctx, "DELETE FROM certmagic_data WHERE key = $1 OR starts_with(key, $1 || '/')", key)
 	if err != nil {
 		return fmt.Errorf("delete %s: %w", key, err)
 	}
@@ -158,9 +148,7 @@ func (s *PostgresStorage) Delete(ctx context.Context, key string) error {
 // Exists reports whether key is a value or a directory (a prefix of other keys).
 func (s *PostgresStorage) Exists(ctx context.Context, key string) bool {
 	var exists bool
-	err := s.db.QueryRowContext(ctx,
-		"SELECT EXISTS (SELECT 1 FROM certmagic_data WHERE key = $1 OR starts_with(key, $1 || '/'))",
-		key).Scan(&exists)
+	err := s.db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM certmagic_data WHERE key = $1 OR starts_with(key, $1 || '/'))", key).Scan(&exists)
 	return err == nil && exists
 }
 
@@ -220,8 +208,7 @@ func (s *PostgresStorage) Stat(ctx context.Context, key string) (certmagic.KeyIn
 	}
 
 	var modified sql.NullTime
-	err = s.db.QueryRowContext(ctx,
-		"SELECT max(modified) FROM certmagic_data WHERE starts_with(key, $1 || '/')", key).Scan(&modified)
+	err = s.db.QueryRowContext(ctx, "SELECT max(modified) FROM certmagic_data WHERE starts_with(key, $1 || '/')", key).Scan(&modified)
 	if err != nil {
 		return certmagic.KeyInfo{}, fmt.Errorf("stat %s: %w", key, err)
 	}

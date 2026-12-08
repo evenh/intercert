@@ -114,8 +114,7 @@ func NewIssuerService(
 		renewals.notify = func(ctx context.Context, dnsName string) error {
 			notifyErr := store.Notify(ctx, db, store.ChannelRenewed, dnsName)
 			if notifyErr != nil {
-				issuerLogger.WarnContext(ctx, "cannot notify the other replicas about a renewal",
-					"dns_name", dnsName, "error", notifyErr)
+				issuerLogger.WarnContext(ctx, "cannot notify the other replicas about a renewal", "dns_name", dnsName, "error", notifyErr)
 			}
 			return notifyErr
 		}
@@ -196,8 +195,7 @@ func NewIssuerService(
 func (s *IssuerService) IssueCert(ctx context.Context, req *api.IssueCertRequest) (*api.IssueCertResponse, error) {
 	dnsName := req.GetDnsName()
 	if !validDNSName(dnsName) {
-		return nil, status.Errorf(codes.InvalidArgument,
-			"%q is not a valid DNS name. Only the first label can be \"*\"", dnsName)
+		return nil, status.Errorf(codes.InvalidArgument, "%q is not a valid DNS name. Only the first label can be \"*\"", dnsName)
 	}
 	reqLog := s.logger.With(slog.String("dns_name", dnsName))
 	m, ok := machineFrom(ctx)
@@ -226,8 +224,7 @@ func (s *IssuerService) IssueCert(ctx context.Context, req *api.IssueCertRequest
 	// A name without a certificate in storage needs a new ACME order.
 	if _, cacheErr := s.magic.CacheManagedCertificate(ctx, dnsName); cacheErr != nil && !s.orders.allow(m.ID) {
 		reqLog.WarnContext(ctx, "the machine started too many new ACME orders")
-		return nil, status.Errorf(codes.ResourceExhausted,
-			"a machine can get at most %d new certificates in one hour", newOrdersPerHour)
+		return nil, status.Errorf(codes.ResourceExhausted, "a machine can get at most %d new certificates in one hour", newOrdersPerHour)
 	}
 	// ManageSync gets the certificate from the CA, or from storage when it is already there.
 	// Concurrent requests for one name share one call, so that each waits for one storage lock.
@@ -288,8 +285,7 @@ func (s *IssuerService) OnCertificateRenewal(
 	}
 	// ponytail: two streams that start at the same time can both pass the check.
 	if s.renewals.streams(m.ID) >= maxRenewalStreams {
-		return status.Errorf(codes.ResourceExhausted, "a machine can have at most %d renewal streams",
-			maxRenewalStreams)
+		return status.Errorf(codes.ResourceExhausted, "a machine can have at most %d renewal streams", maxRenewalStreams)
 	}
 	events, unsubscribe := s.renewals.subscribe(m.ID, req.GetDnsNames())
 	defer unsubscribe()
@@ -319,23 +315,20 @@ func (s *IssuerService) sendEvent(
 ) error {
 	// A revoke does not close the stream, so each event reads the state again.
 	if err := s.approved(ctx, m.ID); err != nil {
-		s.logger.WarnContext(ctx, "closed the renewal stream of a machine that is not approved",
-			"machine_id", m.ID, "error", err)
+		s.logger.WarnContext(ctx, "closed the renewal stream of a machine that is not approved", "machine_id", m.ID, "error", err)
 		return err
 	}
 	if event.GetCheckId() != "" {
 		if err := res.Send(event); err != nil {
 			return err
 		}
-		s.logger.InfoContext(ctx, "sent a check request to the client", "dns_name", event.GetDnsName(),
-			"machine_id", m.ID)
+		s.logger.InfoContext(ctx, "sent a check request to the client", "dns_name", event.GetDnsName(), "machine_id", m.ID)
 		return nil
 	}
 	name := event.GetDnsName()
 	// The policy applies at each event, so a change of the policy applies at once.
 	if state, err := s.policy.authorize(ctx, m, name, peerIP(ctx)); err != nil || state != store.NameAllowed {
-		s.logger.InfoContext(ctx, "did not send a renewal event for a name that is not allowed",
-			"dns_name", name, "machine_id", m.ID, "error", err)
+		s.logger.InfoContext(ctx, "did not send a renewal event for a name that is not allowed", "dns_name", name, "machine_id", m.ID, "error", err)
 		return nil
 	}
 	if err := res.Send(event); err != nil {

@@ -40,12 +40,7 @@ func TestEnrollMachine(t *testing.T) {
 			t.Fatalf("%s: %v", tt.name, err)
 		}
 		if got.State != tt.want || got.Hostname != "web1" || !slices.Equal(got.PublicKey, []byte{1}) {
-			t.Fatalf(
-				"%s: EnrollMachine = %+v, want state %s, the first hostname and the first key",
-				tt.name,
-				got,
-				tt.want,
-			)
+			t.Fatalf("%s: EnrollMachine = %+v, want state %s, the first hostname and the first key", tt.name, got, tt.want)
 		}
 	}
 	if got, err := LookupMachine(ctx, db, "a"); err != nil || got.State != MachineApproved {

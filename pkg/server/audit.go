@@ -41,12 +41,7 @@ func audited(method string) bool {
 }
 
 // unary is the gRPC interceptor for unary calls. It must come before the authenticator.
-func (a *auditLog) unary(
-	ctx context.Context,
-	req any,
-	info *grpc.UnaryServerInfo,
-	handler grpc.UnaryHandler,
-) (any, error) {
+func (a *auditLog) unary(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 	if !audited(info.FullMethod) {
 		return handler(ctx, req)
 	}
@@ -60,12 +55,7 @@ func (a *auditLog) unary(
 
 // stream is the gRPC interceptor for streams. A stream gets one event when the request arrives
 // and one when the stream ends.
-func (a *auditLog) stream(
-	srv any,
-	ss grpc.ServerStream,
-	info *grpc.StreamServerInfo,
-	handler grpc.StreamHandler,
-) error {
+func (a *auditLog) stream(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
 	if !audited(info.FullMethod) {
 		return handler(srv, ss)
 	}
@@ -80,13 +70,7 @@ func (a *auditLog) stream(
 
 // record writes the audit event. The machine ID comes from the client certificate, or from the
 // response of an enrollment.
-func (a *auditLog) record(
-	ctx context.Context,
-	event, method string,
-	req, res any,
-	err error,
-	duration time.Duration,
-) {
+func (a *auditLog) record(ctx context.Context, event, method string, req, res any, err error, duration time.Duration) {
 	attrs := []any{
 		"event", event,
 		methodKey, path.Base(method),

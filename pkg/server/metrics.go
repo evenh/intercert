@@ -55,12 +55,7 @@ func newGRPCMetrics(reg prometheus.Registerer) *grpcMetrics {
 	return m
 }
 
-func (m *grpcMetrics) unary(
-	ctx context.Context,
-	req any,
-	info *grpc.UnaryServerInfo,
-	handler grpc.UnaryHandler,
-) (any, error) {
+func (m *grpcMetrics) unary(ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler) (any, error) {
 	start := time.Now()
 	res, err := handler(ctx, req)
 	method := path.Base(info.FullMethod)
@@ -69,12 +64,7 @@ func (m *grpcMetrics) unary(
 	return res, err
 }
 
-func (m *grpcMetrics) stream(
-	srv any,
-	ss grpc.ServerStream,
-	info *grpc.StreamServerInfo,
-	handler grpc.StreamHandler,
-) error {
+func (m *grpcMetrics) stream(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) error {
 	err := handler(srv, ss)
 	m.requests.WithLabelValues(path.Base(info.FullMethod), status.Code(err).String()).Inc()
 	return err

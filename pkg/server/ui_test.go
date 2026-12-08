@@ -86,8 +86,7 @@ func (u *uiTest) login(roles []string) (*http.Response, *http.Cookie) {
 		"access_token": "a", "token_type": "Bearer",
 		"id_token": u.issuer.sign(t, map[string]any{"nonce": redirect.Query().Get("nonce"), "roles": roles}),
 	}
-	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet,
-		"/callback?code=c&state="+url.QueryEscape(redirect.Query().Get("state")), nil)
+	req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, "/callback?code=c&state="+url.QueryEscape(redirect.Query().Get("state")), nil)
 	req.AddCookie(loginCookie)
 	res, _ = u.do(req)
 	for _, c := range res.Cookies() {
@@ -124,8 +123,7 @@ func TestUILogin(t *testing.T) {
 	u := newUITest(t)
 	if res, _ := u.request(http.MethodGet, "/machines", nil, nil); res.StatusCode != http.StatusSeeOther ||
 		res.Header.Get("Location") != "/login?next=%2Fmachines" {
-		t.Fatalf("/machines without a session = %d %s, want a redirect to /login",
-			res.StatusCode, res.Header.Get("Location"))
+		t.Fatalf("/machines without a session = %d %s, want a redirect to /login", res.StatusCode, res.Header.Get("Location"))
 	}
 	if res, _ := u.request(http.MethodPost, "/machines/m1/approve", nil, url.Values{}); res.StatusCode !=
 		http.StatusUnauthorized {

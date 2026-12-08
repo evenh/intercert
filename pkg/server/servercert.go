@@ -74,11 +74,9 @@ func (f *fileCertificate) run(ctx context.Context, interval time.Duration) {
 			changed, err := f.reload()
 			switch {
 			case err != nil:
-				f.logger.WarnContext(ctx, "cannot reload the server certificate, the current one stays",
-					"error", err)
+				f.logger.WarnContext(ctx, "cannot reload the server certificate, the current one stays", "error", err)
 			case changed:
-				f.logger.InfoContext(ctx, "loaded a new server certificate",
-					"not_after", f.current().Leaf.NotAfter)
+				f.logger.InfoContext(ctx, "loaded a new server certificate", "not_after", f.current().Leaf.NotAfter)
 			}
 		}
 	}
