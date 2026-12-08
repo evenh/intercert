@@ -28,20 +28,10 @@ func init() {
 		"PEM file with the CA certificates for the server certificate. Without it, the client uses the system roots")
 	clientCmd.PersistentFlags().String("metrics-addr", "",
 		"Address of the /metrics listener, for example 127.0.0.1:6302. If empty, the listener is off")
-	clientCmd.Flags().Bool("service", false,
-		"Run under the Windows service control manager. The log goes to client.log in the storage directory")
+	clientCmd.Flags().Bool("service", false, "Run under the Windows service control manager. The log goes to client.log in the storage directory")
 
 	// The configuration file can also set each flag, under the "client" key.
-	bindPrefixedFlags(
-		clientCmd,
-		"client",
-		"host",
-		"port",
-		"storage",
-		"server-ca-file",
-		"enrollment-key-file",
-		"metrics-addr",
-	)
+	bindPrefixedFlags(clientCmd, "client", "host", "port", "storage", "server-ca-file", "enrollment-key-file", "metrics-addr")
 	clientCmd.AddCommand(enrollCmd)
 }
 

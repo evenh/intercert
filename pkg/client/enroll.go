@@ -46,13 +46,7 @@ func Enroll(ctx context.Context, config *config.ClientConfig, userAgent string, 
 	return ensureIdentity(ctx, config, id, userAgent, logger)
 }
 
-func ensureIdentity(
-	ctx context.Context,
-	config *config.ClientConfig,
-	id *machineIdentity,
-	userAgent string,
-	logger *slog.Logger,
-) error {
+func ensureIdentity(ctx context.Context, config *config.ClientConfig, id *machineIdentity, userAgent string, logger *slog.Logger) error {
 	if id.valid(time.Now()) {
 		logger.InfoContext(ctx, "the machine has a valid identity", id.attrs()...)
 		return nil
@@ -96,15 +90,8 @@ type enrollment struct {
 
 // enroll sends an enrollment for id. While the machine is pending, it asks the server again
 // with exponential backoff. When the server approves the machine, enroll stores the identity.
-func enroll(
-	ctx context.Context,
-	client api.EnrollmentServiceClient,
-	id *machineIdentity,
-	e enrollment,
-	logger *slog.Logger,
-) error {
-	csr, err := x509.CreateCertificateRequest(rand.Reader,
-		&x509.CertificateRequest{Subject: pkix.Name{CommonName: e.hostname}}, id.key)
+func enroll(ctx context.Context, client api.EnrollmentServiceClient, id *machineIdentity, e enrollment, logger *slog.Logger) error {
+	csr, err := x509.CreateCertificateRequest(rand.Reader, &x509.CertificateRequest{Subject: pkix.Name{CommonName: e.hostname}}, id.key)
 	if err != nil {
 		return fmt.Errorf("make the CSR: %w", err)
 	}
@@ -112,8 +99,7 @@ func enroll(
 	if e.key != "" {
 		enrollCtx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+e.key)
 	}
-	logger.InfoContext(ctx, "enrolling the machine", "machine_id", id.id, "hostname", e.hostname,
-		"enrollment_key", e.key != "")
+	logger.InfoContext(ctx, "enrolling the machine", "machine_id", id.id, "hostname", e.hostname, "enrollment_key", e.key != "")
 	res, err := withTimeout(enrollCtx, func(ctx context.Context) (*api.Enrollment, error) {
 		r, enrollErr := client.Enroll(ctx, &api.EnrollRequest{Csr: csr, Hostname: e.hostname, DnsNames: e.dnsNames})
 		return r.GetEnrollment(), enrollErr
@@ -124,8 +110,7 @@ func enroll(
 
 	delay := enrollPollFirst
 	for res.GetState() == api.EnrollmentState_ENROLLMENT_STATE_PENDING {
-		logger.InfoContext(ctx, "waiting for an administrator to approve the machine",
-			"machine_id", id.id, "retry_in", delay)
+		logger.InfoContext(ctx, "waiting for an administrator to approve the machine", "machine_id", id.id, "retry_in", delay)
 		if !waitForRetry(ctx, delay) {
 			return ctx.Err()
 		}

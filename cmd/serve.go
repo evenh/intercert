@@ -38,27 +38,14 @@ func init() {
 
 	flags := serveCmd.PersistentFlags()
 	flags.IntP("port", "p", defaultPort, "TCP port for the gRPC API")
-	flags.Bool("agree", false,
-		"Accept the Terms of Service of the ACME CA. The server does not start without it.")
-	flags.StringP(
-		"directory",
-		"D",
-		"https://acme-staging-v02.api.letsencrypt.org/directory",
-		"URL of the ACME directory",
-	)
+	flags.Bool("agree", false, "Accept the Terms of Service of the ACME CA. The server does not start without it.")
+	flags.StringP("directory", "D", "https://acme-staging-v02.api.letsencrypt.org/directory", "URL of the ACME directory")
 	flags.StringP("dns-provider", "P", "", "DNS provider for DNS-01 challenges (digitalocean)")
-	flags.StringSliceP(
-		"domains",
-		"d",
-		nil,
-		"Domain allowlist: the domains that the server issues certificates for, and the names under them",
-	)
+	flags.StringSliceP("domains", "d", nil, "Domain allowlist: the domains that the server issues certificates for, and the names under them")
 	flags.StringP("email", "e", "", "Contact email for the ACME account")
 	flags.String("database-url", "", "Postgres connection URL. The database keeps all server state")
-	flags.String("encryption-key-file", "",
-		"File with the base64-encoded 32-byte key that encrypts stored values (openssl rand -base64 32)")
-	flags.String("hostname", "",
-		"DNS name of the server. Without --tls-cert-file, the server gets its own certificate for this name")
+	flags.String("encryption-key-file", "", "File with the base64-encoded 32-byte key that encrypts stored values (openssl rand -base64 32)")
+	flags.String("hostname", "", "DNS name of the server. Without --tls-cert-file, the server gets its own certificate for this name")
 	flags.String("tls-cert-file", "", "PEM file with the server certificate, for example from cert-manager")
 	flags.String("tls-key-file", "", "PEM file with the private key of the server certificate")
 	flags.String("identity-ca-cert-file", "",
@@ -68,12 +55,9 @@ func init() {
 		"Lifetime of a machine identity certificate, from 1h to 8760h. The client renews it at 2/3 of the lifetime")
 	flags.DurationP("expiry", "x", defaultExpiryCheck, "Interval between two checks for certificates to renew")
 	flags.String("http-addr", ":6301", "Address of the HTTP listener for /healthz, /readyz and /metrics")
-	flags.Duration("shutdown-delay", defaultShutdownDelay,
-		"Time between SIGTERM and the stop of the gRPC listener. In this time /readyz gives 503")
-	flags.StringSlice("trusted-proxies", nil,
-		"Networks (CIDR) that can send a PROXY v2 header. Without it, the server refuses each header")
-	flags.Duration("dns-propagation-delay", 0,
-		"Time to wait after the server writes a DNS-01 record and before it checks propagation")
+	flags.Duration("shutdown-delay", defaultShutdownDelay, "Time between SIGTERM and the stop of the gRPC listener. In this time /readyz gives 503")
+	flags.StringSlice("trusted-proxies", nil, "Networks (CIDR) that can send a PROXY v2 header. Without it, the server refuses each header")
+	flags.Duration("dns-propagation-delay", 0, "Time to wait after the server writes a DNS-01 record and before it checks propagation")
 
 	// The configuration file can also set each flag, under the "server" key.
 	bindPrefixedFlags(serveCmd, "server",
@@ -179,8 +163,7 @@ func validateServerConfig(c *config.ServerConfig) error {
 	case c.TLSCertFile == "" && c.Hostname == "":
 		return errors.New("set --hostname, or --tls-cert-file and --tls-key-file")
 	case c.IdentityLifetime < minIdentityLifetime || c.IdentityLifetime > maxIdentityLifetime:
-		return fmt.Errorf("--identity-lifetime is %s, it must be from %s to %s",
-			c.IdentityLifetime, minIdentityLifetime, maxIdentityLifetime)
+		return fmt.Errorf("--identity-lifetime is %s, it must be from %s to %s", c.IdentityLifetime, minIdentityLifetime, maxIdentityLifetime)
 	default:
 		return nil
 	}
@@ -244,14 +227,10 @@ func serverPolicy() (config.Policy, error) {
 		return config.Policy{}, err
 	}
 	p := config.Policy{Keys: keys}
-	if p.DefaultWithKey, err = action(
-		viper.GetString("server.policy.default-with-key"),
-		config.ActionManual,
-	); err != nil {
+	if p.DefaultWithKey, err = action(viper.GetString("server.policy.default-with-key"), config.ActionManual); err != nil {
 		return config.Policy{}, fmt.Errorf("server.policy.default-with-key: %w", err)
 	}
-	if p.DefaultWithoutKey, err = action(
-		viper.GetString("server.policy.default-without-key"), config.ActionManual); err != nil {
+	if p.DefaultWithoutKey, err = action(viper.GetString("server.policy.default-without-key"), config.ActionManual); err != nil {
 		return config.Policy{}, fmt.Errorf("server.policy.default-without-key: %w", err)
 	}
 	var raw []rawRule

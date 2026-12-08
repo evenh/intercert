@@ -93,12 +93,7 @@ func Run(ctx context.Context, config *config.ClientConfig, userAgent string, log
 // dial returns a connection to the server with mTLS and the identity of the machine. The client
 // trusts the CA certificates in ServerCAFile, or the system roots if ServerCAFile is empty. Each
 // TLS handshake logs the certificate of the server, so the log shows who controls the server.
-func dial(
-	config *config.ClientConfig,
-	id *machineIdentity,
-	userAgent string,
-	logger *slog.Logger,
-) (*grpc.ClientConn, error) {
+func dial(config *config.ClientConfig, id *machineIdentity, userAgent string, logger *slog.Logger) (*grpc.ClientConn, error) {
 	tlsConfig := identity.TLSConfig()
 	tlsConfig.GetClientCertificate = id.clientCertificate
 	tlsConfig.VerifyConnection = func(cs tls.ConnectionState) error {
@@ -141,12 +136,7 @@ func validateConfig(c *config.ClientConfig) error {
 	return nil
 }
 
-func runClient(
-	ctx context.Context,
-	client api.CertificateIssuerServiceClient,
-	d *delivery,
-	logger *slog.Logger,
-) {
+func runClient(ctx context.Context, client api.CertificateIssuerServiceClient, d *delivery, logger *slog.Logger) {
 	domains := d.names()
 	jobs := make(chan certReq, certificateQueueSize)
 	var workers sync.WaitGroup

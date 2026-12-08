@@ -52,8 +52,7 @@ func Listen(ctx context.Context, db *sql.DB, logger *slog.Logger, handle func(ch
 		if time.Since(start) > listenRetryLongest {
 			delay = listenRetryFirst // The connection worked for some time.
 		}
-		logger.WarnContext(ctx, "the listener stopped, notifications are lost until it connects again",
-			"error", err, "retry_in", delay)
+		logger.WarnContext(ctx, "the listener stopped, notifications are lost until it connects again", "error", err, "retry_in", delay)
 		select {
 		case <-ctx.Done():
 			return

@@ -43,11 +43,7 @@ func (f *fakeEnrollment) next() (*api.Enrollment, error) {
 	return res, nil
 }
 
-func (f *fakeEnrollment) Enroll(
-	ctx context.Context,
-	in *api.EnrollRequest,
-	_ ...grpc.CallOption,
-) (*api.EnrollResponse, error) {
+func (f *fakeEnrollment) Enroll(ctx context.Context, in *api.EnrollRequest, _ ...grpc.CallOption) (*api.EnrollResponse, error) {
 	md, _ := metadata.FromOutgoingContext(ctx)
 	f.authHeader = md.Get("authorization")
 	csr, err := x509.ParseCertificateRequest(in.GetCsr())
@@ -59,21 +55,13 @@ func (f *fakeEnrollment) Enroll(
 	return &api.EnrollResponse{Enrollment: e}, err
 }
 
-func (f *fakeEnrollment) GetEnrollment(
-	context.Context,
-	*api.GetEnrollmentRequest,
-	...grpc.CallOption,
-) (*api.GetEnrollmentResponse, error) {
+func (f *fakeEnrollment) GetEnrollment(context.Context, *api.GetEnrollmentRequest, ...grpc.CallOption) (*api.GetEnrollmentResponse, error) {
 	f.gets++
 	e, err := f.next()
 	return &api.GetEnrollmentResponse{Enrollment: e}, err
 }
 
-func (f *fakeEnrollment) RenewIdentity(
-	context.Context,
-	*api.RenewIdentityRequest,
-	...grpc.CallOption,
-) (*api.RenewIdentityResponse, error) {
+func (f *fakeEnrollment) RenewIdentity(context.Context, *api.RenewIdentityRequest, ...grpc.CallOption) (*api.RenewIdentityResponse, error) {
 	der, err := f.ca.Sign(f.csr.PublicKey, f.csr.Subject.CommonName, 30*24*time.Hour)
 	return &api.RenewIdentityResponse{IdentityCertificate: der}, err
 }
@@ -112,12 +100,7 @@ func TestEnrollWaitsForApproval(t *testing.T) {
 			t.Fatal(err)
 		}
 		if fake.gets != 2 || time.Since(start) != enrollPollFirst*3 {
-			t.Errorf(
-				"GetEnrollment calls = %d after %v, want 2 after %v",
-				fake.gets,
-				time.Since(start),
-				enrollPollFirst*3,
-			)
+			t.Errorf("GetEnrollment calls = %d after %v, want 2 after %v", fake.gets, time.Since(start), enrollPollFirst*3)
 		}
 		if len(fake.authHeader) != 1 || fake.authHeader[0] != "Bearer secret" {
 			t.Errorf("authorization metadata = %v, want Bearer secret", fake.authHeader)

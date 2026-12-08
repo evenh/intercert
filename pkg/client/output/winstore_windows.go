@@ -39,8 +39,7 @@ func (o *winStore) Write(b Bundle) (bool, []string, error) {
 	if err != nil {
 		return false, env, err
 	}
-	store, err := windows.CertOpenStore(windows.CERT_STORE_PROV_SYSTEM, 0, 0,
-		windows.CERT_SYSTEM_STORE_LOCAL_MACHINE, uintptr(unsafe.Pointer(name)))
+	store, err := windows.CertOpenStore(windows.CERT_STORE_PROV_SYSTEM, 0, 0, windows.CERT_SYSTEM_STORE_LOCAL_MACHINE, uintptr(unsafe.Pointer(name)))
 	if err != nil {
 		return false, env, fmt.Errorf(`open the store LocalMachine\%s: %w`, o.Store, err)
 	}

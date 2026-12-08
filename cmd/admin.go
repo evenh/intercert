@@ -32,15 +32,13 @@ func init() {
 	rootCmd.AddCommand(adminCmd)
 	flags := adminCmd.PersistentFlags()
 	flags.String("server", "", "Address of the gRPC port of the server, for example intercert.example.com:6300")
-	flags.String("server-ca-file", "",
-		"PEM file with the CA certificates for the server certificate. Without it, the CLI uses the system roots")
+	flags.String("server-ca-file", "", "PEM file with the CA certificates for the server certificate. Without it, the CLI uses the system roots")
 	flags.String("issuer", "", "URL of the OIDC issuer")
 	flags.String("client-id", "", "OIDC client ID of the CLI")
 	flags.StringSlice("scopes", []string{oidc.ScopeOpenID, "profile", oidc.ScopeOfflineAccess},
 		"OAuth scopes. For Entra ID, add the scope of the API, for example api://<client ID>/admin")
 	bindPrefixedFlags(adminCmd, "admin", "server", "server-ca-file", "issuer", "client-id", "scopes")
-	checkCmd.Flags().String("machine", "",
-		"ID of the machine that checks the address in its configuration. Without it, the server checks")
+	checkCmd.Flags().String("machine", "", "ID of the machine that checks the address in its configuration. Without it, the server checks")
 	adminCmd.AddCommand(machinesCmd, approveCmd, denyCmd, revokeCmd, whoamiCmd, auditCmd, checkCmd)
 }
 
@@ -278,8 +276,7 @@ func withAdmin(cmd *cobra.Command, run func(context.Context, api.AdminServiceCli
 			return err
 		}
 	}
-	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(credentials.NewTLS(tlsConfig)),
-		grpc.WithUserAgent(UserAgent()+";"))
+	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(credentials.NewTLS(tlsConfig)), grpc.WithUserAgent(UserAgent()+";"))
 	if err != nil {
 		return fmt.Errorf("configure the connection to %s: %w", addr, err)
 	}

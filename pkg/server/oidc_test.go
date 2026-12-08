@@ -174,22 +174,17 @@ func TestAdminAuthentication(t *testing.T) {
 
 	// A machine certificate does not authorize an admin method, and a token does not authorize
 	// a machine method.
-	if _, err := a.authenticate(withMachine(t.Context(), store.Machine{ID: "m1"}), method); status.Code(err) !=
-		codes.Unauthenticated {
+	_, err := a.authenticate(withMachine(t.Context(), store.Machine{ID: "m1"}), method)
+	if status.Code(err) != codes.Unauthenticated {
 		t.Errorf("admin method with a machine and no token = %v, want Unauthenticated", err)
 	}
 	token := f.sign(t, map[string]any{"roles": []string{"intercert.admin"}})
-	if _, err := a.authenticate(
-		withToken(t.Context(), token),
-		api.CertificateIssuerService_IssueCert_FullMethodName,
-	); status.Code(
-		err,
-	) !=
-		codes.Unauthenticated {
+	_, err = a.authenticate(withToken(t.Context(), token), api.CertificateIssuerService_IssueCert_FullMethodName)
+	if status.Code(err) != codes.Unauthenticated {
 		t.Errorf("machine method with a token = %v, want Unauthenticated", err)
 	}
 	off := newAuthenticator(nil, slog.New(slog.DiscardHandler))
-	if _, err := off.authenticate(withToken(t.Context(), token), method); status.Code(err) != codes.Unimplemented {
+	if _, err = off.authenticate(withToken(t.Context(), token), method); status.Code(err) != codes.Unimplemented {
 		t.Errorf("admin method without OIDC = %v, want Unimplemented", err)
 	}
 }

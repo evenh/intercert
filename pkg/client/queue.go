@@ -24,13 +24,7 @@ type certReq struct {
 	CheckID string // If set, the job only checks the certificate and reports it.
 }
 
-func runCertWorker(
-	ctx context.Context,
-	jobs <-chan certReq,
-	client api.CertificateIssuerServiceClient,
-	d *delivery,
-	log *slog.Logger,
-) {
+func runCertWorker(ctx context.Context, jobs <-chan certReq, client api.CertificateIssuerServiceClient, d *delivery, log *slog.Logger) {
 	for {
 		select {
 		case <-ctx.Done():
@@ -44,13 +38,7 @@ func runCertWorker(
 	}
 }
 
-func processCertRequest(
-	ctx context.Context,
-	job certReq,
-	client api.CertificateIssuerServiceClient,
-	d *delivery,
-	log *slog.Logger,
-) {
+func processCertRequest(ctx context.Context, job certReq, client api.CertificateIssuerServiceClient, d *delivery, log *slog.Logger) {
 	if job.CheckID != "" {
 		reportStatus(ctx, client, d, job.DNSName, job.CheckID, log)
 		return
@@ -78,26 +66,10 @@ func processCertRequest(
 			return
 		}
 		if attempt == maxAttempts {
-			log.WarnContext(
-				ctx,
-				"the certificate request failed after the last attempt",
-				"attempts",
-				attempt,
-				"error",
-				err,
-			)
+			log.WarnContext(ctx, "the certificate request failed after the last attempt", "attempts", attempt, "error", err)
 			return
 		}
-		log.WarnContext(
-			ctx,
-			"the certificate request failed and the client will try again",
-			"attempt",
-			attempt,
-			"delay",
-			delay,
-			"error",
-			err,
-		)
+		log.WarnContext(ctx, "the certificate request failed and the client will try again", "attempt", attempt, "delay", delay, "error", err)
 		if !waitForRetry(ctx, delay) {
 			return
 		}
@@ -107,13 +79,7 @@ func processCertRequest(
 
 // reportStatus checks the certificate for name and reports its state to the server. checkID is
 // the ID of the check request, or empty after a delivery.
-func reportStatus(
-	ctx context.Context,
-	client api.CertificateIssuerServiceClient,
-	d *delivery,
-	name, checkID string,
-	log *slog.Logger,
-) {
+func reportStatus(ctx context.Context, client api.CertificateIssuerServiceClient, d *delivery, name, checkID string, log *slog.Logger) {
 	st := d.status(ctx, name)
 	ctx, cancel := context.WithTimeout(ctx, reportTimeout)
 	defer cancel()
@@ -126,7 +92,6 @@ func reportStatus(
 	case err != nil:
 		log.WarnContext(ctx, "cannot report the status of the certificate", "error", err)
 	case st.GetCheckError() != "":
-		log.WarnContext(ctx, "the check of the certificate failed", "address", st.GetCheckAddress(),
-			"error", st.GetCheckError())
+		log.WarnContext(ctx, "the check of the certificate failed", "address", st.GetCheckAddress(), "error", st.GetCheckError())
 	}
 }

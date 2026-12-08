@@ -251,11 +251,7 @@ func TestStorageEncryptsValues(t *testing.T) {
 		t.Fatal("a different encryption key decrypted the value")
 	}
 	// A value copied to a different key must not decrypt: the key is the associated data.
-	if _, err := db.ExecContext(
-		ctx,
-		"INSERT INTO certmagic_data (key, value, size) VALUES ('b', $1, 0)",
-		raw,
-	); err != nil {
+	if _, err := db.ExecContext(ctx, "INSERT INTO certmagic_data (key, value, size) VALUES ('b', $1, 0)", raw); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := s.Load(ctx, "b"); err == nil {
@@ -334,8 +330,7 @@ func TestStorageExpiredLease(t *testing.T) {
 	if ok, err := first.TryLock(ctx, "issue_cert_b"); err != nil || !ok {
 		t.Fatalf("TryLock = %v, %v", ok, err)
 	}
-	if _, err := db.ExecContext(ctx,
-		"UPDATE certmagic_locks SET expires_at = now() - interval '1 second' WHERE name = 'issue_cert_b'"); err != nil {
+	if _, err := db.ExecContext(ctx, "UPDATE certmagic_locks SET expires_at = now() - interval '1 second' WHERE name = 'issue_cert_b'"); err != nil {
 		t.Fatal(err)
 	}
 	if ok, err := second.TryLock(ctx, "issue_cert_b"); err != nil || !ok {

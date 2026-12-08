@@ -49,10 +49,7 @@ func (s *renewalSubscriptions) count() int {
 }
 
 // subscribe returns the events for the stream of the machine with the names.
-func (s *renewalSubscriptions) subscribe(
-	machineID string,
-	names []string,
-) (<-chan *api.OnCertificateRenewalResponse, func()) {
+func (s *renewalSubscriptions) subscribe(machineID string, names []string) (<-chan *api.OnCertificateRenewalResponse, func()) {
 	wanted := make(map[string]struct{}, len(names))
 	for _, name := range names {
 		wanted[renewalName(name)] = struct{}{}

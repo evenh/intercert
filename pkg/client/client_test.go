@@ -70,11 +70,7 @@ type shutdownTestClient struct {
 	streamStopped chan struct{}
 }
 
-func (c *shutdownTestClient) IssueCert(
-	ctx context.Context,
-	_ *api.IssueCertRequest,
-	_ ...grpc.CallOption,
-) (*api.IssueCertResponse, error) {
+func (c *shutdownTestClient) IssueCert(ctx context.Context, _ *api.IssueCertRequest, _ ...grpc.CallOption) (*api.IssueCertResponse, error) {
 	close(c.issueStarted)
 	<-ctx.Done()
 	close(c.issueStopped)
@@ -89,11 +85,7 @@ func (c *shutdownTestClient) OnCertificateRenewal(
 	return &shutdownTestStream{ctx: ctx, started: c.streamStarted, stopped: c.streamStopped}, nil
 }
 
-func (c *shutdownTestClient) Ping(
-	ctx context.Context,
-	_ *api.PingRequest,
-	_ ...grpc.CallOption,
-) (*api.PingResponse, error) {
+func (c *shutdownTestClient) Ping(ctx context.Context, _ *api.PingRequest, _ ...grpc.CallOption) (*api.PingResponse, error) {
 	<-ctx.Done()
 	return nil, ctx.Err()
 }
@@ -120,11 +112,7 @@ type reportTestClient struct {
 	reports []*api.ReportStatusRequest
 }
 
-func (c *reportTestClient) ReportStatus(
-	_ context.Context,
-	req *api.ReportStatusRequest,
-	_ ...grpc.CallOption,
-) (*api.ReportStatusResponse, error) {
+func (c *reportTestClient) ReportStatus(_ context.Context, req *api.ReportStatusRequest, _ ...grpc.CallOption) (*api.ReportStatusResponse, error) {
 	c.reports = append(c.reports, req)
 	return &api.ReportStatusResponse{}, nil
 }
@@ -137,8 +125,7 @@ func TestCheckRequest(t *testing.T) {
 		pemCertificate(t.TempDir(), "example.com", "example.com"),
 	}})
 	client := &reportTestClient{} // IssueCert is not implemented, so a call panics.
-	processCertRequest(t.Context(), certReq{DNSName: "example.com", CheckID: "c1"}, client, d,
-		slog.New(slog.DiscardHandler))
+	processCertRequest(t.Context(), certReq{DNSName: "example.com", CheckID: "c1"}, client, d, slog.New(slog.DiscardHandler))
 	if len(client.reports) != 1 || client.reports[0].GetCheckId() != "c1" ||
 		client.reports[0].GetStatuses()[0].GetDnsName() != "example.com" {
 		t.Fatalf("reports = %v, want one report for the check", client.reports)

@@ -51,13 +51,7 @@ type EnrollmentService struct {
 // NewEnrollmentService returns an EnrollmentService. The policy decides if a new machine is
 // approved at once, pending until an administrator decides, or refused. Identity certificates
 // are valid for lifetime.
-func NewEnrollmentService(
-	db *sql.DB,
-	ca *identity.CA,
-	p *policy,
-	lifetime time.Duration,
-	logger *slog.Logger,
-) *EnrollmentService {
+func NewEnrollmentService(db *sql.DB, ca *identity.CA, p *policy, lifetime time.Duration, logger *slog.Logger) *EnrollmentService {
 	return &EnrollmentService{
 		db: db, ca: ca, policy: p, lifetime: lifetime, logger: logger, maxPending: maxPendingMachines,
 	}
@@ -76,11 +70,7 @@ func validateEnrollRequest(req *api.EnrollRequest) error {
 	}
 	for _, name := range req.GetDnsNames() {
 		if !validDNSName(name) {
-			return status.Errorf(
-				codes.InvalidArgument,
-				"%q is not a valid DNS name. Only the first label can be \"*\"",
-				name,
-			)
+			return status.Errorf(codes.InvalidArgument, "%q is not a valid DNS name. Only the first label can be \"*\"", name)
 		}
 	}
 	return nil
@@ -110,8 +100,7 @@ func (s *EnrollmentService) Enroll(ctx context.Context, req *api.EnrollRequest) 
 
 	keyName, err := s.enrollmentKey(ctx, time.Now())
 	if err != nil {
-		s.logger.WarnContext(ctx, "refused an enrollment key",
-			"machine_id", id, "hostname", hostname, "ip", peerIP(ctx), "error", err)
+		s.logger.WarnContext(ctx, "refused an enrollment key", "machine_id", id, "hostname", hostname, "ip", peerIP(ctx), "error", err)
 		// The caller has no identity yet, so it gets the same error for each refused key.
 		return nil, status.Error(codes.Unauthenticated, "the enrollment key is not valid")
 	}
@@ -122,8 +111,7 @@ func (s *EnrollmentService) Enroll(ctx context.Context, req *api.EnrollRequest) 
 	case config.ActionAllow:
 		state = store.MachineApproved
 	case config.ActionDeny:
-		s.logger.WarnContext(ctx, "the policy refused an enrollment",
-			"machine_id", id, "hostname", hostname, "ip", ip, "enrollment_key", keyName)
+		s.logger.WarnContext(ctx, "the policy refused an enrollment", "machine_id", id, "hostname", hostname, "ip", ip, "enrollment_key", keyName)
 		return nil, status.Error(codes.PermissionDenied, "the policy refuses this machine")
 	case config.ActionManual:
 	}
@@ -152,21 +140,11 @@ func (s *EnrollmentService) Enroll(ctx context.Context, req *api.EnrollRequest) 
 			break
 		}
 		if err != nil {
-			s.logger.ErrorContext(
-				ctx,
-				"cannot authorize the DNS name",
-				"machine_id",
-				id,
-				"dns_name",
-				name,
-				"error",
-				err,
-			)
+			s.logger.ErrorContext(ctx, "cannot authorize the DNS name", "machine_id", id, "dns_name", name, "error", err)
 			return nil, status.Error(codes.Unavailable, "cannot authorize the DNS names")
 		}
 	}
-	s.logger.InfoContext(ctx, "enrollment", "machine_id", id, "hostname", m.Hostname,
-		"ip", m.LastIP, "state", m.State, "enrollment_key", keyName)
+	s.logger.InfoContext(ctx, "enrollment", "machine_id", id, "hostname", m.Hostname, "ip", m.LastIP, "state", m.State, "enrollment_key", keyName)
 	e, err := s.enrollment(m)
 	if err != nil {
 		return nil, err
@@ -177,10 +155,7 @@ func (s *EnrollmentService) Enroll(ctx context.Context, req *api.EnrollRequest) 
 // GetEnrollment returns the enrollment of a machine. A client calls it until an administrator
 // approves the machine. The identity certificate is public data, and only the holder of the
 // private key can use it.
-func (s *EnrollmentService) GetEnrollment(
-	ctx context.Context,
-	req *api.GetEnrollmentRequest,
-) (*api.GetEnrollmentResponse, error) {
+func (s *EnrollmentService) GetEnrollment(ctx context.Context, req *api.GetEnrollmentRequest) (*api.GetEnrollmentResponse, error) {
 	m, err := store.LookupMachine(ctx, s.db, req.GetMachineId())
 	if errors.Is(err, store.ErrMachineNotFound) {
 		return nil, status.Error(codes.NotFound, "the machine is not enrolled")
@@ -198,10 +173,7 @@ func (s *EnrollmentService) GetEnrollment(
 
 // RenewIdentity returns a new identity certificate for the authenticated machine and its key.
 // ponytail: the key of a machine does not change. To use a new key, the machine enrolls again.
-func (s *EnrollmentService) RenewIdentity(
-	ctx context.Context,
-	_ *api.RenewIdentityRequest,
-) (*api.RenewIdentityResponse, error) {
+func (s *EnrollmentService) RenewIdentity(ctx context.Context, _ *api.RenewIdentityRequest) (*api.RenewIdentityResponse, error) {
 	m, ok := machineFrom(ctx)
 	if !ok {
 		return nil, status.Error(codes.Unauthenticated, "the call has no machine")
@@ -257,8 +229,7 @@ func (s *EnrollmentService) roomForPending(ctx context.Context, id string) error
 		return status.Error(codes.Unavailable, "cannot store the machine")
 	}
 	if n >= s.maxPending {
-		s.logger.WarnContext(ctx, "refused an enrollment, too many machines are pending",
-			"machine_id", id, "ip", peerIP(ctx), "pending", n)
+		s.logger.WarnContext(ctx, "refused an enrollment, too many machines are pending", "machine_id", id, "ip", peerIP(ctx), "pending", n)
 		return status.Error(codes.ResourceExhausted, "too many machines wait for an administrator")
 	}
 	return nil

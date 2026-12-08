@@ -60,8 +60,7 @@ func RequestName(ctx context.Context, db *sql.DB, machineID, dnsName string, max
 // state if the database has none. It records nothing.
 func NameStateOf(ctx context.Context, db *sql.DB, machineID, dnsName string) (NameState, error) {
 	var state NameState
-	err := db.QueryRowContext(ctx, "SELECT state FROM machine_names WHERE machine_id = $1 AND dns_name = $2",
-		machineID, dnsName).Scan(&state)
+	err := db.QueryRowContext(ctx, "SELECT state FROM machine_names WHERE machine_id = $1 AND dns_name = $2", machineID, dnsName).Scan(&state)
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", nil
 	}
@@ -94,8 +93,7 @@ func DecideNames(ctx context.Context, db Execer, machineID string, state NameSta
 
 // ListNames returns the DNS names of all machines that have a state.
 func ListNames(ctx context.Context, db *sql.DB) ([]MachineName, error) {
-	rows, err := db.QueryContext(ctx,
-		"SELECT machine_id, dns_name, state FROM machine_names ORDER BY machine_id, dns_name")
+	rows, err := db.QueryContext(ctx, "SELECT machine_id, dns_name, state FROM machine_names ORDER BY machine_id, dns_name")
 	if err != nil {
 		return nil, fmt.Errorf("list names: %w", err)
 	}

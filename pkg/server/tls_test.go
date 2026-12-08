@@ -182,11 +182,7 @@ func TestMutualTLSProxyHeader(t *testing.T) {
 		}
 		return conn, err
 	}
-	conn, err := grpc.NewClient(
-		addr,
-		grpc.WithContextDialer(dial),
-		grpc.WithTransportCredentials(credentials.NewTLS(c)),
-	)
+	conn, err := grpc.NewClient(addr, grpc.WithContextDialer(dial), grpc.WithTransportCredentials(credentials.NewTLS(c)))
 	if err != nil {
 		t.Fatal(err)
 	}

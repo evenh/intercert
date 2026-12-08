@@ -153,13 +153,7 @@ func waitForListeners(ctx context.Context, t *testing.T, db *sql.DB, replicas ..
 // answerChecks is a fake machine m1 on replica r. It answers each check request with served.
 // The channels of Postgres are the same for all schemas, so it can also get the requests of
 // other tests. An error after the end of the test is not a failure.
-func answerChecks(
-	ctx context.Context,
-	t *testing.T,
-	r *IssuerService,
-	events <-chan *api.OnCertificateRenewalResponse,
-	served *api.CertificateInfo,
-) {
+func answerChecks(ctx context.Context, t *testing.T, r *IssuerService, events <-chan *api.OnCertificateRenewalResponse, served *api.CertificateInfo) {
 	for {
 		select {
 		case <-ctx.Done():

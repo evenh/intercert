@@ -358,8 +358,7 @@ func (u *ui) login(w http.ResponseWriter, r *http.Request) {
 		Next: localPath(r.URL.Query().Get("next")), Expires: time.Now().Add(loginLifetime).Unix(),
 	}
 	u.setCookie(w, loginCookie, u.signCookie(l), loginLifetime)
-	http.Redirect(w, r, u.oauth.AuthCodeURL(l.State, oauth2.S256ChallengeOption(l.Verifier), oidc.Nonce(l.Nonce)),
-		http.StatusFound)
+	http.Redirect(w, r, u.oauth.AuthCodeURL(l.State, oauth2.S256ChallengeOption(l.Verifier), oidc.Nonce(l.Nonce)), http.StatusFound)
 }
 
 // callback exchanges the code for tokens, verifies the ID token and starts the session.
@@ -396,8 +395,7 @@ func (u *ui) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := u.tokens.principal(idToken.Subject, claims)
-	u.audit.logger.InfoContext(ctx, "web login", "event", "ui", methodKey, "Login", "ip", clientIP(r),
-		"actor", p.actor(), "role", p.role.String())
+	u.audit.logger.InfoContext(ctx, "web login", "event", "ui", methodKey, "Login", "ip", clientIP(r), "actor", p.actor(), "role", p.role.String())
 	if p.role == roleNone {
 		u.render(w, r, http.StatusForbidden, "error", page{Title: "No access", Data: message{
 			"No access", "You logged in as " + p.actor() + ", but you have no intercert role. Ask an administrator.",

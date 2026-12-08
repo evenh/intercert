@@ -63,13 +63,11 @@ func migrate(ctx context.Context, db *sql.DB) error {
 	if _, err = tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock($1)", migrationLockID); err != nil {
 		return fmt.Errorf("lock the schema: %w", err)
 	}
-	if _, err = tx.ExecContext(ctx,
-		"CREATE TABLE IF NOT EXISTS schema_version (version integer NOT NULL)"); err != nil {
+	if _, err = tx.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS schema_version (version integer NOT NULL)"); err != nil {
 		return fmt.Errorf("create the schema_version table: %w", err)
 	}
 	var current int
-	if err = tx.QueryRowContext(ctx,
-		"SELECT coalesce(max(version), 0) FROM schema_version").Scan(&current); err != nil {
+	if err = tx.QueryRowContext(ctx, "SELECT coalesce(max(version), 0) FROM schema_version").Scan(&current); err != nil {
 		return fmt.Errorf("read the schema version: %w", err)
 	}
 
