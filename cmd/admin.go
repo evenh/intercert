@@ -245,13 +245,16 @@ func printMachines(out io.Writer, machines []*api.Machine) error {
 			state := strings.ToLower(strings.TrimPrefix(n.GetState().String(), "NAME_STATE_"))
 			names = append(names, n.GetDnsName()+"="+state)
 		}
+		state := strings.ToLower(strings.TrimPrefix(m.GetState().String(), "ENROLLMENT_STATE_"))
+		if state == "approved" {
+			state = "ready" // An approved machine works.
+		}
 		online := "offline"
 		if m.GetOnline() {
 			online = "online"
 		}
 		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", m.GetId(), m.GetHostname(),
-			strings.ToLower(strings.TrimPrefix(m.GetState().String(), "ENROLLMENT_STATE_")), online,
-			m.GetLastIp(), seen, m.GetEnrollmentKey(), strings.Join(names, " "))
+			state, online, m.GetLastIp(), seen, m.GetEnrollmentKey(), strings.Join(names, " "))
 	}
 	return w.Flush()
 }

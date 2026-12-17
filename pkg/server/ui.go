@@ -193,6 +193,14 @@ func templateFuncs() template.FuncMap {
 		},
 		"certState": certState,
 		// badge gives the Bootstrap classes for a state: green good, amber waiting, red bad.
+		// stateLabel is the text of a state in the UI. An approved machine works, so the UI says
+		// "ready".
+		"stateLabel": func(state string) string {
+			if state == "approved" {
+				return "ready"
+			}
+			return state
+		},
 		"badge": func(state string) string {
 			switch state {
 			case "approved", "allowed", "current", "delivered":

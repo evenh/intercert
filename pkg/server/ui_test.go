@@ -46,7 +46,7 @@ func newUITest(t *testing.T) *uiTest {
 		t.Context(),
 		c,
 		tokens,
-		NewAdminService(db, noCertificate, nil, logger),
+		NewAdminService(db, noCertificate, nil, nil, logger),
 		&certmagic.FileStorage{Path: t.TempDir()},
 		newAuditLog(logger),
 		logger,
@@ -178,8 +178,8 @@ func TestUIActions(t *testing.T) {
 		t.Fatalf("approve as admin = %d %s", res.StatusCode, res.Header.Get("Location"))
 	}
 	res, body := u.request(http.MethodGet, "/machines/m1", admin, nil)
-	if res.StatusCode != http.StatusOK || !strings.Contains(body, ">approved<") {
-		t.Errorf("/machines/m1 after approve = %d, want state approved", res.StatusCode)
+	if res.StatusCode != http.StatusOK || !strings.Contains(body, ">ready<") {
+		t.Errorf("/machines/m1 after approve = %d, want state ready", res.StatusCode)
 	}
 	res, _ = u.request(http.MethodPost, "/machines/m1/names", admin,
 		url.Values{"state": {"denied"}, "dns_name": {"vault.example.com"}})
