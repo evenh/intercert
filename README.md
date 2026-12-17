@@ -27,6 +27,10 @@ intercert gets certificates for machines that the ACME CA cannot reach.
 7. Each hour, the client asks for all its names again. It writes an output only if the
    output does not have the certificate. Thus it also gets a certificate that it missed, for example an early
    renewal that the CA asked for (ARI).
+8. If a request fails, the client tries again with a delay that doubles from 1 second to 1
+   hour. The log tells the time of the next attempt (`next_attempt`). After `--retry-period`
+   (default 14 days), the retries stop and only the hourly request of step 7 continues. A
+   decision of the policy gets no retry.
 
 ## Server configuration
 

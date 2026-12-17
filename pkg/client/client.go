@@ -86,7 +86,7 @@ func Run(ctx context.Context, config *config.ClientConfig, userAgent string, log
 	wg.Go(func() {
 		renewIdentity(ctx, api.NewEnrollmentServiceClient(conn), id, logger.With("subsystem", "identity"))
 	})
-	runClient(ctx, client, d, logger)
+	runClient(ctx, client, d, config.RetryPeriod, logger)
 	return nil
 }
 
@@ -133,16 +133,20 @@ func validateConfig(c *config.ClientConfig) error {
 	if c.Hostname == "" {
 		return errors.New("the host of the server is empty")
 	}
+	if c.RetryPeriod <= 0 {
+		return errors.New("the retry period must be positive")
+	}
 	return nil
 }
 
-func runClient(ctx context.Context, client api.CertificateIssuerServiceClient, d *delivery, logger *slog.Logger) {
+func runClient(ctx context.Context, client api.CertificateIssuerServiceClient, d *delivery, retryPeriod time.Duration, logger *slog.Logger) {
 	domains := d.names()
 	jobs := make(chan certReq, certificateQueueSize)
+	r := newRetries(retryPeriod, jobs)
 	var workers sync.WaitGroup
 	for id := range runtime.NumCPU() {
 		workers.Go(func() {
-			runCertWorker(ctx, jobs, client, d, logger.With("subsystem", "queue.worker", "worker_id", id+1))
+			runCertWorker(ctx, jobs, client, d, r, logger.With("subsystem", "queue.worker", "worker_id", id+1))
 		})
 	}
 	workers.Go(func() {

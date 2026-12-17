@@ -15,28 +15,56 @@ import (
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 )
 
-func TestWorkerContinuesAfterExhaustingRetries(t *testing.T) {
+// startWorker starts a worker with a failing issuer and a retry period of period. It returns
+// the queue and the calls to the issuer.
+func startWorker(ctx context.Context, period time.Duration, err error) (chan certReq, <-chan issueCall) {
+	jobs := make(chan certReq, certificateQueueSize)
+	calls := make(chan issueCall)
+	go runCertWorker(ctx, jobs, &failingIssuer{calls: calls, err: err}, emptyDelivery(), newRetries(period, jobs), slog.New(slog.DiscardHandler))
+	return jobs, calls
+}
+
+// TestRetriesUntilTheEndOfThePeriod makes sure that the delay doubles and that the retries
+// stop after the retry period. The worker continues with other jobs in the meantime.
+func TestRetriesUntilTheEndOfThePeriod(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		jobs := make(chan certReq, 1)
+		jobs, calls := startWorker(ctx, 10*time.Second, nil)
+		start := time.Now()
 		jobs <- certReq{DNSName: "first.example.com"}
-		calls := make(chan issueCall)
-		go runCertWorker(ctx, jobs, &failingIssuer{calls: calls}, emptyDelivery(), slog.New(slog.DiscardHandler))
-
-		first := <-calls
-		jobs <- certReq{DNSName: "next.example.com"}
-		previous := first.at
-		for delay := issueRetryDelay; delay < issueRetryDelay<<(maxAttempts-1); delay *= 2 {
+		// The first call fails at 0 s. The retries come at 1, 3, 7 and 15 s. At 15 s the period
+		// of 10 s has ended, so no retry follows.
+		for _, at := range []time.Duration{0, time.Second, 3 * time.Second, 7 * time.Second, 15 * time.Second} {
 			call := <-calls
-			if call.name != first.name || call.at.Sub(previous) != delay {
-				t.Fatalf("expected retry for %s after %s, got %+v", first.name, delay, call)
+			if call.name != "first.example.com" || call.at.Sub(start) != at {
+				t.Fatalf("got %s at %s, want first.example.com at %s", call.name, call.at.Sub(start), at)
 			}
-			previous = call.at
 		}
-		if next := <-calls; next.name != "next.example.com" {
-			t.Fatalf("the worker did not continue to the next job: %+v", next)
+		synctest.Wait()
+		jobs <- certReq{DNSName: "next.example.com"}
+		if next := <-calls; next.name != "next.example.com" || next.at.Sub(start) != 15*time.Second {
+			t.Fatalf("got %s at %s, want next.example.com at once", next.name, next.at.Sub(start))
+		}
+	})
+}
+
+// TestScheduledRetrySkipsOtherJobs makes sure that a reconcile does not ask for a name that has
+// a scheduled retry.
+func TestScheduledRetrySkipsOtherJobs(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		jobs, calls := startWorker(ctx, time.Hour, nil)
+		start := time.Now()
+		jobs <- certReq{DNSName: "example.com"}
+		<-calls
+		synctest.Wait()
+		jobs <- certReq{DNSName: "example.com"}
+		if call := <-calls; call.at.Sub(start) != issueRetryDelay {
+			t.Fatalf("second call at %s, want the scheduled retry at %s", call.at.Sub(start), issueRetryDelay)
 		}
 	})
 }
@@ -49,41 +77,15 @@ func TestWorkerDoesNotRetryPolicyDecisions(t *testing.T) {
 		synctest.Test(t, func(t *testing.T) {
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			jobs := make(chan certReq, 2)
+			jobs, calls := startWorker(ctx, time.Hour, status.Error(code, "policy"))
 			jobs <- certReq{DNSName: "first.example.com"}
 			jobs <- certReq{DNSName: "next.example.com"}
-			calls := make(chan issueCall)
-			issuer := &failingIssuer{calls: calls, err: status.Error(code, "policy")}
-			go runCertWorker(ctx, jobs, issuer, emptyDelivery(), slog.New(slog.DiscardHandler))
 			first := <-calls
 			if next := <-calls; next.name != "next.example.com" || next.at != first.at {
 				t.Fatalf("%v: the worker retried %s, want the next job at once: %+v", code, first.name, next)
 			}
 		})
 	}
-}
-
-func TestWorkerCancelsDuringRetryBackoff(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		ctx, cancel := context.WithCancel(t.Context())
-		defer cancel()
-		jobs := make(chan certReq, 1)
-		jobs <- certReq{DNSName: "example.com"}
-		calls := make(chan issueCall)
-		done := make(chan struct{})
-		go func() {
-			defer close(done)
-			runCertWorker(ctx, jobs, &failingIssuer{calls: calls}, emptyDelivery(), slog.New(slog.DiscardHandler))
-		}()
-		first := <-calls
-		synctest.Wait()
-		cancel()
-		<-done
-		if time.Since(first.at) != 0 {
-			t.Fatal("worker waited for the backoff before shutting down")
-		}
-	})
 }
 
 type issueCall struct {

@@ -28,7 +28,7 @@ func TestClientWaitsForActiveRPCsDuringShutdown(t *testing.T) {
 		}
 		done := make(chan struct{})
 		go func() {
-			runClient(ctx, client, d, slog.New(slog.DiscardHandler))
+			runClient(ctx, client, d, time.Hour, slog.New(slog.DiscardHandler))
 			close(done)
 		}()
 		<-client.issueStarted
@@ -125,7 +125,7 @@ func TestCheckRequest(t *testing.T) {
 		pemCertificate(t.TempDir(), "example.com", "example.com"),
 	}})
 	client := &reportTestClient{} // IssueCert is not implemented, so a call panics.
-	processCertRequest(t.Context(), certReq{DNSName: "example.com", CheckID: "c1"}, client, d, slog.New(slog.DiscardHandler))
+	processCertRequest(t.Context(), certReq{DNSName: "example.com", CheckID: "c1"}, client, d, nil, slog.New(slog.DiscardHandler))
 	if len(client.reports) != 1 || client.reports[0].GetCheckId() != "c1" ||
 		client.reports[0].GetStatuses()[0].GetDnsName() != "example.com" {
 		t.Fatalf("reports = %v, want one report for the check", client.reports)

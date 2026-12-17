@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"log/slog"
+	"sync"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -12,19 +13,98 @@ import (
 )
 
 const (
-	maxAttempts     = 5
 	reportTimeout   = time.Minute
 	issuanceTimeout = 15 * time.Minute
 	issueRetryDelay = time.Second
+	maxRetryDelay   = time.Hour
 )
 
 type certReq struct {
 	DNSName string
 	Renewal bool
 	CheckID string // If set, the job only checks the certificate and reports it.
+	retry   bool   // The job is a scheduled retry.
 }
 
-func runCertWorker(ctx context.Context, jobs <-chan certReq, client api.CertificateIssuerServiceClient, d *delivery, log *slog.Logger) {
+// retries schedules the retries of failed certificate requests, with a delay that doubles up to
+// maxRetryDelay. Each name has at most one scheduled retry. If a name fails for longer than
+// period, the retries stop, and only the hourly reconcile asks again.
+type retries struct {
+	period time.Duration
+	jobs   chan<- certReq
+
+	mu    sync.Mutex
+	names map[string]*retryState
+}
+
+type retryState struct {
+	first     time.Time     // The first failure of the retry period.
+	delay     time.Duration // The delay before the next retry.
+	scheduled bool
+}
+
+func newRetries(period time.Duration, jobs chan<- certReq) *retries {
+	return &retries{period: period, jobs: jobs, names: map[string]*retryState{}}
+}
+
+// skip tells if job must not run, because a retry of its name is scheduled.
+func (r *retries) skip(job certReq) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	s := r.names[job.DNSName]
+	switch {
+	case s == nil:
+		return false
+	case job.retry:
+		s.scheduled = false
+		return false
+	default:
+		return s.scheduled
+	}
+}
+
+// reset starts a new retry period for name after a success or a policy decision.
+func (r *retries) reset(name string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	delete(r.names, name)
+}
+
+// schedule sends a retry of job to the queue after a delay. It returns the time of the retry,
+// or false if the retry period of the name has ended.
+func (r *retries) schedule(ctx context.Context, job certReq) (time.Time, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	now := time.Now()
+	s := r.names[job.DNSName]
+	if s == nil {
+		s = &retryState{first: now, delay: issueRetryDelay}
+		r.names[job.DNSName] = s
+	}
+	if now.Sub(s.first) >= r.period {
+		return time.Time{}, false
+	}
+	delay := s.delay
+	s.delay = min(delay<<1, maxRetryDelay)
+	s.scheduled = true
+	retry := certReq{DNSName: job.DNSName, Renewal: job.Renewal, retry: true}
+	time.AfterFunc(delay, func() {
+		select {
+		case r.jobs <- retry:
+		case <-ctx.Done():
+		}
+	})
+	return now.Add(delay), true
+}
+
+func runCertWorker(
+	ctx context.Context,
+	jobs <-chan certReq,
+	client api.CertificateIssuerServiceClient,
+	d *delivery,
+	r *retries,
+	log *slog.Logger,
+) {
 	for {
 		select {
 		case <-ctx.Done():
@@ -33,52 +113,59 @@ func runCertWorker(ctx context.Context, jobs <-chan certReq, client api.Certific
 			if !ok {
 				return
 			}
-			processCertRequest(ctx, job, client, d, log.With("dns_name", job.DNSName, "renewal", job.Renewal))
+			processCertRequest(ctx, job, client, d, r, log.With("dns_name", job.DNSName, "renewal", job.Renewal))
 		}
 	}
 }
 
-func processCertRequest(ctx context.Context, job certReq, client api.CertificateIssuerServiceClient, d *delivery, log *slog.Logger) {
+func processCertRequest(
+	ctx context.Context,
+	job certReq,
+	client api.CertificateIssuerServiceClient,
+	d *delivery,
+	r *retries,
+	log *slog.Logger,
+) {
 	if job.CheckID != "" {
 		reportStatus(ctx, client, d, job.DNSName, job.CheckID, log)
 		return
 	}
-	request := &api.IssueCertRequest{DnsName: job.DNSName}
-	delay := issueRetryDelay
-	for attempt := 1; attempt <= maxAttempts && ctx.Err() == nil; attempt++ {
-		// The server can need minutes for a DNS-01 challenge. The two messages show the progress.
-		log.InfoContext(ctx, "requesting the certificate from the server", "attempt", attempt)
-		start := time.Now()
-		attemptCtx, cancel := context.WithTimeout(ctx, issuanceTimeout)
-		response, err := client.IssueCert(attemptCtx, request)
-		cancel()
-		d.metrics.requests.WithLabelValues(status.Code(err).String()).Inc()
-		if err == nil {
-			log.InfoContext(ctx, "received the certificate from the server", "duration", time.Since(start).Round(time.Millisecond))
-			if deliverErr := d.deliver(ctx, job.DNSName, response); deliverErr != nil {
-				log.WarnContext(ctx, "cannot deliver the certificate", "error", deliverErr)
-			}
-			reportStatus(ctx, client, d, job.DNSName, "", log)
-			return
-		}
-		if ctx.Err() != nil {
-			return
-		}
-		// A retry cannot change a decision of the policy. The hourly reconcile asks again.
-		if code := status.Code(err); code == codes.FailedPrecondition || code == codes.PermissionDenied {
-			log.WarnContext(ctx, "the server does not allow the certificate now", "error", err)
-			return
-		}
-		if attempt == maxAttempts {
-			log.WarnContext(ctx, "the certificate request failed after the last attempt", "attempts", attempt, "error", err)
-			return
-		}
-		log.WarnContext(ctx, "the certificate request failed and the client will try again", "attempt", attempt, "delay", delay, "error", err)
-		if !waitForRetry(ctx, delay) {
-			return
-		}
-		delay *= 2
+	if r.skip(job) {
+		log.DebugContext(ctx, "a retry of the certificate request is scheduled")
+		return
 	}
+	// The server can need minutes for a DNS-01 challenge. The two messages show the progress.
+	log.InfoContext(ctx, "requesting the certificate from the server")
+	start := time.Now()
+	attemptCtx, cancel := context.WithTimeout(ctx, issuanceTimeout)
+	response, err := client.IssueCert(attemptCtx, &api.IssueCertRequest{DnsName: job.DNSName})
+	cancel()
+	d.metrics.requests.WithLabelValues(status.Code(err).String()).Inc()
+	if err == nil {
+		r.reset(job.DNSName)
+		log.InfoContext(ctx, "received the certificate from the server", "duration", time.Since(start).Round(time.Millisecond))
+		if deliverErr := d.deliver(ctx, job.DNSName, response); deliverErr != nil {
+			log.WarnContext(ctx, "cannot deliver the certificate", "error", deliverErr)
+		}
+		reportStatus(ctx, client, d, job.DNSName, "", log)
+		return
+	}
+	if ctx.Err() != nil {
+		return
+	}
+	// A retry cannot change a decision of the policy. The hourly reconcile asks again.
+	if code := status.Code(err); code == codes.FailedPrecondition || code == codes.PermissionDenied {
+		r.reset(job.DNSName)
+		log.WarnContext(ctx, "the server does not allow the certificate now", "error", err)
+		return
+	}
+	next, ok := r.schedule(ctx, job)
+	if !ok {
+		log.WarnContext(ctx, "the certificate request failed and the retry period has ended, the hourly reconcile asks again",
+			"retry_period", r.period, "error", err)
+		return
+	}
+	log.WarnContext(ctx, "the certificate request failed, the client will try again", "next_attempt", next.Round(time.Second), "error", err)
 }
 
 // reportStatus checks the certificate for name and reports its state to the server. checkID is
