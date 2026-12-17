@@ -44,7 +44,7 @@ func newGRPCMetrics(reg prometheus.Registerer) *grpcMetrics {
 		requests: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "intercert_grpc_requests_total",
 			Help: "gRPC calls by method and status code. For IssueCert, PermissionDenied is a denied name and FailedPrecondition a pending name.",
-		}, []string{methodKey, "code"}),
+		}, []string{methodKey, logCode}),
 		duration: prometheus.NewHistogramVec(prometheus.HistogramOpts{
 			Name:    "intercert_grpc_request_duration_seconds",
 			Help:    "Duration of the unary gRPC calls.",

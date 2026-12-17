@@ -1,0 +1,100 @@
+{{define "content"}}
+<div class="d-flex align-items-baseline justify-content-between mb-3">
+  <h1 class="h4 mb-0">Policy</h1>
+</div>
+<p class="text-secondary">The first rule that matches decides. A name that is not in the domain allowlist of the server is always denied. If no rule matches, the defaults below decide. A change applies at the next request.</p>
+
+<h2 class="h6 text-secondary text-uppercase mb-2">Rules</h2>
+<div class="panel mb-4">
+{{if .Data.Policy.GetRules}}
+  <table class="table align-middle">
+    <thead><tr><th>#</th><th>Action</th><th>DNS names</th><th>Hostnames</th><th>Address ranges</th><th>Keys</th><th>Comment</th>{{if .Admin}}<th></th>{{end}}</tr></thead>
+    <tbody>
+    {{range $i, $r := .Data.Policy.GetRules}}
+      <tr>
+        <td class="text-secondary">{{inc $i}}</td>
+        <td>{{template "state" (actionText $r.GetAction)}}</td>
+        <td class="mono">{{join $r.GetNames}}</td>
+        <td class="mono">{{join $r.GetHostnames}}</td>
+        <td class="mono">{{join $r.GetCidrs}}</td>
+        <td class="mono">{{join $r.GetKeys}}</td>
+        <td class="text-secondary">{{$r.GetComment}}</td>
+        {{if $.Admin}}<td class="text-end text-nowrap">
+          <form method="post" action="/policy/rules/{{$r.GetId}}/up" class="d-inline"><button class="btn btn-sm btn-outline-secondary" title="Move up" aria-label="Move rule {{inc $i}} up"{{if eq $i 0}} disabled{{end}}>&#9650;</button></form>
+          <form method="post" action="/policy/rules/{{$r.GetId}}/down" class="d-inline"><button class="btn btn-sm btn-outline-secondary" title="Move down" aria-label="Move rule {{inc $i}} down">&#9660;</button></form>
+          <a href="/policy?edit={{$r.GetId}}#rule-form" class="btn btn-sm btn-outline-primary">Edit</a>
+          <form method="post" action="/policy/rules/{{$r.GetId}}/delete" class="d-inline" data-confirm="Delete rule {{inc $i}}? Machines that this rule matched fall to the next rule or to the defaults."><button class="btn btn-sm btn-outline-danger">Delete</button></form>
+        </td>{{end}}
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+{{else}}
+  <p class="empty mb-0">No rules. The defaults decide each enrollment and each name.</p>
+{{end}}
+</div>
+
+<h2 class="h6 text-secondary text-uppercase mb-2">Defaults</h2>
+<div class="panel p-3 mb-4">
+  <form method="post" action="/policy/defaults" class="row g-3 align-items-end">
+    <div class="col-sm-4">
+      <label class="form-label" for="with_key">Machine with a known enrollment key</label>
+      <select id="with_key" name="with_key" class="form-select"{{if not .Admin}} disabled{{end}}>
+        {{range $a := list "allow" "manual" "deny"}}<option value="{{$a}}"{{if eq $a (actionText $.Data.Policy.GetDefaultWithKey)}} selected{{end}}>{{$a}}</option>{{end}}
+      </select>
+    </div>
+    <div class="col-sm-4">
+      <label class="form-label" for="without_key">Machine without a key</label>
+      <select id="without_key" name="without_key" class="form-select"{{if not .Admin}} disabled{{end}}>
+        {{range $a := list "allow" "manual" "deny"}}<option value="{{$a}}"{{if eq $a (actionText $.Data.Policy.GetDefaultWithoutKey)}} selected{{end}}>{{$a}}</option>{{end}}
+      </select>
+    </div>
+    {{if .Admin}}<div class="col-sm-4"><button class="btn btn-primary">Save defaults</button></div>{{end}}
+  </form>
+  <p class="text-secondary small mb-0 mt-2"><strong>manual</strong> means that an administrator decides. <strong>allow</strong> lets a machine get each name in the domain allowlist.</p>
+</div>
+
+{{if .Admin}}
+{{$e := .Data.Edit}}
+<h2 class="h6 text-secondary text-uppercase mb-2" id="rule-form">{{if $e.GetId}}Edit rule{{else}}Add a rule at the end{{end}}</h2>
+<div class="panel p-3">
+  <form method="post" action="/policy/rules{{if $e.GetId}}/{{$e.GetId}}{{end}}">
+    <p class="text-secondary small">Each field is optional. A rule matches if each field that you fill matches. A field matches if one of its lines matches. Without a field, the rule matches everything. For an enrollment, only the fields without DNS names apply.</p>
+    <div class="row g-3">
+      <div class="col-md-6">
+        <label class="form-label" for="names">DNS names</label>
+        <textarea id="names" name="names" rows="3" class="form-control mono" placeholder="*.db.example.com&#10;**.pci.example.com">{{join $e.GetNames "\n"}}</textarea>
+        <div class="form-text">One pattern on each line. <code>*</code> is one label. <code>**</code> as the first label is one or more labels.</div>
+      </div>
+      <div class="col-md-6">
+        <label class="form-label" for="hostnames">Hostnames</label>
+        <textarea id="hostnames" name="hostnames" rows="3" class="form-control mono" placeholder="lab-*">{{join $e.GetHostnames "\n"}}</textarea>
+        <div class="form-text">Globs on the host name that the machine sent. The machine chooses it, so do not use <em>allow</em> with only this field.</div>
+      </div>
+      <div class="col-md-6">
+        <label class="form-label" for="cidrs">Address ranges</label>
+        <textarea id="cidrs" name="cidrs" rows="2" class="form-control mono" placeholder="10.20.0.0/16">{{join $e.GetCidrs "\n"}}</textarea>
+      </div>
+      <div class="col-md-6">
+        <span class="form-label d-block">Enrollment keys</span>
+        {{range $.Data.Keys}}<div class="form-check form-check-inline"><input class="form-check-input" type="checkbox" name="keys" id="key-{{.GetName}}" value="{{.GetName}}"{{if has $e.GetKeys .GetName}} checked{{end}}><label class="form-check-label" for="key-{{.GetName}}">{{.GetName}}</label></div>{{else}}<span class="text-secondary">No keys yet. <a href="/keys">Make one</a>.</span>{{end}}
+      </div>
+      <div class="col-md-4">
+        <label class="form-label" for="action">Action</label>
+        <select id="action" name="action" class="form-select" required>
+          {{range $a := list "allow" "manual" "deny"}}<option value="{{$a}}"{{if eq $a (actionText $e.GetAction)}} selected{{end}}>{{$a}}</option>{{end}}
+        </select>
+      </div>
+      <div class="col-md-8">
+        <label class="form-label" for="comment">Comment</label>
+        <input id="comment" name="comment" class="form-control" maxlength="200" value="{{$e.GetComment}}">
+      </div>
+    </div>
+    <div class="mt-3">
+      <button class="btn btn-primary">{{if $e.GetId}}Save rule{{else}}Add rule{{end}}</button>
+      {{if $e.GetId}}<a href="/policy" class="btn btn-outline-secondary">Cancel</a>{{end}}
+    </div>
+  </form>
+</div>
+{{end}}
+{{end}}

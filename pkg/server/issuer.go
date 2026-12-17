@@ -127,7 +127,7 @@ func NewIssuerService(
 	acmeEvents := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "intercert_acme_events_total",
 		Help: "CertMagic events on this replica, for example cert_obtained and cert_failed.",
-	}, []string{"event"})
+	}, []string{logEvent})
 	var magic *certmagic.Config
 	cache := certmagic.NewCache(certmagic.CacheOptions{
 		RenewCheckInterval: config.ExpiryCheckAt,

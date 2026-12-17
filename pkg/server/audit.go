@@ -72,10 +72,10 @@ func (a *auditLog) stream(srv any, ss grpc.ServerStream, info *grpc.StreamServer
 // response of an enrollment.
 func (a *auditLog) record(ctx context.Context, event, method string, req, res any, err error, duration time.Duration) {
 	attrs := []any{
-		"event", event,
+		logEvent, event,
 		methodKey, path.Base(method),
 		"ip", peerIP(ctx),
-		"code", status.Code(err).String(),
+		logCode, status.Code(err).String(),
 	}
 	if duration > 0 {
 		attrs = append(attrs, "duration", duration)
@@ -178,3 +178,9 @@ func clip(s string) string {
 	}
 	return strings.ToValidUTF8(s[:maxLen], "") + "..."
 }
+
+// The keys of the structured audit log lines.
+const (
+	logEvent = "event"
+	logCode  = "code"
+)

@@ -1,0 +1,41 @@
+{{define "content"}}
+<h1 class="h4 mb-3">Enrollment keys</h1>
+<p class="text-secondary">A machine uses an enrollment key to enroll. The server keeps only the hash of a key, and shows the key once when you make it. A rule can match the name of a key. A machine that enrolled keeps its identity if you delete the key.</p>
+<div class="panel mb-4">
+{{if .Data}}
+  <table class="table align-middle">
+    <thead><tr><th>Name</th><th>Expires</th><th>Made</th><th>Made by</th>{{if .Admin}}<th></th>{{end}}</tr></thead>
+    <tbody>
+    {{range .Data}}
+      <tr>
+        <td class="mono">{{.GetName}}</td>
+        <td class="text-secondary">{{if .GetExpires}}{{when .GetExpires}}{{else}}never{{end}}</td>
+        <td class="text-secondary">{{when .GetCreated}}</td>
+        <td class="text-secondary">{{.GetCreatedBy}}</td>
+        {{if $.Admin}}<td class="text-end"><form method="post" action="/keys/{{.GetName}}/delete" data-confirm="Delete the key {{.GetName}}? A machine cannot enroll with it again. A rule that uses the key stops the delete."><button class="btn btn-sm btn-outline-danger">Delete</button></form></td>{{end}}
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+{{else}}
+  <p class="empty mb-0">No enrollment keys. Make one, and give it to the machines.</p>
+{{end}}
+</div>
+{{if .Admin}}
+<h2 class="h6 text-secondary text-uppercase mb-2">Make a key</h2>
+<div class="panel p-3">
+  <form method="post" action="/keys" class="row g-3 align-items-end">
+    <div class="col-md-4">
+      <label class="form-label" for="name">Name</label>
+      <input id="name" name="name" class="form-control" required maxlength="64" pattern="[a-z0-9][a-z0-9._\-]*" placeholder="ansible-prod">
+      <div class="form-text">Lowercase letters, digits, '.', '-' and '_'.</div>
+    </div>
+    <div class="col-md-4">
+      <label class="form-label" for="expires">Expires (optional)</label>
+      <input id="expires" name="expires" type="date" class="form-control">
+    </div>
+    <div class="col-md-4"><button class="btn btn-primary">Make key</button></div>
+  </form>
+</div>
+{{end}}
+{{end}}

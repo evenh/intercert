@@ -299,3 +299,53 @@ func TestMachineSorts(t *testing.T) {
 		t.Errorf("sortURL with a filter = %s", got)
 	}
 }
+
+// TestUIPolicy makes sure that an administrator can make a key and a rule in the UI, that the
+// page shows the key once, and that a viewer can read but not change.
+func TestUIPolicy(t *testing.T) {
+	t.Parallel()
+	u := newUITest(t)
+	_, viewer := u.login([]string{"intercert.read"})
+	_, admin := u.login([]string{"intercert.admin"})
+
+	if res, _ := u.request(http.MethodPost, "/keys", viewer, url.Values{"name": {"ansible"}}); res.StatusCode != http.StatusForbidden {
+		t.Errorf("make a key as viewer = %d, want 403", res.StatusCode)
+	}
+	res, body := u.request(http.MethodPost, "/keys", admin, url.Values{"name": {"ansible"}, "expires": {"2999-01-31"}})
+	if res.StatusCode != http.StatusOK || !strings.Contains(body, "Copy the key now") || res.Header.Get("Cache-Control") != "no-store" {
+		t.Fatalf("make a key = %d, want the key once with no-store", res.StatusCode)
+	}
+	if res, body = u.request(http.MethodGet, "/keys", viewer, nil); res.StatusCode != http.StatusOK ||
+		!strings.Contains(body, "ansible") || strings.Contains(body, "Make a key") {
+		t.Errorf("GET /keys as viewer = %d, want the list without the form", res.StatusCode)
+	}
+
+	res, body = u.request(http.MethodPost, "/policy/rules", admin, url.Values{
+		"action": {"allow"}, "names": {"*.db.example.com\n"}, "keys": {"ansible"}, "comment": {"databases"},
+	})
+	if res.StatusCode != http.StatusSeeOther {
+		t.Fatalf("add a rule = %d %s", res.StatusCode, body)
+	}
+	res, body = u.request(http.MethodPost, "/policy/rules", admin, url.Values{"action": {"allow"}, "keys": {"nope"}})
+	if res.StatusCode != http.StatusBadRequest || !strings.Contains(body, "does not exist") {
+		t.Errorf("rule with an unknown key = %d, want 400 with the reason", res.StatusCode)
+	}
+	if res, _ = u.request(http.MethodPost, "/keys/ansible/delete", admin, url.Values{}); res.StatusCode != http.StatusConflict {
+		t.Errorf("delete a key in use = %d, want 409", res.StatusCode)
+	}
+	res, body = u.request(http.MethodGet, "/policy", admin, nil)
+	if res.StatusCode != http.StatusOK || !strings.Contains(body, "*.db.example.com") || !strings.Contains(body, "databases") ||
+		!strings.Contains(body, "Add rule") {
+		t.Errorf("GET /policy = %d, want the rule and the form", res.StatusCode)
+	}
+	if res, body = u.request(http.MethodGet, "/policy", viewer, nil); res.StatusCode != http.StatusOK || strings.Contains(body, "Add rule") {
+		t.Errorf("GET /policy as viewer = %d, want no form", res.StatusCode)
+	}
+	if res, _ = u.request(http.MethodPost, "/policy/defaults", admin, url.Values{"with_key": {"allow"}, "without_key": {"deny"}}); res.StatusCode != http.StatusSeeOther {
+		t.Errorf("set the defaults = %d", res.StatusCode)
+	}
+	res, body = u.request(http.MethodGet, "/audit", viewer, nil)
+	if res.StatusCode != http.StatusOK || !strings.Contains(body, "create_enrollment_key") || !strings.Contains(body, "create_policy_rule") {
+		t.Errorf("/audit = %d, want the policy changes", res.StatusCode)
+	}
+}

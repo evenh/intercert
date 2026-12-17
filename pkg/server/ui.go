@@ -175,7 +175,12 @@ func templateFuncs() template.FuncMap {
 		},
 		// date formats a time of a certificate. Unlike when, 0 is a time, not "never".
 		"date": func(unix int64) string { return time.Unix(unix, 0).UTC().Format("2006-01-02 15:04 UTC") },
-		"join": func(s []string) string { return strings.Join(s, " ") },
+		// join gives the values with a space between them, or with the separator in the second argument.
+		"join":       func(s []string, sep ...string) string { return strings.Join(s, cmp.Or(strings.Join(sep, ""), " ")) },
+		"actionText": actionText,
+		"inc":        func(i int) int { return i + 1 },
+		"list":       func(v ...string) []string { return v },
+		"has":        slices.Contains[[]string],
 		"machineState": func(m *api.Machine) string {
 			return strings.ToLower(strings.TrimPrefix(m.GetState().String(), "ENROLLMENT_STATE_"))
 		},
@@ -233,7 +238,7 @@ func certState(s *api.CertificateStatus) string {
 // parsePages returns one template for each page, with the layout.
 func parsePages() (map[string]*template.Template, error) {
 	pages := map[string]*template.Template{}
-	for _, name := range []string{"machines", "machine", "audit", "check", "error"} {
+	for _, name := range []string{"machines", "machine", "audit", "check", "error", "policy", "keys", "key_created"} {
 		t, err := template.New(name).Funcs(templateFuncs()).
 			ParseFS(webFiles, "web/templates/layout.html", "web/templates/"+name+".html")
 		if err != nil {
@@ -271,6 +276,7 @@ func (u *ui) register(mux *http.ServeMux) {
 	page("GET /audit", u.auditPage)
 	page("GET /check", u.check)
 	page("POST /check", u.check)
+	u.registerPolicy(page)
 }
 
 // withSession calls h with the principal of the session. Without a session, a GET goes to the
@@ -397,7 +403,7 @@ func (u *ui) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	p := u.tokens.principal(idToken.Subject, claims)
-	u.audit.logger.InfoContext(ctx, "web login", "event", "ui", methodKey, "Login", "ip", clientIP(r), "actor", p.actor(), "role", p.role.String())
+	u.audit.logger.InfoContext(ctx, "web login", logEvent, "ui", methodKey, "Login", "ip", clientIP(r), "actor", p.actor(), "role", p.role.String())
 	if p.role == roleNone {
 		u.render(w, r, http.StatusForbidden, "error", page{Title: "No access", Data: message{
 			"No access", "You logged in as " + p.actor() + ", but you have no intercert role. Ask an administrator.",
@@ -474,6 +480,10 @@ func httpStatus(err error) int {
 		return http.StatusNotFound
 	case codes.InvalidArgument:
 		return http.StatusBadRequest
+	case codes.AlreadyExists, codes.FailedPrecondition:
+		return http.StatusConflict
+	case codes.ResourceExhausted:
+		return http.StatusTooManyRequests
 	case codes.Unavailable:
 		return http.StatusServiceUnavailable
 	default:
@@ -673,8 +683,8 @@ func (u *ui) decide(w http.ResponseWriter, r *http.Request, p principal) {
 		http.NotFound(w, r)
 		return
 	}
-	u.audit.logger.InfoContext(ctx, "web action", "event", "ui", methodKey, action, "ip", clientIP(r),
-		"actor", p.actor(), "machine_id", id, "dns_names", names, "code", status.Code(err).String())
+	u.audit.logger.InfoContext(ctx, "web action", logEvent, "ui", methodKey, action, "ip", clientIP(r),
+		"actor", p.actor(), "machine_id", id, "dns_names", names, logCode, status.Code(err).String())
 	if err != nil {
 		u.fail(w, r, p, err)
 		return
