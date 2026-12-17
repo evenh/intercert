@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/evenh/intercert/pkg/config"
+	"github.com/evenh/intercert/pkg/doh"
 	"github.com/evenh/intercert/pkg/server"
 
 	"github.com/go-viper/mapstructure/v2"
@@ -59,7 +61,7 @@ func init() {
 	flags.StringSlice("trusted-proxies", nil, "Networks (CIDR) that can send a PROXY v2 header. Without it, the server refuses each header")
 	flags.Duration("dns-propagation-delay", 0, "Time to wait after the server writes a DNS-01 record and before it checks propagation")
 	flags.String("dns-over-https", "",
-		"URL of a DNS over HTTPS resolver for the propagation check. Use it if a firewall blocks DNS to the authoritative nameservers")
+		"URL of a DNS over HTTPS resolver. If set, the DNS queries of CertMagic and of the ACME client go to this resolver")
 
 	// The configuration file can also set each flag, under the "server" key.
 	bindPrefixedFlags(serveCmd, "server",
@@ -98,7 +100,6 @@ var serveCmd = &cobra.Command{
 			IdentityLifetime:   viper.GetDuration("server.identity-lifetime"),
 
 			DNSPropagationDelay: viper.GetDuration("server.dns-propagation-delay"),
-			DNSOverHTTPS:        viper.GetString("server.dns-over-https"),
 		}
 		for _, s := range viper.GetStringSlice("server.trusted-proxies") {
 			prefix, err := netip.ParsePrefix(s)
@@ -120,6 +121,16 @@ var serveCmd = &cobra.Command{
 		}
 		if err = validateServerConfig(&c); err != nil {
 			return err
+		}
+		if dohURL := viper.GetString("server.dns-over-https"); dohURL != "" {
+			// The proxy runs until Run returns, so DNS also works in the shutdown delay.
+			dnsCtx, stopDNS := context.WithCancel(context.WithoutCancel(ctx))
+			defer stopDNS()
+			proxy, dohErr := doh.Start(dnsCtx, dohURL, logger.With("component", "doh"))
+			if dohErr != nil {
+				return dohErr
+			}
+			c.DNSResolver = proxy.Addr
 		}
 		return server.Run(ctx, &c, UserAgent(), logger)
 	},

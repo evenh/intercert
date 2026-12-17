@@ -14,8 +14,8 @@ are two examples.
 - **Outbound access:**
   - HTTPS to the ACME CA and to the API of the DNS provider.
   - DNS on port 53 to the authoritative nameservers of your domains. CertMagic asks them if the
-    DNS-01 record is there. If a firewall blocks this, set `server.dns-over-https`. Then the
-    server needs HTTPS to that resolver only.
+    DNS-01 record is there. If a firewall blocks this, set `server.dns-over-https`. Then the DNS
+    queries of CertMagic go over HTTPS to that resolver.
   - HTTPS to the OIDC issuer, if the admin API is on.
 - **A server certificate.** Set `server.hostname` to a name in the domain allowlist, and the
   server gets its own certificate. Or give a certificate file with `server.tls-cert-file`.

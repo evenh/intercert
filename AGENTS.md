@@ -21,7 +21,7 @@ TLS-ALPN-01 challenges.
 | `main.go`, `cmd/` | Cobra commands: `serve`, `client`, `client enroll`, `keygen`, `admin` (the admin API with a device login), `version`. Viper reads the configuration from `--config` or `~/.intercert/config.yaml`. `client --service` runs under the Windows service control manager. |
 | `proto/api/v1alpha1/` | API definition, one file for each service: `issuer.proto`, `enrollment.proto`, `admin.proto`. `certificate.proto` has the messages that they share. Run `make proto` after a change (`buf` is necessary). |
 | `pkg/api/v1alpha1/` | Generated code. Do not edit it by hand. |
-| `pkg/server/` | Issuer service (CertMagic), policy (domain allowlist, rules, defaults), enrollment service, distribution of renewal events, the audit, metrics and auth interceptors, the admin API, the HTTP listener (`/healthz`, `/readyz`, `/metrics`), the PROXY v2 listener (`proxyproto.go`), the DNS over HTTPS propagation check (`doh.go`), the web UI (`ui.go`, templates and static files in `web/`), the server certificate sources. |
+| `pkg/server/` | Issuer service (CertMagic), policy (domain allowlist, rules, defaults), enrollment service, distribution of renewal events, the audit, metrics and auth interceptors, the admin API, the HTTP listener (`/healthz`, `/readyz`, `/metrics`), the PROXY v2 listener (`proxyproto.go`), the web UI (`ui.go`, templates and static files in `web/`), the server certificate sources. |
 | `pkg/identity/` | Identity CA, `MachineID` (SHA-256 of the SPKI), enrollment keys and `TLSConfig`, which the server and the client share. |
 | `pkg/tlscheck/` | `Presented` (the certificate that a TLS host shows) and `Info`. The certificate check of the server and of the client use it. |
 | `pkg/store/storetest/` | `OpenDB(t)`: a migrated test database in its own schema, for tests outside `pkg/store`. |
@@ -29,6 +29,7 @@ TLS-ALPN-01 challenges.
 | `pkg/client/output/` | Output types (`pem`, `pem-bundle`, `pkcs12`, `windows-store`). To add a type, add a file with its `Factory`, a line in `factories`, and a row in `TestOutputs`. |
 | `pkg/store/` | Postgres: `Open` (pgx, embedded migrations under an advisory lock), `PostgresStorage`, the CertMagic storage (AES-256-GCM values, lease locks, `LISTEN`/`NOTIFY` on unlock), and `Notify`/`Listen`, the fan-out of renewals and check requests to all replicas, and the certificate status of the machines. |
 | `pkg/dnsprovider/` | DNS providers for libdns (DigitalOcean). To add a provider, add a `case` in `New` and a constructor file. |
+| `pkg/doh/` | `Proxy`: a DNS server on the loopback address that sends each query to a DNS over HTTPS resolver. If `server.dns-over-https` is set, `serve` starts it, and the ACME client and the DNS-01 solver of CertMagic use it. Do not route Postgres or OIDC through it. |
 | `pkg/logging/` | `NewLogger(w, debug)` and the bridge from CertMagic (zap) to slog. |
 | `deploy/skiperator/`, `deploy/compose/` | Example deployments: Skiperator and Istio, and Docker Compose with Postgres. Do not make Skiperator or Kubernetes a requirement. |
 | `docs/configuration.md` | The configuration reference. Add each new key in the same commit. |

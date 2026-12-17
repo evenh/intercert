@@ -11,6 +11,7 @@ import (
 	"encoding/pem"
 	"log/slog"
 	"math/big"
+	"slices"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -67,6 +68,18 @@ func TestIssuerConfiguration(t *testing.T) {
 	}
 	if want := (certmagic.StandardKeyGenerator{KeyType: certmagic.P384}); issuer.magic.KeySource != want {
 		t.Fatalf("KeySource = %v, want %v", issuer.magic.KeySource, want)
+	}
+}
+
+func TestDNSSolverResolver(t *testing.T) {
+	t.Parallel()
+	s := newDNSSolver(&config.ServerConfig{}, nil, nil)
+	if len(s.Resolvers) != 0 || s.PropagationTimeout != 0 {
+		t.Fatalf("without DNSResolver: Resolvers = %v, timeout = %s, want the CertMagic defaults", s.Resolvers, s.PropagationTimeout)
+	}
+	s = newDNSSolver(&config.ServerConfig{DNSResolver: "127.0.0.1:5353"}, nil, nil)
+	if !slices.Equal(s.Resolvers, []string{"127.0.0.1:5353"}) || s.PropagationTimeout != dnsResolverTimeout {
+		t.Fatalf("with DNSResolver: Resolvers = %v, timeout = %s", s.Resolvers, s.PropagationTimeout)
 	}
 }
 

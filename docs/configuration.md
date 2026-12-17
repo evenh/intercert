@@ -30,7 +30,7 @@ secret itself is never a key.
 | `server.directory` | `-D`, `--directory` | Let's Encrypt staging | URL of the ACME directory. For real certificates, use `https://acme-v02.api.letsencrypt.org/directory`. |
 | `server.dns-provider` | `-P`, `--dns-provider` | | DNS provider for DNS-01 challenges: `digitalocean`. The token comes from `DO_AUTH_TOKEN`. |
 | `server.dns-propagation-delay` | `--dns-propagation-delay` | `0` | Time to wait after the server writes a DNS-01 record and before it checks propagation. |
-| `server.dns-over-https` | `--dns-over-https` | | URL of a DNS over HTTPS resolver (RFC 8484) for the propagation check, for example `https://cloudflare-dns.com/dns-query`. Without it, CertMagic queries the authoritative nameservers on port 53. |
+| `server.dns-over-https` | `--dns-over-https` | | URL of a DNS over HTTPS resolver (RFC 8484), for example `https://1.1.1.1/dns-query`. The DNS queries of CertMagic go to it: the address of the ACME CA, the DNS-01 zone lookup and the propagation check. Postgres, the OIDC issuer and the API of the DNS provider use the system resolver. With a host name in the URL, the system resolver finds the address of the resolver. Without the key, CertMagic uses the system resolver and queries the authoritative nameservers on port 53. |
 | `server.domains` | `-d`, `--domains` | | Domain allowlist: the domains that the server issues certificates for. Each name under a domain is also in the allowlist. |
 | `server.expiry` | `-x`, `--expiry` | `30m` | Interval between two checks for certificates to renew. |
 | `server.database-url` | `--database-url` | | Postgres connection URL. Required. pgx also reads `PGPASSWORD` and `PGPASSFILE`. |

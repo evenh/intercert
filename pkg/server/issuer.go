@@ -20,7 +20,6 @@ import (
 	"github.com/evenh/intercert/pkg/store"
 
 	"github.com/caddyserver/certmagic"
-	"github.com/mholt/acmez/v3"
 	"github.com/prometheus/client_golang/prometheus"
 	"go.uber.org/zap"
 	"golang.org/x/sync/singleflight"
@@ -144,10 +143,6 @@ func NewIssuerService(
 		},
 	})
 
-	solver, err := newDNSSolver(config, dnsProvider, cmLogger.Named("dnsprovider"))
-	if err != nil {
-		return nil, err
-	}
 	acmeIssuer := certmagic.NewACMEIssuer(magic, certmagic.ACMEIssuer{
 		CA:                      config.Directory,
 		Email:                   config.Email,
@@ -155,7 +150,10 @@ func NewIssuerService(
 		DisableHTTPChallenge:    true,
 		DisableTLSALPNChallenge: true,
 		Logger:                  cmLogger.Named("acme"),
-		DNS01Solver:             solver,
+		DNS01Solver:             newDNSSolver(config, dnsProvider, cmLogger.Named("dnsprovider")),
+		// The ACME client finds the address of the CA with this DNS server. Empty means the
+		// system resolver.
+		Resolver: config.DNSResolver,
 		// The smallest chain has the leaf and the intermediate only, without cross-signed
 		// roots. The clients of the machines must trust the root of the intermediate.
 		PreferredChains: certmagic.ChainPreference{Smallest: new(true)},
@@ -192,9 +190,14 @@ func NewIssuerService(
 	return issuer, nil
 }
 
-// newDNSSolver returns the DNS-01 solver. If DNSOverHTTPS is set, the propagation check uses
-// that resolver.
-func newDNSSolver(config *config.ServerConfig, provider certmagic.DNSProvider, logger *zap.Logger) (acmez.Solver, error) {
+// dnsResolverTimeout is the propagation timeout with a DNS resolver. A resolver can cache a
+// negative answer for the SOA minimum TTL of the zone, so the timeout is longer than the
+// CertMagic default.
+const dnsResolverTimeout = 10 * time.Minute
+
+// newDNSSolver returns the DNS-01 solver. If DNSResolver is set, all DNS queries of CertMagic go
+// to that resolver.
+func newDNSSolver(config *config.ServerConfig, provider certmagic.DNSProvider, logger *zap.Logger) *certmagic.DNS01Solver {
 	s := &certmagic.DNS01Solver{
 		DNSProvider: provider,
 		Logger:      logger,
@@ -203,10 +206,11 @@ func newDNSSolver(config *config.ServerConfig, provider certmagic.DNSProvider, l
 		// nameserver has the record. A delay gives the other nameservers time.
 		PropagationDelay: config.DNSPropagationDelay,
 	}
-	if config.DNSOverHTTPS == "" {
-		return s, nil
+	if config.DNSResolver != "" {
+		s.Resolvers = []string{config.DNSResolver}
+		s.PropagationTimeout = dnsResolverTimeout
 	}
-	return newDoHSolver(s, config.DNSOverHTTPS)
+	return s
 }
 
 // IssueCert gets a certificate for a DNS name that the policy allows for the machine, and returns

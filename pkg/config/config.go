@@ -50,9 +50,10 @@ type ServerConfig struct {
 	// DNSPropagationDelay is the time that the server waits after it writes a DNS-01 record and
 	// before it starts the propagation check. Zero means no wait.
 	DNSPropagationDelay time.Duration
-	// DNSOverHTTPS is the URL of a DNS over HTTPS resolver (RFC 8484) for the propagation check.
-	// Empty means that CertMagic queries the authoritative nameservers.
-	DNSOverHTTPS string
+	// DNSResolver is the address (host:port) of the DNS server for CertMagic: the ACME client,
+	// the DNS-01 zone lookup and the propagation check. Empty means the system resolver, and
+	// CertMagic queries the authoritative nameservers for the propagation check.
+	DNSResolver string
 	// IdentityLifetime is the lifetime of an identity certificate. The client renews it at 2/3.
 	IdentityLifetime time.Duration
 	// OIDC configures the admin API and the web UI. If Issuer is empty, both are off.

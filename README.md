@@ -55,9 +55,11 @@ intercert serve --agree --email ops@example.com \
 If a DNS-01 validation fails because a nameserver does not have the record yet, set
 `--dns-propagation-delay`, for example `30s`. The server then waits before it checks the record.
 
-If a firewall blocks DNS to the authoritative nameservers, set `--dns-over-https` to a DNS over
-HTTPS resolver, for example `https://cloudflare-dns.com/dns-query`. The server then checks the
-record through this resolver.
+If a firewall policy allows DNS over HTTPS only, set `--dns-over-https` to a resolver, for
+example `https://1.1.1.1/dns-query`. Then the DNS queries of CertMagic go to this resolver: the
+address of the ACME CA, the DNS-01 zone lookup and the propagation check. Postgres, the OIDC
+issuer and the API of the DNS provider use the system resolver. If the URL has a host name, the
+server finds its address with the system resolver.
 
 The server asks the ACME CA for the smallest chain: the leaf and the intermediate, without
 cross-signed roots. The clients of the machines must trust the root of the intermediate.
