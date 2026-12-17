@@ -23,7 +23,7 @@ data:
       policy:
         keys:
           - name: ansible-prod
-            sha256: "<64 hex characters from intercert keygen>"
+            sha256: "<64 hex characters: printf %s $KEY | sha256sum>"
         rules:
           - match: { keys: [ansible-prod], names: ["*.corp.example"] }
             action: allow

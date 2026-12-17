@@ -18,10 +18,10 @@ TLS-ALPN-01 challenges.
 
 | Path | Contents |
 |---|---|
-| `main.go`, `cmd/` | Cobra commands: `serve`, `client`, `client enroll`, `keygen` (a key for the initial policy), `admin` (the admin API with a device login: machines, keys, policy, renew, audit), `version`. Viper reads the configuration from `--config` or `~/.intercert/config.yaml`. `client --service` runs under the Windows service control manager. |
+| `main.go`, `cmd/` | Cobra commands: `serve`, `client`, `client enroll`, `admin` (the admin API with a device login: machines, keys, policy, renew, audit), `version`. Viper reads the configuration from `--config` or `~/.intercert/config.yaml`. `client --service` runs under the Windows service control manager. |
 | `proto/api/v1alpha1/` | API definition, one file for each service: `issuer.proto`, `enrollment.proto`, `admin.proto`. `certificate.proto` has the messages that they share. Run `make proto` after a change (`buf` is necessary). |
 | `pkg/api/v1alpha1/` | Generated code. Do not edit it by hand. |
-| `pkg/server/` | Issuer service (CertMagic), policy (domain allowlist in the configuration, enrollment keys, rules and defaults in the database), enrollment service, distribution of renewal events, the audit, metrics and auth interceptors, the admin API (`admin.go`, and `admin_policy.go` for keys and rules), the HTTP listener (`/healthz`, `/readyz`, `/metrics`), the PROXY v2 listener (`proxyproto.go`), the web UI (`ui.go`, `ui_policy.go`, templates and static files in `web/`), the server certificate sources. |
+| `pkg/server/` | Issuer service (CertMagic), policy (domain allowlist in the configuration, enrollment keys, rules and defaults in the database), enrollment service, distribution of renewal events, the audit, metrics and auth interceptors, the admin API (`admin.go`, `admin_policy.go` for keys and rules, `insights.go` for the Insights page and the record of ACME orders), the HTTP listener (`/healthz`, `/readyz`, `/metrics`), the PROXY v2 listener (`proxyproto.go`), the web UI (`ui.go`, `ui_policy.go`, templates and static files in `web/`), the server certificate sources. |
 | `pkg/identity/` | Identity CA, `MachineID` (SHA-256 of the SPKI), enrollment keys and `TLSConfig`, which the server and the client share. |
 | `pkg/tlscheck/` | `Presented` (the certificate that a TLS host shows) and `Info`. The certificate check of the server and of the client use it. |
 | `pkg/store/storetest/` | `OpenDB(t)`: a migrated test database in its own schema, for tests outside `pkg/store`. |

@@ -11,7 +11,7 @@ import (
 const enrollmentKeySize = 32
 
 // NewEnrollmentKey returns a new random enrollment key and its hash for the server
-// configuration.
+// configuration or the admin API.
 func NewEnrollmentKey() (string, string) {
 	b := make([]byte, enrollmentKeySize)
 	_, _ = rand.Read(b) // rand.Read never returns an error.

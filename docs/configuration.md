@@ -56,7 +56,7 @@ administrators manage the enrollment keys, the rules and the defaults in the web
 
 | Key | Default | Description |
 |---|---|---|
-| `server.policy.keys` | | Enrollment keys. Each has `name`, `sha256` (from `intercert keygen`) and an optional `expires` (`2006-01-02`). |
+| `server.policy.keys` | | Enrollment keys. Each has `name`, `sha256` (the hex SHA-256 of the key, from `printf %s "$KEY" | sha256sum`) and an optional `expires` (`2006-01-02`). |
 | `server.policy.rules` | | Rules in order. Each has `match` (`names`, `hostnames`, `cidrs`, `keys`) and `action` (`allow`, `manual` or `deny`). |
 | `server.policy.default-with-key` | `manual` | The action when no rule matches and the machine has a known enrollment key. |
 | `server.policy.default-without-key` | `manual` | The action when no rule matches and the machine has no enrollment key. |

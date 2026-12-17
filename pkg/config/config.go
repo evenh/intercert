@@ -114,7 +114,7 @@ type Rule struct {
 // EnrollmentKey is a named, reusable enrollment key. The configuration holds only its hash.
 type EnrollmentKey struct {
 	Name    string
-	SHA256  string    // Hex SHA-256 of the key, from "intercert keygen".
+	SHA256  string    // Hex SHA-256 of the key.
 	Expires time.Time // The zero time means that the key does not expire.
 }
 
