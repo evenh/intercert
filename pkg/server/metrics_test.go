@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/prometheus/client_golang/prometheus"
@@ -33,7 +34,8 @@ func TestHTTPHandler(t *testing.T) {
 	m := newGRPCMetrics(reg)
 	_, _ = m.unary(t.Context(), nil, &grpc.UnaryServerInfo{FullMethod: "/x.Service/IssueCert"},
 		func(context.Context, any) (any, error) { return nil, status.Error(codes.FailedPrecondition, "pending") })
-	health := &readiness{db: db}
+	var hasCertificate atomic.Bool
+	health := &readiness{db: db, hasCertificate: hasCertificate.Load}
 	h := newHTTPHandler(reg, health)
 	get := func(path string) (int, string) {
 		rec := httptest.NewRecorder()
@@ -49,6 +51,10 @@ func TestHTTPHandler(t *testing.T) {
 		t.Errorf("/readyz before the gRPC listener = %d, want 503", code)
 	}
 	health.serving.Store(true)
+	if code, _ := get("/readyz"); code != http.StatusServiceUnavailable {
+		t.Errorf("/readyz without a server certificate = %d, want 503", code)
+	}
+	hasCertificate.Store(true)
 	if code, body := get("/readyz"); code != http.StatusOK {
 		t.Errorf("/readyz = %d %s, want 200", code, body)
 	}

@@ -24,7 +24,8 @@ for local development.
    curl -s localhost:6301/readyz
    ```
 
-The server gets its own certificate for the host name, then `/readyz` gives 200.
+The server starts at once and gets its own certificate for the host name in the background.
+When it has the certificate, `/readyz` gives 200.
 
 > [!CAUTION]
 > Keep a backup of `secrets/encryption.key` apart from the database backup. Without the key, the

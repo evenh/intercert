@@ -216,7 +216,7 @@ examine this list again. Obey these rules until the issues are closed:
 | certmagic#205 | Storage locks have no fencing tokens. | The lease locks have the same limit. |
 | caddy#8427 | Shared storage can rotate a CA to a pair that does not match. | The server makes the identity CA once, under a storage lock. |
 | caddy#7897 | Renewal workers race with the cache at start. | `GetConfigForCert` reads `magic` after the server sets it. |
-| caddy#8431 | No certificate right after start. | The server calls `ManageSync` before `Serve`. |
+| caddy#8431 | No certificate right after start. | `/readyz` gives 503 until the server has its certificate. |
 
 ## Later work: DNS-PERSIST-01
 

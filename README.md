@@ -117,8 +117,12 @@ header.
 The server has an HTTP listener on `--http-addr` (default `:6301`):
 
 - `GET /healthz` gives 200 while the process runs. Use it for the liveness probe.
-- `GET /readyz` gives 200 when the gRPC listener accepts calls and the database is available.
-  Use it for the readiness probe.
+- `GET /readyz` gives 200 when the gRPC listener accepts calls, the server has its certificate
+  and the database is available. Use it for the readiness probe.
+
+The listeners start at once. CertMagic gets the server certificate in the background. If this
+fails, CertMagic tries again with a backoff, and the server continues to run. Until the server
+has its certificate, TLS handshakes fail and `/readyz` gives 503.
 - `GET /metrics` gives the Prometheus metrics.
 
 At SIGTERM, `/readyz` gives 503 at once. After `--shutdown-delay` (default `5s`), the server

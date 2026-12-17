@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -72,14 +73,13 @@ func Run(ctx context.Context, config *config.ServerConfig, userAgent string, log
 	if err != nil {
 		return err
 	}
-	// The HTTP listener starts first, so the liveness probe works while CertMagic gets the
-	// server certificate.
-	health, grpcMetrics, err := startHTTP(ctx, &wg, config, db, issuerService, web, logger)
+	// The server does not wait for its certificate. Until the certificate is available, TLS
+	// handshakes fail and /readyz gives 503.
+	getCertificate, hasCertificate, err := serverCertificate(ctx, &wg, config, issuerService, logger)
 	if err != nil {
 		return err
 	}
-
-	getCertificate, err := serverCertificate(ctx, &wg, config, issuerService, logger)
+	health, grpcMetrics, err := startHTTP(ctx, &wg, config, db, issuerService, web, hasCertificate, logger)
 	if err != nil {
 		return err
 	}
@@ -110,7 +110,7 @@ func Run(ctx context.Context, config *config.ServerConfig, userAgent string, log
 }
 
 // startHTTP starts the HTTP listener in wg. It returns the readiness for /readyz and the
-// metrics of the gRPC listener.
+// metrics of the gRPC listener. hasCertificate tells if the server certificate is available.
 func startHTTP(
 	ctx context.Context,
 	wg *sync.WaitGroup,
@@ -118,12 +118,13 @@ func startHTTP(
 	db *sql.DB,
 	issuer *IssuerService,
 	web *ui,
+	hasCertificate func() bool,
 	logger *slog.Logger,
 ) (*readiness, *grpcMetrics, error) {
 	reg := newRegistry()
 	reg.MustRegister(issuer.collectors()...)
 	reg.MustRegister(newDBCollector(db, logger.With("component", "metrics")))
-	health := &readiness{db: db}
+	health := &readiness{db: db, hasCertificate: hasCertificate}
 	var lc net.ListenConfig
 	ln, err := lc.Listen(ctx, "tcp", config.HTTPAddr)
 	if err != nil {
@@ -169,34 +170,39 @@ func identityCA(ctx context.Context, config *config.ServerConfig, storage certma
 	return identity.LoadOrCreateCA(ctx, storage)
 }
 
-// serverCertificate returns the tls.Config.GetCertificate function for the server certificate.
-// If TLSCertFile is set, the certificate comes from files that a goroutine in wg reads again
-// at an interval. If not, CertMagic gets and renews a certificate for config.Hostname.
+// serverCertificate returns the tls.Config.GetCertificate function for the server certificate,
+// and a function that tells if the certificate is available. If TLSCertFile is set, the
+// certificate comes from files that a goroutine in wg reads again at an interval. If not,
+// CertMagic gets and renews a certificate for config.Hostname in the background.
 func serverCertificate(
 	ctx context.Context,
 	wg *sync.WaitGroup,
 	config *config.ServerConfig,
 	issuer *IssuerService,
 	logger *slog.Logger,
-) (func(*tls.ClientHelloInfo) (*tls.Certificate, error), error) {
+) (func(*tls.ClientHelloInfo) (*tls.Certificate, error), func() bool, error) {
 	if config.TLSCertFile != "" {
 		f, err := newFileCertificate(config.TLSCertFile, config.TLSKeyFile, logger.With("component", "tls"))
 		if err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		wg.Go(func() { f.run(ctx, certFileReloadInterval) })
-		return f.getCertificate, nil
+		return f.getCertificate, func() bool { return true }, nil
 	}
 	if err := issuer.policy.allowlist.isDNSNameAllowed(config.Hostname); err != nil {
-		return nil, fmt.Errorf("the server hostname %s is not in the domain allowlist: %w", config.Hostname, err)
+		return nil, nil, fmt.Errorf("the server hostname %s is not in the domain allowlist: %w", config.Hostname, err)
 	}
 	// A client that connects with an IP address sends no server name.
 	issuer.magic.DefaultServerName = config.Hostname
 	logger.InfoContext(ctx, "getting the server certificate", "dns_name", config.Hostname)
-	if err := issuer.magic.ManageSync(ctx, []string{config.Hostname}); err != nil {
-		return nil, fmt.Errorf("get the server certificate for %s: %w", config.Hostname, err)
+	// If the ACME CA or the DNS provider fails, CertMagic tries again with a backoff. The
+	// server continues to run.
+	if err := issuer.magic.ManageAsync(ctx, []string{config.Hostname}); err != nil {
+		return nil, nil, fmt.Errorf("manage the server certificate for %s: %w", config.Hostname, err)
 	}
-	return issuer.magic.GetCertificate, nil
+	name := strings.ToLower(config.Hostname)
+	hasCertificate := func() bool { return len(issuer.cache.AllMatchingCertificates(name)) > 0 }
+	return issuer.magic.GetCertificate, hasCertificate, nil
 }
 
 // serverTLSConfig returns the TLS configuration of the gRPC listener. A client certificate is

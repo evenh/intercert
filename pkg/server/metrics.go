@@ -130,9 +130,10 @@ func (c *dbCollector) Collect(ch chan<- prometheus.Metric) {
 
 // readiness decides the answer of /readyz.
 type readiness struct {
-	db       *sql.DB
-	serving  atomic.Bool // The gRPC listener has its certificate and accepts calls.
-	draining atomic.Bool // The server stops soon.
+	db             *sql.DB
+	hasCertificate func() bool // Tells if the server certificate is available.
+	serving        atomic.Bool // The gRPC listener accepts calls.
+	draining       atomic.Bool // The server stops soon.
 }
 
 func (r *readiness) ready(ctx context.Context) error {
@@ -141,6 +142,8 @@ func (r *readiness) ready(ctx context.Context) error {
 		return errors.New("the server stops")
 	case !r.serving.Load():
 		return errors.New("the gRPC listener does not accept calls yet")
+	case !r.hasCertificate():
+		return errors.New("the server has no certificate yet")
 	}
 	ctx, cancel := context.WithTimeout(ctx, readyTimeout)
 	defer cancel()
