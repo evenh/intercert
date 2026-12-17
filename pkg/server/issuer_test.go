@@ -62,6 +62,9 @@ func TestIssuerConfiguration(t *testing.T) {
 	if solver.TTL != time.Minute || solver.PropagationDelay != time.Minute {
 		t.Fatalf("DNS challenge TTL = %s and delay = %s, want %s", solver.TTL, solver.PropagationDelay, time.Minute)
 	}
+	if s := acmeIssuer.PreferredChains.Smallest; s == nil || !*s {
+		t.Fatal("PreferredChains.Smallest is not true")
+	}
 	if want := (certmagic.StandardKeyGenerator{KeyType: certmagic.P384}); issuer.magic.KeySource != want {
 		t.Fatalf("KeySource = %v, want %v", issuer.magic.KeySource, want)
 	}

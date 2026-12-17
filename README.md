@@ -59,6 +59,9 @@ If a firewall blocks DNS to the authoritative nameservers, set `--dns-over-https
 HTTPS resolver, for example `https://cloudflare-dns.com/dns-query`. The server then checks the
 record through this resolver.
 
+The server asks the ACME CA for the smallest chain: the leaf and the intermediate, without
+cross-signed roots. The clients of the machines must trust the root of the intermediate.
+
 You can also set `server.database-url` and `server.encryption-key-file` in
 `~/.intercert/config.yaml`. The server applies the database migrations at start.
 

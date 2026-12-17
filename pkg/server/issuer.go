@@ -156,6 +156,9 @@ func NewIssuerService(
 		DisableTLSALPNChallenge: true,
 		Logger:                  cmLogger.Named("acme"),
 		DNS01Solver:             solver,
+		// The smallest chain has the leaf and the intermediate only, without cross-signed
+		// roots. The clients of the machines must trust the root of the intermediate.
+		PreferredChains: certmagic.ChainPreference{Smallest: new(true)},
 	})
 	magic.Issuers = []certmagic.Issuer{acmeIssuer}
 
