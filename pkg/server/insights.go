@@ -237,3 +237,31 @@ func btoi(b bool) int {
 	}
 	return 0
 }
+
+// pruneInterval is the time between two removals of old history.
+const pruneInterval = time.Hour
+
+// pruneHistory removes the history that is older than the retention, at start and then each
+// hour, until ctx is done. All replicas do it. The work is safe to repeat.
+func pruneHistory(ctx context.Context, db *sql.DB, retention time.Duration, logger *slog.Logger) {
+	if db == nil || retention <= 0 {
+		return
+	}
+	ticker := time.NewTicker(pruneInterval)
+	defer ticker.Stop()
+	for {
+		if n, err := store.Prune(ctx, db, retention); err != nil {
+			if ctx.Err() != nil {
+				return
+			}
+			logger.WarnContext(ctx, "cannot remove old history", "error", err)
+		} else if n > 0 {
+			logger.InfoContext(ctx, "removed old history", "rows", n, "retention", retention.String())
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+		}
+	}
+}
