@@ -205,11 +205,11 @@ func templateFuncs() template.FuncMap {
 		},
 		"badge": func(state string) string {
 			switch state {
-			case "approved", "allowed", "current", "delivered":
+			case "approved", "allowed", "allow", "current", "delivered":
 				return "bg-success-subtle text-success-emphasis border-success-subtle"
-			case "pending", "check failed":
+			case "pending", "manual", "check failed":
 				return "bg-warning-subtle text-warning-emphasis border-warning-subtle"
-			case "denied", "revoked", stateOutdated:
+			case "denied", "deny", "revoked", stateOutdated:
 				return "bg-danger-subtle text-danger-emphasis border-danger-subtle"
 			}
 			return "bg-secondary-subtle text-secondary-emphasis border-secondary-subtle"
