@@ -5,14 +5,21 @@ import (
 	"context"
 	"crypto/x509"
 	"database/sql"
+	"errors"
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"net/http"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
 
+	"github.com/caddyserver/certmagic"
+	"github.com/mholt/acmez/v3/acme"
 	"golang.org/x/net/publicsuffix"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 	"github.com/evenh/intercert/pkg/store"
@@ -85,19 +92,35 @@ func (s *AdminService) GetInsights(ctx context.Context, _ *api.GetInsightsReques
 		return nil, s.unavailable(ctx, err)
 	}
 	res.Limits = acmeLimits(events, now)
+	pauses, err := store.ListACMEPauses(ctx, s.db)
+	if err != nil {
+		return nil, s.unavailable(ctx, err)
+	}
+	for _, p := range pauses {
+		res.Pauses = append(res.Pauses, &api.AcmePause{DnsName: p.DNSName, Until: p.Until.Unix(), Failures: int32(p.Failures), Reason: p.Reason}) //nolint:gosec // A small count.
+	}
 	for _, e := range events {
 		if !e.Success && len(res.GetFailures()) < insightsListLength {
-			res.Failures = append(res.Failures, &api.AcmeFailure{Time: e.Time.Unix(), DnsName: e.DNSName, Renewal: e.Renewal, Error: e.Error})
+			res.Failures = append(res.Failures, &api.AcmeFailure{
+				Time: e.Time.Unix(), DnsName: e.DNSName, Renewal: e.Renewal, Error: e.Error, Problem: e.Problem,
+			})
 		}
 	}
 	return res, nil
 }
+
+// countsForCA tells whether the CA counted the order. A failure that has no ACME problem never
+// reached the CA, for example an error of the DNS provider, so it does not use a limit.
+func countsForCA(e store.ACMEEvent) bool { return e.Success || e.Problem != "" }
 
 // acmeLimits counts the events against the limits. The events must have the newest first.
 func acmeLimits(events []store.ACMEEvent, now time.Time) []*api.AcmeLimit {
 	var orders int
 	perDomain, perName, failed := map[string]int{}, map[string]int{}, map[string]int{}
 	for _, e := range events {
+		if !countsForCA(e) {
+			continue
+		}
 		age := now.Sub(e.Time)
 		if age <= ordersWindow {
 			orders++
@@ -156,8 +179,8 @@ func (s *AdminService) storedCert(ctx context.Context, name string) (*x509.Certi
 	return s.certificate(ctx, name)
 }
 
-// recordACMEEvent stores the result of an ACME order for the Insights page. A failed write only
-// goes to the log, so that it cannot stop a renewal.
+// recordACMEEvent stores the result of an ACME order for the Insights page, and starts or ends
+// the pause of the name. A failed write only goes to the log, so that it cannot stop a renewal.
 func recordACMEEvent(ctx context.Context, db *sql.DB, logger *slog.Logger, event string, data map[string]any) {
 	if db == nil || (event != eventObtained && event != eventFailed) {
 		return
@@ -167,12 +190,66 @@ func recordACMEEvent(ctx context.Context, db *sql.DB, logger *slog.Logger, event
 	e := store.ACMEEvent{DNSName: name, Success: event == eventObtained, Renewal: renewal}
 	if err, ok := data["error"].(error); ok && err != nil {
 		e.Error = clip(err.Error())
+		e.Problem, e.RetryAfter = acmeProblem(err)
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second) //nolint:mnd // A short deadline for one write.
 	defer cancel()
-	if err := store.RecordACMEEvent(ctx, db, e); err != nil {
+	pause, err := store.RecordACMEEvent(ctx, db, e)
+	if err != nil {
 		logger.WarnContext(ctx, "cannot record the ACME event", "dns_name", name, "error", err)
+		return
 	}
+	if pause != nil {
+		logger.WarnContext(ctx, "paused the orders for the DNS name after a failed order", "dns_name", name,
+			"failures", pause.Failures, "until", pause.Until.UTC().Format(time.RFC3339), "problem", e.Problem)
+	}
+}
+
+// retryAfterPattern finds the time in the detail of a rate limit error of Let's Encrypt, for
+// example "retry after 2026-12-20 07:12:38 UTC". The ACME client does not give the header.
+var retryAfterPattern = regexp.MustCompile(`retry after (\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}) UTC`)
+
+// acmeProblem returns the ACME problem type of an error, and the time that the CA gave for a new
+// try. Both are empty if the CA did not answer with an ACME problem.
+func acmeProblem(err error) (string, time.Time) {
+	var problem acme.Problem
+	if !errors.As(err, &problem) {
+		return "", time.Time{}
+	}
+	if problem.Type == acme.ProblemTypeRateLimited || problem.Status == http.StatusTooManyRequests {
+		if m := retryAfterPattern.FindStringSubmatch(problem.Detail); m != nil {
+			if t, parseErr := time.Parse("2006-01-02 15:04:05", m[1]); parseErr == nil {
+				return problem.Type, t
+			}
+		}
+	}
+	return problem.Type, time.Time{}
+}
+
+// pauseBeforeOrder is the CertMagic OnEvent function that stops an order for a name that waits.
+// CertMagic emits cert_obtaining before each new order and each renewal, and an error stops it.
+// The error has ErrNoRetry, so that CertMagic does not try again at once. The next check of
+// the expiry tries again.
+func pauseBeforeOrder(ctx context.Context, db *sql.DB, logger *slog.Logger, event string, data map[string]any) error {
+	if db == nil || event != "cert_obtaining" {
+		return nil
+	}
+	name, _ := data["identifier"].(string)
+	pause, err := store.ACMEPauseOf(ctx, db, name)
+	if err != nil {
+		logger.WarnContext(ctx, "cannot read the pause of the DNS name", "dns_name", name, "error", err)
+		return nil // Without the count, an order is better than no certificate.
+	}
+	if pause == nil {
+		return nil
+	}
+	return certmagic.ErrNoRetry{Err: errors.New(pauseText(*pause))}
+}
+
+// pauseText tells why an order waits and until when.
+func pauseText(p store.ACMEPause) string {
+	return fmt.Sprintf("orders for %s wait until %s after %d failed orders. The last error was: %s",
+		p.DNSName, p.Until.UTC().Format("2006-01-02 15:04 UTC"), p.Failures, p.Reason)
 }
 
 // The CertMagic events that the server uses.
@@ -186,6 +263,13 @@ const (
 func acmeBlocked(ctx context.Context, db *sql.DB, dnsName string) (string, error) {
 	if db == nil {
 		return "", nil
+	}
+	pause, err := store.ACMEPauseOf(ctx, db, dnsName)
+	if err != nil {
+		return "", fmt.Errorf("read the pause: %w", err)
+	}
+	if pause != nil {
+		return pauseText(*pause), nil
 	}
 	now := time.Now()
 	events, err := store.ListACMEEvents(ctx, db, now.Add(-weekWindow))
@@ -204,6 +288,9 @@ func blockedBy(events []store.ACMEEvent, dnsName string, now time.Time) string {
 	}
 	var orders, inDomain, sameName, failed int
 	for _, e := range events {
+		if !countsForCA(e) {
+			continue
+		}
 		age := now.Sub(e.Time)
 		eName := strings.ToLower(e.DNSName)
 		if age <= ordersWindow {
@@ -264,4 +351,29 @@ func pruneHistory(ctx context.Context, db *sql.DB, retention time.Duration, logg
 		case <-ticker.C:
 		}
 	}
+}
+
+// ClearAcmePause removes the pause of a DNS name, so that the next request orders a certificate
+// at once. Use it after the cause of the failures is gone.
+func (s *AdminService) ClearAcmePause(ctx context.Context, req *api.ClearAcmePauseRequest) (*api.ClearAcmePauseResponse, error) {
+	p, err := require(ctx, roleAdmin)
+	if err != nil {
+		return nil, err
+	}
+	name := strings.ToLower(strings.TrimSpace(req.GetDnsName()))
+	if !validDNSName(name) {
+		return nil, status.Errorf(codes.InvalidArgument, "%q is not a valid DNS name", req.GetDnsName())
+	}
+	err = store.InTx(ctx, s.db, func(tx *sql.Tx) error {
+		if clearErr := store.ClearACMEPause(ctx, tx, name); clearErr != nil {
+			return clearErr
+		}
+		return store.RecordAdminAction(ctx, tx, store.AdminAction{
+			Actor: p.actor(), Action: "clear_acme_pause", DNSNames: []string{name}, Detail: "orders can start at once",
+		})
+	})
+	if err != nil {
+		return nil, s.unavailable(ctx, err)
+	}
+	return &api.ClearAcmePauseResponse{}, nil
 }

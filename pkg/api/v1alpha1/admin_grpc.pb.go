@@ -30,6 +30,7 @@ const (
 	AdminService_CheckCertificate_FullMethodName    = "/api.v1alpha1.AdminService/CheckCertificate"
 	AdminService_RenewCertificate_FullMethodName    = "/api.v1alpha1.AdminService/RenewCertificate"
 	AdminService_GetInsights_FullMethodName         = "/api.v1alpha1.AdminService/GetInsights"
+	AdminService_ClearAcmePause_FullMethodName      = "/api.v1alpha1.AdminService/ClearAcmePause"
 	AdminService_ListEnrollmentKeys_FullMethodName  = "/api.v1alpha1.AdminService/ListEnrollmentKeys"
 	AdminService_CreateEnrollmentKey_FullMethodName = "/api.v1alpha1.AdminService/CreateEnrollmentKey"
 	AdminService_DeleteEnrollmentKey_FullMethodName = "/api.v1alpha1.AdminService/DeleteEnrollmentKey"
@@ -61,6 +62,7 @@ type AdminServiceClient interface {
 	CheckCertificate(ctx context.Context, in *CheckCertificateRequest, opts ...grpc.CallOption) (*CheckCertificateResponse, error)
 	RenewCertificate(ctx context.Context, in *RenewCertificateRequest, opts ...grpc.CallOption) (*RenewCertificateResponse, error)
 	GetInsights(ctx context.Context, in *GetInsightsRequest, opts ...grpc.CallOption) (*GetInsightsResponse, error)
+	ClearAcmePause(ctx context.Context, in *ClearAcmePauseRequest, opts ...grpc.CallOption) (*ClearAcmePauseResponse, error)
 	ListEnrollmentKeys(ctx context.Context, in *ListEnrollmentKeysRequest, opts ...grpc.CallOption) (*ListEnrollmentKeysResponse, error)
 	CreateEnrollmentKey(ctx context.Context, in *CreateEnrollmentKeyRequest, opts ...grpc.CallOption) (*CreateEnrollmentKeyResponse, error)
 	DeleteEnrollmentKey(ctx context.Context, in *DeleteEnrollmentKeyRequest, opts ...grpc.CallOption) (*DeleteEnrollmentKeyResponse, error)
@@ -190,6 +192,16 @@ func (c *adminServiceClient) GetInsights(ctx context.Context, in *GetInsightsReq
 	return out, nil
 }
 
+func (c *adminServiceClient) ClearAcmePause(ctx context.Context, in *ClearAcmePauseRequest, opts ...grpc.CallOption) (*ClearAcmePauseResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ClearAcmePauseResponse)
+	err := c.cc.Invoke(ctx, AdminService_ClearAcmePause_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *adminServiceClient) ListEnrollmentKeys(ctx context.Context, in *ListEnrollmentKeysRequest, opts ...grpc.CallOption) (*ListEnrollmentKeysResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(ListEnrollmentKeysResponse)
@@ -300,6 +312,7 @@ type AdminServiceServer interface {
 	CheckCertificate(context.Context, *CheckCertificateRequest) (*CheckCertificateResponse, error)
 	RenewCertificate(context.Context, *RenewCertificateRequest) (*RenewCertificateResponse, error)
 	GetInsights(context.Context, *GetInsightsRequest) (*GetInsightsResponse, error)
+	ClearAcmePause(context.Context, *ClearAcmePauseRequest) (*ClearAcmePauseResponse, error)
 	ListEnrollmentKeys(context.Context, *ListEnrollmentKeysRequest) (*ListEnrollmentKeysResponse, error)
 	CreateEnrollmentKey(context.Context, *CreateEnrollmentKeyRequest) (*CreateEnrollmentKeyResponse, error)
 	DeleteEnrollmentKey(context.Context, *DeleteEnrollmentKeyRequest) (*DeleteEnrollmentKeyResponse, error)
@@ -351,6 +364,9 @@ func (UnimplementedAdminServiceServer) RenewCertificate(context.Context, *RenewC
 }
 func (UnimplementedAdminServiceServer) GetInsights(context.Context, *GetInsightsRequest) (*GetInsightsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetInsights not implemented")
+}
+func (UnimplementedAdminServiceServer) ClearAcmePause(context.Context, *ClearAcmePauseRequest) (*ClearAcmePauseResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ClearAcmePause not implemented")
 }
 func (UnimplementedAdminServiceServer) ListEnrollmentKeys(context.Context, *ListEnrollmentKeysRequest) (*ListEnrollmentKeysResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ListEnrollmentKeys not implemented")
@@ -598,6 +614,24 @@ func _AdminService_GetInsights_Handler(srv interface{}, ctx context.Context, dec
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AdminService_ClearAcmePause_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ClearAcmePauseRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).ClearAcmePause(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_ClearAcmePause_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).ClearAcmePause(ctx, req.(*ClearAcmePauseRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _AdminService_ListEnrollmentKeys_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(ListEnrollmentKeysRequest)
 	if err := dec(in); err != nil {
@@ -810,6 +844,10 @@ var AdminService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "GetInsights",
 			Handler:    _AdminService_GetInsights_Handler,
+		},
+		{
+			MethodName: "ClearAcmePause",
+			Handler:    _AdminService_ClearAcmePause_Handler,
 		},
 		{
 			MethodName: "ListEnrollmentKeys",

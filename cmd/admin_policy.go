@@ -24,7 +24,7 @@ func init() {
 	ruleAddCmd.Flags().String("comment", "", "A note for the other administrators")
 	policyDefaultsCmd.Flags().String("with-key", "", "The action for a machine with a known enrollment key when no rule matches (required)")
 	policyDefaultsCmd.Flags().String("without-key", "", "The action for a machine without a key when no rule matches (required)")
-	adminCmd.AddCommand(keysCmd, keyCreateCmd, keyDeleteCmd, policyCmd, ruleAddCmd, ruleDeleteCmd, ruleMoveCmd, policyDefaultsCmd)
+	adminCmd.AddCommand(resumeCmd, keysCmd, keyCreateCmd, keyDeleteCmd, policyCmd, ruleAddCmd, ruleDeleteCmd, ruleMoveCmd, policyDefaultsCmd)
 }
 
 var keysCmd = &cobra.Command{
@@ -230,4 +230,20 @@ func parseAPIAction(s string) (api.PolicyAction, error) {
 		return api.PolicyAction_POLICY_ACTION_DENY, nil
 	}
 	return api.PolicyAction_POLICY_ACTION_UNSPECIFIED, fmt.Errorf("the action %q is not allow, manual or deny", s)
+}
+
+var resumeCmd = &cobra.Command{
+	Use:   "resume <DNS name>",
+	Short: "Order a certificate for a DNS name that waits after failed orders",
+	Long: `Remove the wait of a DNS name. A failed ACME order makes the server wait before it orders
+again. The wait grows with each failure. Use this command when the cause of the failures is gone.
+The next request or renewal orders the certificate at once. Each failed order uses a rate limit
+of the CA.`,
+	Args: cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return withAdmin(cmd, func(ctx context.Context, c api.AdminServiceClient) error {
+			_, err := c.ClearAcmePause(ctx, &api.ClearAcmePauseRequest{DnsName: args[0]})
+			return err
+		})
+	},
 }

@@ -3,6 +3,8 @@ package server
 import (
 	"context"
 	"crypto/x509"
+	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -11,7 +13,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/caddyserver/certmagic"
+	"github.com/mholt/acmez/v3/acme"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 	"github.com/evenh/intercert/pkg/store"
@@ -23,7 +28,7 @@ func TestACMELimits(t *testing.T) {
 	t.Parallel()
 	now := time.Now()
 	ev := func(ago time.Duration, name string, ok bool) store.ACMEEvent {
-		return store.ACMEEvent{Time: now.Add(-ago), DNSName: name, Success: ok}
+		return store.ACMEEvent{Time: now.Add(-ago), DNSName: name, Success: ok, Problem: failProblem(ok)}
 	}
 	events := []store.ACMEEvent{
 		ev(time.Minute, "a.example.com", true),
@@ -87,7 +92,7 @@ func TestGetInsights(t *testing.T) {
 		}
 		return nil, fs.ErrNotExist
 	}
-	if err := store.RecordACMEEvent(ctx, db, store.ACMEEvent{DNSName: "none.example.com", Error: "DNS timeout"}); err != nil {
+	if _, err := store.RecordACMEEvent(ctx, db, store.ACMEEvent{DNSName: "none.example.com", Error: "DNS timeout"}); err != nil {
 		t.Fatal(err)
 	}
 	s := NewAdminService(db, certificate, nil, nil, slog.New(slog.DiscardHandler))
@@ -117,6 +122,13 @@ func TestUIInsights(t *testing.T) {
 	if res, _ := u.request(http.MethodGet, "/insights", nil, url.Values(nil)); res.StatusCode == http.StatusOK {
 		t.Errorf("/insights without a session = %d, want a redirect", res.StatusCode)
 	}
+	_, admin := u.login([]string{"intercert.admin"})
+	if res, _ := u.request(http.MethodPost, "/insights/pauses/web.example.com/clear", viewer, url.Values{}); res.StatusCode != http.StatusForbidden {
+		t.Errorf("clear a pause as viewer = %d, want 403", res.StatusCode)
+	}
+	if res, _ := u.request(http.MethodPost, "/insights/pauses/web.example.com/clear", admin, url.Values{}); res.StatusCode != http.StatusSeeOther {
+		t.Errorf("clear a pause as admin = %d, want a redirect", res.StatusCode)
+	}
 	res, body := u.request(http.MethodGet, "/insights", viewer, nil)
 	if res.StatusCode != http.StatusOK || !strings.Contains(body, "ACME rate limits") || !strings.Contains(body, "New orders for the account") {
 		t.Errorf("/insights = %d, want the limits", res.StatusCode)
@@ -130,7 +142,7 @@ func TestBlockedBy(t *testing.T) {
 	many := func(n int, name string, ok bool, ago time.Duration) []store.ACMEEvent {
 		var out []store.ACMEEvent
 		for range n {
-			out = append(out, store.ACMEEvent{Time: now.Add(-ago), DNSName: name, Success: ok})
+			out = append(out, store.ACMEEvent{Time: now.Add(-ago), DNSName: name, Success: ok, Problem: failProblem(ok)})
 		}
 		return out
 	}
@@ -148,6 +160,7 @@ func TestBlockedBy(t *testing.T) {
 		{"same name", many(duplicateLimit, "A.example.com", true, 24*time.Hour), "a.example.com", "certificates for a.example.com"},
 		{"failed", many(validationLimit, "a.example.com", false, 10*time.Minute), "a.example.com", "failed in the last hour"},
 		{"failed other name", many(validationLimit, "b.example.com", false, 10*time.Minute), "a.example.com", ""},
+		{"failed before the CA", many2NoProblem(validationLimit, "a.example.com", 10*time.Minute), "a.example.com", ""},
 		{"failed long ago", many(validationLimit, "a.example.com", false, 2*time.Hour), "a.example.com", ""},
 	} {
 		got := blockedBy(tt.events, tt.target, now)
@@ -155,4 +168,83 @@ func TestBlockedBy(t *testing.T) {
 			t.Errorf("%s: blockedBy = %q, want %q", tt.name, got, tt.want)
 		}
 	}
+}
+
+// failProblem gives an ACME problem to a failed event, so that the CA counts it.
+func failProblem(ok bool) string {
+	if ok {
+		return ""
+	}
+	return acme.ProblemTypeDNS
+}
+
+// many2NoProblem makes failed events that never reached the CA.
+func many2NoProblem(n int, name string, ago time.Duration) []store.ACMEEvent {
+	var out []store.ACMEEvent
+	for range n {
+		out = append(out, store.ACMEEvent{Time: time.Now().Add(-ago), DNSName: name})
+	}
+	return out
+}
+
+// TestAcmeProblem makes sure that the problem type and the time of the CA come from the error.
+func TestAcmeProblem(t *testing.T) {
+	t.Parallel()
+	detail := "too many certificates (5) already issued for this exact set of identifiers in the last 168h0m0s, retry after 2026-12-20 07:12:38 UTC: see https://letsencrypt.org/docs/rate-limits/"
+	err := fmt.Errorf("obtain: %w", acme.Problem{Type: acme.ProblemTypeRateLimited, Status: http.StatusTooManyRequests, Detail: detail})
+	typ, at := acmeProblem(err)
+	if typ != acme.ProblemTypeRateLimited || !at.Equal(time.Date(2026, 12, 20, 7, 12, 38, 0, time.UTC)) {
+		t.Errorf("acmeProblem = %q, %v, want rateLimited and the retry time", typ, at)
+	}
+	if typ, at = acmeProblem(errors.New("dns provider: timeout")); typ != "" || !at.IsZero() {
+		t.Errorf("acmeProblem of a local error = %q, %v, want empty", typ, at)
+	}
+	if typ, at = acmeProblem(acme.Problem{Type: acme.ProblemTypeDNS, Detail: "no TXT record"}); typ != acme.ProblemTypeDNS || !at.IsZero() {
+		t.Errorf("acmeProblem without a time = %q, %v", typ, at)
+	}
+}
+
+// TestPauseBeforeOrder makes sure that a failed order stops the next order of the name, that the
+// stop has ErrNoRetry, and that a success and an administrator end it.
+func TestPauseBeforeOrder(t *testing.T) {
+	t.Parallel()
+	db := storetest.OpenDB(t)
+	ctx := t.Context()
+	logger := slog.New(slog.DiscardHandler)
+	obtaining := map[string]any{"identifier": "web.example.com"}
+	if err := pauseBeforeOrder(ctx, db, logger, "cert_obtaining", obtaining); err != nil {
+		t.Fatalf("before a failure: %v", err)
+	}
+	recordACMEEvent(ctx, db, logger, "cert_failed", map[string]any{
+		"identifier": "web.example.com", "renewal": true, "error": acme.Problem{Type: acme.ProblemTypeDNS, Detail: "no TXT record"},
+	})
+	err := pauseBeforeOrder(ctx, db, logger, "cert_obtaining", obtaining)
+	var noRetry certmagic.ErrNoRetry
+	if !errors.As(err, &noRetry) || !strings.Contains(err.Error(), "wait until") {
+		t.Fatalf("after a failure: %v, want ErrNoRetry that tells the time", err)
+	}
+	if err = pauseBeforeOrder(ctx, db, logger, "cert_obtained", obtaining); err != nil {
+		t.Errorf("other events must pass: %v", err)
+	}
+	if why, blockErr := acmeBlocked(ctx, db, "WEB.example.com"); blockErr != nil || !strings.Contains(why, "wait until") {
+		t.Errorf("acmeBlocked = %q, %v, want the pause", why, blockErr)
+	}
+	recordACMEEvent(ctx, db, logger, "cert_obtained", map[string]any{"identifier": "web.example.com"})
+	if err = pauseBeforeOrder(ctx, db, logger, "cert_obtaining", obtaining); err != nil {
+		t.Errorf("after a success: %v, want no pause", err)
+	}
+
+	// An administrator ends the pause, and the audit has an entry.
+	recordACMEEvent(ctx, db, logger, "cert_failed", map[string]any{"identifier": "web.example.com", "error": errors.New("local")})
+	s := NewAdminService(db, nil, nil, nil, logger)
+	if _, err = s.ClearAcmePause(withPrincipal(ctx, roleViewer), &api.ClearAcmePauseRequest{DnsName: "web.example.com"}); status.Code(err) != codes.PermissionDenied {
+		t.Errorf("clear as viewer = %v, want PermissionDenied", err)
+	}
+	if _, err = s.ClearAcmePause(withPrincipal(ctx, roleAdmin), &api.ClearAcmePauseRequest{DnsName: "web.example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	if err = pauseBeforeOrder(ctx, db, logger, "cert_obtaining", obtaining); err != nil {
+		t.Errorf("after the clear: %v, want no pause", err)
+	}
+	assertAudit(t, db, map[string]int{"clear_acme_pause": 1})
 }

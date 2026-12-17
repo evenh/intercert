@@ -198,6 +198,9 @@ each DNS name.
     the same transaction (`store.InTx`).
 - State that more than one replica uses must be in Postgres, not in memory. The limit of the forced
   renewal (`renew_claims`) and the count of ACME orders (`acme_events`, `acmeBlocked`) are examples.
+  A failed order pauses its name (`acme_pauses`). `pauseBeforeOrder` stops each order of a paused name
+  in the `cert_obtaining` event, so do not start an ACME order that bypasses CertMagic. Count against
+  the rate limits only the events that the CA saw (`countsForCA`).
   Add each new table of history to `store.Prune`, so that `server.history-retention` removes its
   old rows. Take `lockRules` when you change the order of the policy rules. The orders of each machine
   (`machine_orders`) and `acmeBlocked` protect the limits of the CA for all replicas.

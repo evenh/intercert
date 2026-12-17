@@ -2515,10 +2515,13 @@ func (x *AcmeLimit) GetDetail() string {
 type AcmeFailure struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// In Unix seconds.
-	Time          int64  `protobuf:"varint,1,opt,name=time,proto3" json:"time,omitempty"`
-	DnsName       string `protobuf:"bytes,2,opt,name=dns_name,json=dnsName,proto3" json:"dns_name,omitempty"`
-	Renewal       bool   `protobuf:"varint,3,opt,name=renewal,proto3" json:"renewal,omitempty"`
-	Error         string `protobuf:"bytes,4,opt,name=error,proto3" json:"error,omitempty"`
+	Time    int64  `protobuf:"varint,1,opt,name=time,proto3" json:"time,omitempty"`
+	DnsName string `protobuf:"bytes,2,opt,name=dns_name,json=dnsName,proto3" json:"dns_name,omitempty"`
+	Renewal bool   `protobuf:"varint,3,opt,name=renewal,proto3" json:"renewal,omitempty"`
+	Error   string `protobuf:"bytes,4,opt,name=error,proto3" json:"error,omitempty"`
+	// The ACME problem type, if the CA answered with an error. Empty for an error that did not
+	// reach the CA.
+	Problem       string `protobuf:"bytes,5,opt,name=problem,proto3" json:"problem,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -2581,6 +2584,165 @@ func (x *AcmeFailure) GetError() string {
 	return ""
 }
 
+func (x *AcmeFailure) GetProblem() string {
+	if x != nil {
+		return x.Problem
+	}
+	return ""
+}
+
+// A DNS name that the server does not order a certificate for until a time.
+type AcmePause struct {
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	DnsName string                 `protobuf:"bytes,1,opt,name=dns_name,json=dnsName,proto3" json:"dns_name,omitempty"`
+	// In Unix seconds.
+	Until int64 `protobuf:"varint,2,opt,name=until,proto3" json:"until,omitempty"`
+	// The number of failed orders in a row.
+	Failures int32 `protobuf:"varint,3,opt,name=failures,proto3" json:"failures,omitempty"`
+	// The last error.
+	Reason        string `protobuf:"bytes,4,opt,name=reason,proto3" json:"reason,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *AcmePause) Reset() {
+	*x = AcmePause{}
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[47]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *AcmePause) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*AcmePause) ProtoMessage() {}
+
+func (x *AcmePause) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[47]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use AcmePause.ProtoReflect.Descriptor instead.
+func (*AcmePause) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{47}
+}
+
+func (x *AcmePause) GetDnsName() string {
+	if x != nil {
+		return x.DnsName
+	}
+	return ""
+}
+
+func (x *AcmePause) GetUntil() int64 {
+	if x != nil {
+		return x.Until
+	}
+	return 0
+}
+
+func (x *AcmePause) GetFailures() int32 {
+	if x != nil {
+		return x.Failures
+	}
+	return 0
+}
+
+func (x *AcmePause) GetReason() string {
+	if x != nil {
+		return x.Reason
+	}
+	return ""
+}
+
+type ClearAcmePauseRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	DnsName       string                 `protobuf:"bytes,1,opt,name=dns_name,json=dnsName,proto3" json:"dns_name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ClearAcmePauseRequest) Reset() {
+	*x = ClearAcmePauseRequest{}
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[48]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ClearAcmePauseRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ClearAcmePauseRequest) ProtoMessage() {}
+
+func (x *ClearAcmePauseRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[48]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ClearAcmePauseRequest.ProtoReflect.Descriptor instead.
+func (*ClearAcmePauseRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{48}
+}
+
+func (x *ClearAcmePauseRequest) GetDnsName() string {
+	if x != nil {
+		return x.DnsName
+	}
+	return ""
+}
+
+type ClearAcmePauseResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ClearAcmePauseResponse) Reset() {
+	*x = ClearAcmePauseResponse{}
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[49]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ClearAcmePauseResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ClearAcmePauseResponse) ProtoMessage() {}
+
+func (x *ClearAcmePauseResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[49]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ClearAcmePauseResponse.ProtoReflect.Descriptor instead.
+func (*ClearAcmePauseResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{49}
+}
+
 type GetInsightsResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// The DNS names that an administrator allowed for at least one machine.
@@ -2594,14 +2756,16 @@ type GetInsightsResponse struct {
 	Certificates []*InsightCertificate `protobuf:"bytes,6,rep,name=certificates,proto3" json:"certificates,omitempty"`
 	Limits       []*AcmeLimit          `protobuf:"bytes,7,rep,name=limits,proto3" json:"limits,omitempty"`
 	// The newest failed orders of the last 7 days.
-	Failures      []*AcmeFailure `protobuf:"bytes,8,rep,name=failures,proto3" json:"failures,omitempty"`
+	Failures []*AcmeFailure `protobuf:"bytes,8,rep,name=failures,proto3" json:"failures,omitempty"`
+	// The DNS names that wait for a new order, the one that ends first at the top.
+	Pauses        []*AcmePause `protobuf:"bytes,9,rep,name=pauses,proto3" json:"pauses,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
 
 func (x *GetInsightsResponse) Reset() {
 	*x = GetInsightsResponse{}
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[47]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2613,7 +2777,7 @@ func (x *GetInsightsResponse) String() string {
 func (*GetInsightsResponse) ProtoMessage() {}
 
 func (x *GetInsightsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[47]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2626,7 +2790,7 @@ func (x *GetInsightsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetInsightsResponse.ProtoReflect.Descriptor instead.
 func (*GetInsightsResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{47}
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *GetInsightsResponse) GetNames() int32 {
@@ -2681,6 +2845,13 @@ func (x *GetInsightsResponse) GetLimits() []*AcmeLimit {
 func (x *GetInsightsResponse) GetFailures() []*AcmeFailure {
 	if x != nil {
 		return x.Failures
+	}
+	return nil
+}
+
+func (x *GetInsightsResponse) GetPauses() []*AcmePause {
+	if x != nil {
+		return x.Pauses
 	}
 	return nil
 }
@@ -2829,12 +3000,21 @@ const file_api_v1alpha1_admin_proto_rawDesc = "" +
 	"\x04used\x18\x02 \x01(\x05R\x04used\x12\x14\n" +
 	"\x05limit\x18\x03 \x01(\x05R\x05limit\x12%\n" +
 	"\x0ewindow_seconds\x18\x04 \x01(\x03R\rwindowSeconds\x12\x16\n" +
-	"\x06detail\x18\x05 \x01(\tR\x06detail\"l\n" +
+	"\x06detail\x18\x05 \x01(\tR\x06detail\"\x86\x01\n" +
 	"\vAcmeFailure\x12\x12\n" +
 	"\x04time\x18\x01 \x01(\x03R\x04time\x12\x19\n" +
 	"\bdns_name\x18\x02 \x01(\tR\adnsName\x12\x18\n" +
 	"\arenewal\x18\x03 \x01(\bR\arenewal\x12\x14\n" +
-	"\x05error\x18\x04 \x01(\tR\x05error\"\xf0\x02\n" +
+	"\x05error\x18\x04 \x01(\tR\x05error\x12\x18\n" +
+	"\aproblem\x18\x05 \x01(\tR\aproblem\"p\n" +
+	"\tAcmePause\x12\x19\n" +
+	"\bdns_name\x18\x01 \x01(\tR\adnsName\x12\x14\n" +
+	"\x05until\x18\x02 \x01(\x03R\x05until\x12\x1a\n" +
+	"\bfailures\x18\x03 \x01(\x05R\bfailures\x12\x16\n" +
+	"\x06reason\x18\x04 \x01(\tR\x06reason\"2\n" +
+	"\x15ClearAcmePauseRequest\x12\x19\n" +
+	"\bdns_name\x18\x01 \x01(\tR\adnsName\"\x18\n" +
+	"\x16ClearAcmePauseResponse\"\xa1\x03\n" +
 	"\x13GetInsightsResponse\x12\x14\n" +
 	"\x05names\x18\x01 \x01(\x05R\x05names\x12/\n" +
 	"\x13without_certificate\x18\x02 \x01(\x05R\x12withoutCertificate\x12\x18\n" +
@@ -2843,7 +3023,8 @@ const file_api_v1alpha1_admin_proto_rawDesc = "" +
 	"\x0eexpiring_month\x18\x05 \x01(\x05R\rexpiringMonth\x12D\n" +
 	"\fcertificates\x18\x06 \x03(\v2 .api.v1alpha1.InsightCertificateR\fcertificates\x12/\n" +
 	"\x06limits\x18\a \x03(\v2\x17.api.v1alpha1.AcmeLimitR\x06limits\x125\n" +
-	"\bfailures\x18\b \x03(\v2\x19.api.v1alpha1.AcmeFailureR\bfailures*n\n" +
+	"\bfailures\x18\b \x03(\v2\x19.api.v1alpha1.AcmeFailureR\bfailures\x12/\n" +
+	"\x06pauses\x18\t \x03(\v2\x17.api.v1alpha1.AcmePauseR\x06pauses*n\n" +
 	"\tNameState\x12\x1a\n" +
 	"\x16NAME_STATE_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12NAME_STATE_PENDING\x10\x01\x12\x16\n" +
@@ -2853,7 +3034,7 @@ const file_api_v1alpha1_admin_proto_rawDesc = "" +
 	"\x19POLICY_ACTION_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13POLICY_ACTION_ALLOW\x10\x01\x12\x18\n" +
 	"\x14POLICY_ACTION_MANUAL\x10\x02\x12\x16\n" +
-	"\x12POLICY_ACTION_DENY\x10\x032\xe5\x0e\n" +
+	"\x12POLICY_ACTION_DENY\x10\x032\xc4\x0f\n" +
 	"\fAdminService\x12E\n" +
 	"\x06WhoAmI\x12\x1b.api.v1alpha1.WhoAmIRequest\x1a\x1c.api.v1alpha1.WhoAmIResponse\"\x00\x12W\n" +
 	"\fListMachines\x12!.api.v1alpha1.ListMachinesRequest\x1a\".api.v1alpha1.ListMachinesResponse\"\x00\x12Q\n" +
@@ -2866,7 +3047,8 @@ const file_api_v1alpha1_admin_proto_rawDesc = "" +
 	"\tListAudit\x12\x1e.api.v1alpha1.ListAuditRequest\x1a\x1f.api.v1alpha1.ListAuditResponse\"\x00\x12c\n" +
 	"\x10CheckCertificate\x12%.api.v1alpha1.CheckCertificateRequest\x1a&.api.v1alpha1.CheckCertificateResponse\"\x00\x12c\n" +
 	"\x10RenewCertificate\x12%.api.v1alpha1.RenewCertificateRequest\x1a&.api.v1alpha1.RenewCertificateResponse\"\x00\x12T\n" +
-	"\vGetInsights\x12 .api.v1alpha1.GetInsightsRequest\x1a!.api.v1alpha1.GetInsightsResponse\"\x00\x12i\n" +
+	"\vGetInsights\x12 .api.v1alpha1.GetInsightsRequest\x1a!.api.v1alpha1.GetInsightsResponse\"\x00\x12]\n" +
+	"\x0eClearAcmePause\x12#.api.v1alpha1.ClearAcmePauseRequest\x1a$.api.v1alpha1.ClearAcmePauseResponse\"\x00\x12i\n" +
 	"\x12ListEnrollmentKeys\x12'.api.v1alpha1.ListEnrollmentKeysRequest\x1a(.api.v1alpha1.ListEnrollmentKeysResponse\"\x00\x12l\n" +
 	"\x13CreateEnrollmentKey\x12(.api.v1alpha1.CreateEnrollmentKeyRequest\x1a).api.v1alpha1.CreateEnrollmentKeyResponse\"\x00\x12l\n" +
 	"\x13DeleteEnrollmentKey\x12(.api.v1alpha1.DeleteEnrollmentKeyRequest\x1a).api.v1alpha1.DeleteEnrollmentKeyResponse\"\x00\x12N\n" +
@@ -2892,7 +3074,7 @@ func file_api_v1alpha1_admin_proto_rawDescGZIP() []byte {
 }
 
 var file_api_v1alpha1_admin_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_api_v1alpha1_admin_proto_msgTypes = make([]protoimpl.MessageInfo, 48)
+var file_api_v1alpha1_admin_proto_msgTypes = make([]protoimpl.MessageInfo, 51)
 var file_api_v1alpha1_admin_proto_goTypes = []any{
 	(NameState)(0),                      // 0: api.v1alpha1.NameState
 	(PolicyAction)(0),                   // 1: api.v1alpha1.PolicyAction
@@ -2943,16 +3125,19 @@ var file_api_v1alpha1_admin_proto_goTypes = []any{
 	(*InsightCertificate)(nil),          // 46: api.v1alpha1.InsightCertificate
 	(*AcmeLimit)(nil),                   // 47: api.v1alpha1.AcmeLimit
 	(*AcmeFailure)(nil),                 // 48: api.v1alpha1.AcmeFailure
-	(*GetInsightsResponse)(nil),         // 49: api.v1alpha1.GetInsightsResponse
-	(EnrollmentState)(0),                // 50: api.v1alpha1.EnrollmentState
-	(*CertificateStatus)(nil),           // 51: api.v1alpha1.CertificateStatus
-	(*CertificateInfo)(nil),             // 52: api.v1alpha1.CertificateInfo
+	(*AcmePause)(nil),                   // 49: api.v1alpha1.AcmePause
+	(*ClearAcmePauseRequest)(nil),       // 50: api.v1alpha1.ClearAcmePauseRequest
+	(*ClearAcmePauseResponse)(nil),      // 51: api.v1alpha1.ClearAcmePauseResponse
+	(*GetInsightsResponse)(nil),         // 52: api.v1alpha1.GetInsightsResponse
+	(EnrollmentState)(0),                // 53: api.v1alpha1.EnrollmentState
+	(*CertificateStatus)(nil),           // 54: api.v1alpha1.CertificateStatus
+	(*CertificateInfo)(nil),             // 55: api.v1alpha1.CertificateInfo
 }
 var file_api_v1alpha1_admin_proto_depIdxs = []int32{
 	0,  // 0: api.v1alpha1.MachineName.state:type_name -> api.v1alpha1.NameState
-	50, // 1: api.v1alpha1.Machine.state:type_name -> api.v1alpha1.EnrollmentState
+	53, // 1: api.v1alpha1.Machine.state:type_name -> api.v1alpha1.EnrollmentState
 	2,  // 2: api.v1alpha1.Machine.names:type_name -> api.v1alpha1.MachineName
-	51, // 3: api.v1alpha1.Machine.certificates:type_name -> api.v1alpha1.CertificateStatus
+	54, // 3: api.v1alpha1.Machine.certificates:type_name -> api.v1alpha1.CertificateStatus
 	3,  // 4: api.v1alpha1.ListMachinesResponse.machines:type_name -> api.v1alpha1.Machine
 	3,  // 5: api.v1alpha1.GetMachineResponse.machine:type_name -> api.v1alpha1.Machine
 	3,  // 6: api.v1alpha1.ApproveMachineResponse.machine:type_name -> api.v1alpha1.Machine
@@ -2961,9 +3146,9 @@ var file_api_v1alpha1_admin_proto_depIdxs = []int32{
 	0,  // 9: api.v1alpha1.DecideNamesRequest.state:type_name -> api.v1alpha1.NameState
 	3,  // 10: api.v1alpha1.DecideNamesResponse.machine:type_name -> api.v1alpha1.Machine
 	17, // 11: api.v1alpha1.ListAuditResponse.entries:type_name -> api.v1alpha1.AuditEntry
-	52, // 12: api.v1alpha1.CheckCertificateResponse.expected:type_name -> api.v1alpha1.CertificateInfo
-	52, // 13: api.v1alpha1.CheckCertificateResponse.presented:type_name -> api.v1alpha1.CertificateInfo
-	52, // 14: api.v1alpha1.RenewCertificateResponse.certificate:type_name -> api.v1alpha1.CertificateInfo
+	55, // 12: api.v1alpha1.CheckCertificateResponse.expected:type_name -> api.v1alpha1.CertificateInfo
+	55, // 13: api.v1alpha1.CheckCertificateResponse.presented:type_name -> api.v1alpha1.CertificateInfo
+	55, // 14: api.v1alpha1.RenewCertificateResponse.certificate:type_name -> api.v1alpha1.CertificateInfo
 	25, // 15: api.v1alpha1.ListEnrollmentKeysResponse.keys:type_name -> api.v1alpha1.EnrollmentKey
 	25, // 16: api.v1alpha1.CreateEnrollmentKeyResponse.key:type_name -> api.v1alpha1.EnrollmentKey
 	1,  // 17: api.v1alpha1.PolicyRule.action:type_name -> api.v1alpha1.PolicyAction
@@ -2979,51 +3164,54 @@ var file_api_v1alpha1_admin_proto_depIdxs = []int32{
 	46, // 27: api.v1alpha1.GetInsightsResponse.certificates:type_name -> api.v1alpha1.InsightCertificate
 	47, // 28: api.v1alpha1.GetInsightsResponse.limits:type_name -> api.v1alpha1.AcmeLimit
 	48, // 29: api.v1alpha1.GetInsightsResponse.failures:type_name -> api.v1alpha1.AcmeFailure
-	19, // 30: api.v1alpha1.AdminService.WhoAmI:input_type -> api.v1alpha1.WhoAmIRequest
-	4,  // 31: api.v1alpha1.AdminService.ListMachines:input_type -> api.v1alpha1.ListMachinesRequest
-	6,  // 32: api.v1alpha1.AdminService.GetMachine:input_type -> api.v1alpha1.GetMachineRequest
-	8,  // 33: api.v1alpha1.AdminService.ApproveMachine:input_type -> api.v1alpha1.ApproveMachineRequest
-	10, // 34: api.v1alpha1.AdminService.DenyMachine:input_type -> api.v1alpha1.DenyMachineRequest
-	12, // 35: api.v1alpha1.AdminService.RevokeMachine:input_type -> api.v1alpha1.RevokeMachineRequest
-	14, // 36: api.v1alpha1.AdminService.DecideNames:input_type -> api.v1alpha1.DecideNamesRequest
-	16, // 37: api.v1alpha1.AdminService.ListAudit:input_type -> api.v1alpha1.ListAuditRequest
-	21, // 38: api.v1alpha1.AdminService.CheckCertificate:input_type -> api.v1alpha1.CheckCertificateRequest
-	23, // 39: api.v1alpha1.AdminService.RenewCertificate:input_type -> api.v1alpha1.RenewCertificateRequest
-	45, // 40: api.v1alpha1.AdminService.GetInsights:input_type -> api.v1alpha1.GetInsightsRequest
-	26, // 41: api.v1alpha1.AdminService.ListEnrollmentKeys:input_type -> api.v1alpha1.ListEnrollmentKeysRequest
-	28, // 42: api.v1alpha1.AdminService.CreateEnrollmentKey:input_type -> api.v1alpha1.CreateEnrollmentKeyRequest
-	30, // 43: api.v1alpha1.AdminService.DeleteEnrollmentKey:input_type -> api.v1alpha1.DeleteEnrollmentKeyRequest
-	33, // 44: api.v1alpha1.AdminService.GetPolicy:input_type -> api.v1alpha1.GetPolicyRequest
-	35, // 45: api.v1alpha1.AdminService.CreatePolicyRule:input_type -> api.v1alpha1.CreatePolicyRuleRequest
-	37, // 46: api.v1alpha1.AdminService.UpdatePolicyRule:input_type -> api.v1alpha1.UpdatePolicyRuleRequest
-	39, // 47: api.v1alpha1.AdminService.DeletePolicyRule:input_type -> api.v1alpha1.DeletePolicyRuleRequest
-	41, // 48: api.v1alpha1.AdminService.MovePolicyRule:input_type -> api.v1alpha1.MovePolicyRuleRequest
-	43, // 49: api.v1alpha1.AdminService.SetPolicyDefaults:input_type -> api.v1alpha1.SetPolicyDefaultsRequest
-	20, // 50: api.v1alpha1.AdminService.WhoAmI:output_type -> api.v1alpha1.WhoAmIResponse
-	5,  // 51: api.v1alpha1.AdminService.ListMachines:output_type -> api.v1alpha1.ListMachinesResponse
-	7,  // 52: api.v1alpha1.AdminService.GetMachine:output_type -> api.v1alpha1.GetMachineResponse
-	9,  // 53: api.v1alpha1.AdminService.ApproveMachine:output_type -> api.v1alpha1.ApproveMachineResponse
-	11, // 54: api.v1alpha1.AdminService.DenyMachine:output_type -> api.v1alpha1.DenyMachineResponse
-	13, // 55: api.v1alpha1.AdminService.RevokeMachine:output_type -> api.v1alpha1.RevokeMachineResponse
-	15, // 56: api.v1alpha1.AdminService.DecideNames:output_type -> api.v1alpha1.DecideNamesResponse
-	18, // 57: api.v1alpha1.AdminService.ListAudit:output_type -> api.v1alpha1.ListAuditResponse
-	22, // 58: api.v1alpha1.AdminService.CheckCertificate:output_type -> api.v1alpha1.CheckCertificateResponse
-	24, // 59: api.v1alpha1.AdminService.RenewCertificate:output_type -> api.v1alpha1.RenewCertificateResponse
-	49, // 60: api.v1alpha1.AdminService.GetInsights:output_type -> api.v1alpha1.GetInsightsResponse
-	27, // 61: api.v1alpha1.AdminService.ListEnrollmentKeys:output_type -> api.v1alpha1.ListEnrollmentKeysResponse
-	29, // 62: api.v1alpha1.AdminService.CreateEnrollmentKey:output_type -> api.v1alpha1.CreateEnrollmentKeyResponse
-	31, // 63: api.v1alpha1.AdminService.DeleteEnrollmentKey:output_type -> api.v1alpha1.DeleteEnrollmentKeyResponse
-	34, // 64: api.v1alpha1.AdminService.GetPolicy:output_type -> api.v1alpha1.GetPolicyResponse
-	36, // 65: api.v1alpha1.AdminService.CreatePolicyRule:output_type -> api.v1alpha1.CreatePolicyRuleResponse
-	38, // 66: api.v1alpha1.AdminService.UpdatePolicyRule:output_type -> api.v1alpha1.UpdatePolicyRuleResponse
-	40, // 67: api.v1alpha1.AdminService.DeletePolicyRule:output_type -> api.v1alpha1.DeletePolicyRuleResponse
-	42, // 68: api.v1alpha1.AdminService.MovePolicyRule:output_type -> api.v1alpha1.MovePolicyRuleResponse
-	44, // 69: api.v1alpha1.AdminService.SetPolicyDefaults:output_type -> api.v1alpha1.SetPolicyDefaultsResponse
-	50, // [50:70] is the sub-list for method output_type
-	30, // [30:50] is the sub-list for method input_type
-	30, // [30:30] is the sub-list for extension type_name
-	30, // [30:30] is the sub-list for extension extendee
-	0,  // [0:30] is the sub-list for field type_name
+	49, // 30: api.v1alpha1.GetInsightsResponse.pauses:type_name -> api.v1alpha1.AcmePause
+	19, // 31: api.v1alpha1.AdminService.WhoAmI:input_type -> api.v1alpha1.WhoAmIRequest
+	4,  // 32: api.v1alpha1.AdminService.ListMachines:input_type -> api.v1alpha1.ListMachinesRequest
+	6,  // 33: api.v1alpha1.AdminService.GetMachine:input_type -> api.v1alpha1.GetMachineRequest
+	8,  // 34: api.v1alpha1.AdminService.ApproveMachine:input_type -> api.v1alpha1.ApproveMachineRequest
+	10, // 35: api.v1alpha1.AdminService.DenyMachine:input_type -> api.v1alpha1.DenyMachineRequest
+	12, // 36: api.v1alpha1.AdminService.RevokeMachine:input_type -> api.v1alpha1.RevokeMachineRequest
+	14, // 37: api.v1alpha1.AdminService.DecideNames:input_type -> api.v1alpha1.DecideNamesRequest
+	16, // 38: api.v1alpha1.AdminService.ListAudit:input_type -> api.v1alpha1.ListAuditRequest
+	21, // 39: api.v1alpha1.AdminService.CheckCertificate:input_type -> api.v1alpha1.CheckCertificateRequest
+	23, // 40: api.v1alpha1.AdminService.RenewCertificate:input_type -> api.v1alpha1.RenewCertificateRequest
+	45, // 41: api.v1alpha1.AdminService.GetInsights:input_type -> api.v1alpha1.GetInsightsRequest
+	50, // 42: api.v1alpha1.AdminService.ClearAcmePause:input_type -> api.v1alpha1.ClearAcmePauseRequest
+	26, // 43: api.v1alpha1.AdminService.ListEnrollmentKeys:input_type -> api.v1alpha1.ListEnrollmentKeysRequest
+	28, // 44: api.v1alpha1.AdminService.CreateEnrollmentKey:input_type -> api.v1alpha1.CreateEnrollmentKeyRequest
+	30, // 45: api.v1alpha1.AdminService.DeleteEnrollmentKey:input_type -> api.v1alpha1.DeleteEnrollmentKeyRequest
+	33, // 46: api.v1alpha1.AdminService.GetPolicy:input_type -> api.v1alpha1.GetPolicyRequest
+	35, // 47: api.v1alpha1.AdminService.CreatePolicyRule:input_type -> api.v1alpha1.CreatePolicyRuleRequest
+	37, // 48: api.v1alpha1.AdminService.UpdatePolicyRule:input_type -> api.v1alpha1.UpdatePolicyRuleRequest
+	39, // 49: api.v1alpha1.AdminService.DeletePolicyRule:input_type -> api.v1alpha1.DeletePolicyRuleRequest
+	41, // 50: api.v1alpha1.AdminService.MovePolicyRule:input_type -> api.v1alpha1.MovePolicyRuleRequest
+	43, // 51: api.v1alpha1.AdminService.SetPolicyDefaults:input_type -> api.v1alpha1.SetPolicyDefaultsRequest
+	20, // 52: api.v1alpha1.AdminService.WhoAmI:output_type -> api.v1alpha1.WhoAmIResponse
+	5,  // 53: api.v1alpha1.AdminService.ListMachines:output_type -> api.v1alpha1.ListMachinesResponse
+	7,  // 54: api.v1alpha1.AdminService.GetMachine:output_type -> api.v1alpha1.GetMachineResponse
+	9,  // 55: api.v1alpha1.AdminService.ApproveMachine:output_type -> api.v1alpha1.ApproveMachineResponse
+	11, // 56: api.v1alpha1.AdminService.DenyMachine:output_type -> api.v1alpha1.DenyMachineResponse
+	13, // 57: api.v1alpha1.AdminService.RevokeMachine:output_type -> api.v1alpha1.RevokeMachineResponse
+	15, // 58: api.v1alpha1.AdminService.DecideNames:output_type -> api.v1alpha1.DecideNamesResponse
+	18, // 59: api.v1alpha1.AdminService.ListAudit:output_type -> api.v1alpha1.ListAuditResponse
+	22, // 60: api.v1alpha1.AdminService.CheckCertificate:output_type -> api.v1alpha1.CheckCertificateResponse
+	24, // 61: api.v1alpha1.AdminService.RenewCertificate:output_type -> api.v1alpha1.RenewCertificateResponse
+	52, // 62: api.v1alpha1.AdminService.GetInsights:output_type -> api.v1alpha1.GetInsightsResponse
+	51, // 63: api.v1alpha1.AdminService.ClearAcmePause:output_type -> api.v1alpha1.ClearAcmePauseResponse
+	27, // 64: api.v1alpha1.AdminService.ListEnrollmentKeys:output_type -> api.v1alpha1.ListEnrollmentKeysResponse
+	29, // 65: api.v1alpha1.AdminService.CreateEnrollmentKey:output_type -> api.v1alpha1.CreateEnrollmentKeyResponse
+	31, // 66: api.v1alpha1.AdminService.DeleteEnrollmentKey:output_type -> api.v1alpha1.DeleteEnrollmentKeyResponse
+	34, // 67: api.v1alpha1.AdminService.GetPolicy:output_type -> api.v1alpha1.GetPolicyResponse
+	36, // 68: api.v1alpha1.AdminService.CreatePolicyRule:output_type -> api.v1alpha1.CreatePolicyRuleResponse
+	38, // 69: api.v1alpha1.AdminService.UpdatePolicyRule:output_type -> api.v1alpha1.UpdatePolicyRuleResponse
+	40, // 70: api.v1alpha1.AdminService.DeletePolicyRule:output_type -> api.v1alpha1.DeletePolicyRuleResponse
+	42, // 71: api.v1alpha1.AdminService.MovePolicyRule:output_type -> api.v1alpha1.MovePolicyRuleResponse
+	44, // 72: api.v1alpha1.AdminService.SetPolicyDefaults:output_type -> api.v1alpha1.SetPolicyDefaultsResponse
+	52, // [52:73] is the sub-list for method output_type
+	31, // [31:52] is the sub-list for method input_type
+	31, // [31:31] is the sub-list for extension type_name
+	31, // [31:31] is the sub-list for extension extendee
+	0,  // [0:31] is the sub-list for field type_name
 }
 
 func init() { file_api_v1alpha1_admin_proto_init() }
@@ -3039,7 +3227,7 @@ func file_api_v1alpha1_admin_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_api_v1alpha1_admin_proto_rawDesc), len(file_api_v1alpha1_admin_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   48,
+			NumMessages:   51,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

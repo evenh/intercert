@@ -353,6 +353,27 @@ own orders in the database, so the numbers are an estimate. Orders of other ACME
 clients on the same account or domain are not in the count. The server uses the same count to
 refuse a new order or a forced renewal that would break a limit.
 
+### Failed orders
+
+A failed ACME order makes the server wait before it orders the same name again. The first wait is
+10 minutes, and each new failure doubles it, up to 32 hours. cert-manager does the same, with 1
+hour to 32 hours. If the CA gives a time, for example "retry after 2026-12-20 07:12:38 UTC" in a
+rate limit error, the wait lasts at least until then (not more than 8 days). A success ends the
+wait. All replicas share it, because it is in the database.
+
+- CertMagic asks the server before each new order and each renewal (the `cert_obtaining` event).
+  During a wait the server stops the order, so no order reaches the CA. This also holds for the
+  automatic renewals.
+- A machine that asks for a name that waits gets `ResourceExhausted` with the time. A forced
+  renewal gets the same error.
+- The Insights page shows each wait, with the number of failures and the last error. An
+  administrator can end a wait with "Try now" or with `intercert admin resume <DNS name>`. The
+  audit has an entry for this.
+- The count of the limits uses only the orders that the CA saw: a success, or a failure with an
+  ACME problem. A failure that never reached the CA, for example an error of the DNS provider,
+  does not use a limit. Old orders leave the count with time, so the count follows the limits of
+  the CA.
+
 ## History
 
 The database keeps the audit of the administrators, the ACME events and the orders of the

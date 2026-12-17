@@ -312,6 +312,27 @@ message AcmeFailure {
     string dns_name = 2;
     bool renewal = 3;
     string error = 4;
+    // The ACME problem type, if the CA answered with an error. Empty for an error that did not
+    // reach the CA.
+    string problem = 5;
+}
+
+// A DNS name that the server does not order a certificate for until a time.
+message AcmePause {
+    string dns_name = 1;
+    // In Unix seconds.
+    int64 until = 2;
+    // The number of failed orders in a row.
+    int32 failures = 3;
+    // The last error.
+    string reason = 4;
+}
+
+message ClearAcmePauseRequest {
+    string dns_name = 1;
+}
+
+message ClearAcmePauseResponse {
 }
 
 message GetInsightsResponse {
@@ -327,6 +348,8 @@ message GetInsightsResponse {
     repeated AcmeLimit limits = 7;
     // The newest failed orders of the last 7 days.
     repeated AcmeFailure failures = 8;
+    // The DNS names that wait for a new order, the one that ends first at the top.
+    repeated AcmePause pauses = 9;
 }
 
 // AdminService manages machines and DNS names. Each call needs an OIDC access token in the
@@ -345,6 +368,7 @@ service AdminService {
     rpc CheckCertificate (CheckCertificateRequest) returns (CheckCertificateResponse) {}
     rpc RenewCertificate (RenewCertificateRequest) returns (RenewCertificateResponse) {}
     rpc GetInsights (GetInsightsRequest) returns (GetInsightsResponse) {}
+    rpc ClearAcmePause (ClearAcmePauseRequest) returns (ClearAcmePauseResponse) {}
     rpc ListEnrollmentKeys (ListEnrollmentKeysRequest) returns (ListEnrollmentKeysResponse) {}
     rpc CreateEnrollmentKey (CreateEnrollmentKeyRequest) returns (CreateEnrollmentKeyResponse) {}
     rpc DeleteEnrollmentKey (DeleteEnrollmentKeyRequest) returns (DeleteEnrollmentKeyResponse) {}

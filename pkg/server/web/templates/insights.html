@@ -8,6 +8,28 @@
   <div class="col-6 col-md-3"><div class="panel p-3"><div class="text-secondary small">Expired, or no certificate yet</div><div class="h3 mb-0{{if .Data.GetExpired}} text-danger{{end}}">{{.Data.GetExpired}} <span class="text-secondary fs-6">/ {{.Data.GetWithoutCertificate}}</span></div></div></div>
 </div>
 
+{{if .Data.GetPauses}}
+<div class="alert alert-warning">
+  <strong>The server waits to order these certificates.</strong> A failed order starts a wait that grows with each failure. A time from the CA, for example after a rate limit, can make it longer. Remove a wait when the cause of the failures is gone.
+</div>
+<div class="panel mb-4">
+  <table class="table align-middle">
+    <thead><tr><th>DNS name</th><th>Waits until</th><th>Failed orders</th><th>Last error</th>{{if .Admin}}<th></th>{{end}}</tr></thead>
+    <tbody>
+    {{range .Data.GetPauses}}
+      <tr>
+        <td class="mono">{{.GetDnsName}}</td>
+        <td class="text-nowrap">{{date .GetUntil}} <span class="text-secondary">({{expiresIn .GetUntil}})</span></td>
+        <td>{{.GetFailures}}</td>
+        <td class="text-break">{{.GetReason}}</td>
+        {{if $.Admin}}<td class="text-end"><form method="post" action="/insights/pauses/{{.GetDnsName}}/clear" data-confirm="Order {{.GetDnsName}} at the next request? Each failed order uses a rate limit of the CA."><button class="btn btn-sm btn-outline-primary">Try now</button></form></td>{{end}}
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+</div>
+{{end}}
+
 <h2 class="h6 text-secondary text-uppercase mb-2">Certificates that expire first</h2>
 <div class="panel mb-4">
 {{if .Data.GetCertificates}}
@@ -30,7 +52,7 @@
 
 <h2 class="h6 text-secondary text-uppercase mb-2">ACME rate limits</h2>
 <div class="panel p-3 mb-4">
-  <p class="text-secondary small">The CA does not tell how much of a limit is left. The server counts its own orders, so the numbers are an estimate. Orders of other ACME clients on the same account or domain are not in the count. The limits are those of Let's Encrypt production. Other CAs, and the staging environment, have other limits. A renewal that the CA suggests through ARI does not count for the CA.</p>
+  <p class="text-secondary small">The CA does not tell how much of a limit is left. The server counts its own orders, so the numbers are an estimate. Orders of other ACME clients on the same account or domain are not in the count. The server counts only the orders that the CA saw. The limits are those of Let's Encrypt production. Other CAs, and the staging environment, have other limits. A renewal that the CA suggests through ARI does not count for the CA.</p>
   {{range .Data.GetLimits}}
   <div class="mb-3">
     <div class="d-flex justify-content-between"><span>{{.GetName}}</span><span class="mono limit-{{limitLevel .}}">{{.GetUsed}} / {{.GetLimit}} in {{windowText .GetWindowSeconds}}</span></div>
@@ -51,7 +73,7 @@
         <td class="text-secondary text-nowrap">{{when .GetTime}}</td>
         <td class="mono">{{.GetDnsName}}</td>
         <td>{{if .GetRenewal}}renewal{{else}}new{{end}}</td>
-        <td class="text-break">{{.GetError}}</td>
+        <td class="text-break">{{.GetError}}{{if not .GetProblem}} <span class="text-secondary">(not counted by the CA)</span>{{end}}</td>
       </tr>
     {{end}}
     </tbody>

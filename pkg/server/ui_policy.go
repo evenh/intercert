@@ -21,6 +21,7 @@ func (u *ui) registerPolicy(page func(string, func(http.ResponseWriter, *http.Re
 	page("POST /policy/rules/{id}/{action}", u.ruleAction)
 	page("POST /policy/defaults", u.setDefaults)
 	page("GET /insights", u.insights)
+	page("POST /insights/pauses/{name}/clear", u.clearPause)
 	page("GET /keys", u.keys)
 	page("POST /keys", u.createKey)
 	page("POST /keys/{name}/delete", u.deleteKey)
@@ -242,4 +243,16 @@ func expiresIn(unix int64) string {
 		return fmt.Sprintf("in %d hours", int(left.Hours()))
 	}
 	return fmt.Sprintf("in %d days", int(left.Hours()/24)) //nolint:mnd // Hours in a day.
+}
+
+// clearPause removes the pause of a DNS name.
+func (u *ui) clearPause(w http.ResponseWriter, r *http.Request, p principal) {
+	name := r.PathValue("name")
+	_, err := u.admin.ClearAcmePause(r.Context(), &api.ClearAcmePauseRequest{DnsName: name})
+	u.logWeb(r, p, "clear_acme_pause", err, "dns_name", name)
+	if err != nil {
+		u.fail(w, r, p, err)
+		return
+	}
+	http.Redirect(w, r, "/insights", http.StatusSeeOther)
 }
