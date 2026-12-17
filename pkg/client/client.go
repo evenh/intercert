@@ -111,7 +111,7 @@ func dial(config *config.ClientConfig, id *machineIdentity, userAgent string, lo
 		}
 	}
 	addr := config.DialAddr()
-	conn, err := grpc.NewClient(addr,
+	conn, err := grpc.NewClient(config.DialTarget(),
 		grpc.WithConnectParams(grpc.ConnectParams{Backoff: backoff.DefaultConfig}),
 		grpc.WithKeepaliveParams(keepalive.ClientParameters{
 			Time:    identity.KeepaliveInterval,

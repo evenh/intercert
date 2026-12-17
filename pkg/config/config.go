@@ -161,6 +161,13 @@ func (c *ClientConfig) DialAddr() string {
 	return net.JoinHostPort(c.Hostname, strconv.Itoa(c.Port))
 }
 
+// DialTarget returns the gRPC target of the server. The passthrough scheme gives the host name
+// to the dialer of Go and not to the DNS resolver of gRPC. The dialer tries IPv6 and IPv4 at
+// the same time, so an address that does not answer does not stop the connection.
+func (c *ClientConfig) DialTarget() string {
+	return "passthrough:///" + c.DialAddr()
+}
+
 // IdentityDir returns the directory with the identity of the machine: key.pem and cert.pem.
 func (c *ClientConfig) IdentityDir() string {
 	return filepath.Join(c.Storage, "identity")

@@ -276,7 +276,8 @@ func withAdmin(cmd *cobra.Command, run func(context.Context, api.AdminServiceCli
 			return err
 		}
 	}
-	conn, err := grpc.NewClient(addr, grpc.WithTransportCredentials(credentials.NewTLS(tlsConfig)), grpc.WithUserAgent(UserAgent()+";"))
+	// The passthrough scheme makes the dialer of Go try IPv6 and IPv4 at the same time.
+	conn, err := grpc.NewClient("passthrough:///"+addr, grpc.WithTransportCredentials(credentials.NewTLS(tlsConfig)), grpc.WithUserAgent(UserAgent()+";"))
 	if err != nil {
 		return fmt.Errorf("configure the connection to %s: %w", addr, err)
 	}

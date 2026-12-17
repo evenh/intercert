@@ -16,3 +16,12 @@ func TestNames(t *testing.T) {
 		t.Errorf("Names() = %v, want %v", got, want)
 	}
 }
+
+// TestDialTarget makes sure that the target has the passthrough scheme and the address.
+func TestDialTarget(t *testing.T) {
+	t.Parallel()
+	c := ClientConfig{Hostname: "intercert.example.com", Port: 443}
+	if got, want := c.DialTarget(), "passthrough:///intercert.example.com:443"; got != want {
+		t.Errorf("DialTarget() = %q, want %q", got, want)
+	}
+}
