@@ -1,0 +1,63 @@
+{{define "content"}}
+<h1 class="h4 mb-3">Insights</h1>
+
+<div class="row g-3 mb-4">
+  <div class="col-6 col-md-3"><div class="panel p-3"><div class="text-secondary small">Names under management</div><div class="h3 mb-0">{{.Data.GetNames}}</div></div></div>
+  <div class="col-6 col-md-3"><div class="panel p-3"><div class="text-secondary small">Expire in 30 days</div><div class="h3 mb-0{{if .Data.GetExpiringMonth}} text-warning{{end}}">{{.Data.GetExpiringMonth}}</div></div></div>
+  <div class="col-6 col-md-3"><div class="panel p-3"><div class="text-secondary small">Expire in 7 days</div><div class="h3 mb-0{{if .Data.GetExpiringWeek}} text-danger{{end}}">{{.Data.GetExpiringWeek}}</div></div></div>
+  <div class="col-6 col-md-3"><div class="panel p-3"><div class="text-secondary small">Expired, or no certificate yet</div><div class="h3 mb-0{{if .Data.GetExpired}} text-danger{{end}}">{{.Data.GetExpired}} <span class="text-secondary fs-6">/ {{.Data.GetWithoutCertificate}}</span></div></div></div>
+</div>
+
+<h2 class="h6 text-secondary text-uppercase mb-2">Certificates that expire first</h2>
+<div class="panel mb-4">
+{{if .Data.GetCertificates}}
+  <table class="table align-middle">
+    <thead><tr><th>DNS name</th><th>Expires</th><th>Machines</th></tr></thead>
+    <tbody>
+    {{range .Data.GetCertificates}}
+      <tr>
+        <td class="mono">{{.GetDnsName}}</td>
+        <td>{{date .GetNotAfter}} <span class="text-secondary">({{expiresIn .GetNotAfter}})</span></td>
+        <td>{{.GetMachines}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+{{else}}
+  <p class="empty mb-0">No certificates yet. A certificate shows here after a machine with an allowed name gets it.</p>
+{{end}}
+</div>
+
+<h2 class="h6 text-secondary text-uppercase mb-2">ACME rate limits</h2>
+<div class="panel p-3 mb-4">
+  <p class="text-secondary small">The CA does not tell how much of a limit is left. The server counts its own orders, so the numbers are an estimate. Orders of other ACME clients on the same account or domain are not in the count. The limits are those of Let's Encrypt production. Other CAs, and the staging environment, have other limits. A renewal that the CA suggests through ARI does not count for the CA.</p>
+  {{range .Data.GetLimits}}
+  <div class="mb-3">
+    <div class="d-flex justify-content-between"><span>{{.GetName}}</span><span class="mono limit-{{limitLevel .}}">{{.GetUsed}} / {{.GetLimit}} in {{windowText .GetWindowSeconds}}</span></div>
+    <progress class="limit limit-{{limitLevel .}}" value="{{.GetUsed}}" max="{{.GetLimit}}" aria-label="{{.GetName}}"></progress>
+    {{if .GetDetail}}<div class="text-secondary small">{{.GetDetail}}</div>{{end}}
+  </div>
+  {{end}}
+</div>
+
+<h2 class="h6 text-secondary text-uppercase mb-2">Failed orders in the last 7 days</h2>
+<div class="panel">
+{{if .Data.GetFailures}}
+  <table class="table align-middle">
+    <thead><tr><th>Time</th><th>DNS name</th><th>Kind</th><th>Error</th></tr></thead>
+    <tbody>
+    {{range .Data.GetFailures}}
+      <tr>
+        <td class="text-secondary text-nowrap">{{when .GetTime}}</td>
+        <td class="mono">{{.GetDnsName}}</td>
+        <td>{{if .GetRenewal}}renewal{{else}}new{{end}}</td>
+        <td class="text-break">{{.GetError}}</td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+{{else}}
+  <p class="empty mb-0">No failed orders.</p>
+{{end}}
+</div>
+{{end}}

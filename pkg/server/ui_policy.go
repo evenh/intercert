@@ -1,6 +1,7 @@
 package server
 
 import (
+	"fmt"
 	"net/http"
 	"strconv"
 	"strings"
@@ -19,6 +20,7 @@ func (u *ui) registerPolicy(page func(string, func(http.ResponseWriter, *http.Re
 	page("POST /policy/rules/{id}", u.saveRule)
 	page("POST /policy/rules/{id}/{action}", u.ruleAction)
 	page("POST /policy/defaults", u.setDefaults)
+	page("GET /insights", u.insights)
 	page("GET /keys", u.keys)
 	page("POST /keys", u.createKey)
 	page("POST /keys/{name}/delete", u.deleteKey)
@@ -194,4 +196,50 @@ func actionFromText(s string) api.PolicyAction {
 // actionText returns the action as the lowercase word of the form fields.
 func actionText(a api.PolicyAction) string {
 	return strings.ToLower(strings.TrimPrefix(a.String(), "POLICY_ACTION_"))
+}
+
+// insights shows the certificates under management and the use of the ACME rate limits.
+func (u *ui) insights(w http.ResponseWriter, r *http.Request, p principal) {
+	res, err := u.admin.GetInsights(r.Context(), &api.GetInsightsRequest{})
+	if err != nil {
+		u.fail(w, r, p, err)
+		return
+	}
+	u.render(w, r, http.StatusOK, "insights", u.page(p, "Insights", "insights", res))
+}
+
+// limitLevel tells how close an ACME limit is: "ok", "warn" at 70 percent, or "danger" at the limit.
+func limitLevel(l *api.AcmeLimit) string {
+	switch {
+	case l.GetUsed() >= l.GetLimit():
+		return "danger"
+	case l.GetUsed()*10 >= l.GetLimit()*7: // 70 percent.
+		return "warn"
+	}
+	return "ok"
+}
+
+// windowText returns the length of a time window in hours or days.
+func windowText(seconds int64) string {
+	const day = 24 * time.Hour
+	d := time.Duration(seconds) * time.Second
+	if d >= day {
+		return fmt.Sprintf("%d days", d/day)
+	}
+	if d == time.Hour {
+		return "1 hour"
+	}
+	return fmt.Sprintf("%d hours", d/time.Hour)
+}
+
+// expiresIn returns the time until the Unix time as text, for example "in 12 days" or "expired".
+func expiresIn(unix int64) string {
+	left := time.Until(time.Unix(unix, 0))
+	switch {
+	case left <= 0:
+		return "expired"
+	case left < 48*time.Hour:
+		return fmt.Sprintf("in %d hours", int(left.Hours()))
+	}
+	return fmt.Sprintf("in %d days", int(left.Hours()/24)) //nolint:mnd // Hours in a day.
 }

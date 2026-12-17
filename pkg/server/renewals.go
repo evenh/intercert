@@ -71,7 +71,7 @@ func (s *renewalSubscriptions) subscribe(machineID string, names []string) (<-ch
 // publish is the CertMagic OnEvent function. CertMagic calls it only on the replica that renewed
 // the certificate.
 func (s *renewalSubscriptions) publish(ctx context.Context, event string, data map[string]any) error {
-	if event != "cert_obtained" || data["renewal"] != true {
+	if event != eventObtained || data["renewal"] != true {
 		return nil
 	}
 	identifier, _ := data["identifier"].(string)

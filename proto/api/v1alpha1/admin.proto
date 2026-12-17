@@ -284,6 +284,51 @@ message SetPolicyDefaultsRequest {
 message SetPolicyDefaultsResponse {
 }
 
+message GetInsightsRequest {
+}
+
+message InsightCertificate {
+    string dns_name = 1;
+    // In Unix seconds.
+    int64 not_after = 2;
+    // The number of machines that an administrator allowed for the name.
+    int32 machines = 3;
+}
+
+// A rate limit of the CA and the use of it, counted from the orders of this server.
+message AcmeLimit {
+    string name = 1;
+    int32 used = 2;
+    int32 limit = 3;
+    // The length of the time window of the limit.
+    int64 window_seconds = 4;
+    // The domain or the name that has the largest count. Empty if there are no orders.
+    string detail = 5;
+}
+
+message AcmeFailure {
+    // In Unix seconds.
+    int64 time = 1;
+    string dns_name = 2;
+    bool renewal = 3;
+    string error = 4;
+}
+
+message GetInsightsResponse {
+    // The DNS names that an administrator allowed for at least one machine.
+    int32 names = 1;
+    int32 without_certificate = 2;
+    int32 expired = 3;
+    int32 expiring_week = 4;
+    // Includes the certificates that expire in 7 days.
+    int32 expiring_month = 5;
+    // The certificates that expire first.
+    repeated InsightCertificate certificates = 6;
+    repeated AcmeLimit limits = 7;
+    // The newest failed orders of the last 7 days.
+    repeated AcmeFailure failures = 8;
+}
+
 // AdminService manages machines and DNS names. Each call needs an OIDC access token in the
 // metadata "authorization: Bearer <token>". A client certificate does not authorize a call.
 // The viewer role can call the List and Get methods, CheckCertificate and WhoAmI. The admin
@@ -299,6 +344,7 @@ service AdminService {
     rpc ListAudit (ListAuditRequest) returns (ListAuditResponse) {}
     rpc CheckCertificate (CheckCertificateRequest) returns (CheckCertificateResponse) {}
     rpc RenewCertificate (RenewCertificateRequest) returns (RenewCertificateResponse) {}
+    rpc GetInsights (GetInsightsRequest) returns (GetInsightsResponse) {}
     rpc ListEnrollmentKeys (ListEnrollmentKeysRequest) returns (ListEnrollmentKeysResponse) {}
     rpc CreateEnrollmentKey (CreateEnrollmentKeyRequest) returns (CreateEnrollmentKeyResponse) {}
     rpc DeleteEnrollmentKey (DeleteEnrollmentKeyRequest) returns (DeleteEnrollmentKeyResponse) {}

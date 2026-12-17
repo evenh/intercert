@@ -178,6 +178,9 @@ func templateFuncs() template.FuncMap {
 		// join gives the values with a space between them, or with the separator in the second argument.
 		"join":       func(s []string, sep ...string) string { return strings.Join(s, cmp.Or(strings.Join(sep, ""), " ")) },
 		"actionText": actionText,
+		"limitLevel": limitLevel,
+		"windowText": windowText,
+		"expiresIn":  expiresIn,
 		"inc":        func(i int) int { return i + 1 },
 		"list":       func(v ...string) []string { return v },
 		"has":        slices.Contains[[]string],
@@ -238,7 +241,7 @@ func certState(s *api.CertificateStatus) string {
 // parsePages returns one template for each page, with the layout.
 func parsePages() (map[string]*template.Template, error) {
 	pages := map[string]*template.Template{}
-	for _, name := range []string{"machines", "machine", "audit", "check", "error", "policy", "keys", "key_created"} {
+	for _, name := range []string{"machines", "machine", "audit", "check", "error", "policy", "keys", "key_created", "insights"} {
 		t, err := template.New(name).Funcs(templateFuncs()).
 			ParseFS(webFiles, "web/templates/layout.html", "web/templates/"+name+".html")
 		if err != nil {

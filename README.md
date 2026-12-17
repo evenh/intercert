@@ -339,6 +339,16 @@ sc.exe start intercert
 
 On Linux, use a systemd unit. On macOS, use launchd.
 
+## Insights
+
+The Insights page of the web UI shows the number of DNS names under management, the number of
+certificates that expire in 7 and in 30 days, the certificates that expire first, and the failed
+orders of the last 7 days. It also shows the use of the rate limits of Let's Encrypt: new orders
+for the account, certificates for a registered domain, certificates for the same name, and
+failed orders for a name. The CA does not tell how much of a limit is left. The server counts its
+own orders in the database for 30 days, so the numbers are an estimate. Orders of other ACME
+clients on the same account or domain are not in the count.
+
 ## Policy
 
 The policy decides each enrollment and each DNS name. The server applies it at each certificate

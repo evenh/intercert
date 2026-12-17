@@ -143,6 +143,7 @@ func NewIssuerService(
 		Storage:    storage,
 		OnEvent: func(ctx context.Context, event string, data map[string]any) error {
 			acmeEvents.WithLabelValues(event).Inc()
+			recordACMEEvent(ctx, db, issuerLogger, event, data)
 			return renewals.publish(ctx, event, data)
 		},
 	})

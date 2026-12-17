@@ -184,3 +184,15 @@ tr.offline td {
 tr.offline td a.fw-medium {
   color: var(--bs-secondary-color);
 }
+
+/* The use of an ACME rate limit. */
+progress.limit { width: 100%; height: .5rem; appearance: none; border: 0; border-radius: .25rem; background: #e2e8f0; }
+progress.limit::-webkit-progress-bar { background: #e2e8f0; border-radius: .25rem; }
+progress.limit-ok::-webkit-progress-value { background: #16a34a; border-radius: .25rem; }
+progress.limit-warn::-webkit-progress-value { background: #d97706; border-radius: .25rem; }
+progress.limit-danger::-webkit-progress-value { background: #dc2626; border-radius: .25rem; }
+progress.limit-ok::-moz-progress-bar { background: #16a34a; }
+progress.limit-warn::-moz-progress-bar { background: #d97706; }
+progress.limit-danger::-moz-progress-bar { background: #dc2626; }
+span.limit-warn { color: #b45309; }
+span.limit-danger { color: #b91c1c; }
