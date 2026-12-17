@@ -70,7 +70,7 @@ func TestCheckOnMachine(t *testing.T) {
 			return cert, nil
 		}
 		return nil, fs.ErrNotExist
-	}, a.checks, logger)
+	}, a.checks, nil, logger)
 	viewer := withPrincipal(ctx, roleViewer)
 	res, err := admin.CheckCertificate(
 		viewer,

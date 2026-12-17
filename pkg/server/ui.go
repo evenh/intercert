@@ -576,6 +576,9 @@ func (u *ui) decide(w http.ResponseWriter, r *http.Request, p principal) {
 			break
 		}
 		_, err = u.admin.DecideNames(ctx, &api.DecideNamesRequest{MachineId: id, State: state, DnsNames: names})
+	case "renew":
+		names = []string{r.PostFormValue("dns_name")}
+		_, err = u.admin.RenewCertificate(ctx, &api.RenewCertificateRequest{DnsName: names[0]})
 	default:
 		http.NotFound(w, r)
 		return

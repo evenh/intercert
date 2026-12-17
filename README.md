@@ -460,6 +460,7 @@ intercert admin revoke <machine ID>                       # revoke the machine
 intercert admin audit                                     # the newest decisions
 intercert admin check web.example.com [port]              # the server checks the host
 intercert admin check web.example.com --machine <ID>      # the machine checks its check address
+intercert admin renew web.example.com                       # renew the certificate now
 ```
 
 A decision applies to all replicas in not more than 30 seconds. Each decision goes to the
@@ -488,6 +489,20 @@ server:
   address is only for the log. If the proxy is not Envoy, remove this header from the requests.
 - The UI needs no JavaScript. A Content-Security-Policy allows scripts and styles only from
   the server. The CSS is a pinned copy of Bootstrap 5.3.9 with a small theme.
+
+### Force a renewal
+
+**Renew now** on the page of a machine, and `intercert admin renew <DNS name>`, renew a
+certificate at once, also if it is not near its expiry. Use it after a change that makes the
+old certificate wrong, for example a lost key. The admin role is necessary.
+
+- The name must have a certificate in storage.
+- The server renews with the ACME CA and the DNS-01 challenge. This can take some minutes.
+- CertMagic sends the renewal event, so each machine that has the name gets the new certificate
+  through its renewal stream.
+- The ACME CA counts each renewal against its rate limits. A name can have one forced renewal
+  each hour on a replica.
+- The audit log has an entry for each try, also for a failed renewal.
 
 ### Certificate check
 

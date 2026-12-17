@@ -291,6 +291,12 @@ func (s *IssuerService) Ping(_ context.Context, _ *api.PingRequest) (*api.PingRe
 	return &api.PingResponse{}, nil
 }
 
+// renewCertificate renews the certificate of dnsName now. If the renewal works, CertMagic emits
+// the renewal event, and publish sends it to all replicas.
+func (s *IssuerService) renewCertificate(ctx context.Context, dnsName string) error {
+	return s.magic.RenewCertSync(ctx, dnsName, true)
+}
+
 // OnCertificateRenewal sends an event to the client each time the server renews one of the
 // requested certificates. The stream stays open until the client closes it.
 func (s *IssuerService) OnCertificateRenewal(

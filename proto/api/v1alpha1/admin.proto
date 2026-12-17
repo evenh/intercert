@@ -154,10 +154,20 @@ message CheckCertificateResponse {
     bool match = 5;
 }
 
+message RenewCertificateRequest {
+    // The DNS name of a certificate that intercert has in storage. A wildcard name is valid.
+    string dns_name = 1;
+}
+
+message RenewCertificateResponse {
+    // The new certificate.
+    CertificateInfo certificate = 1;
+}
+
 // AdminService manages machines and DNS names. Each call needs an OIDC access token in the
 // metadata "authorization: Bearer <token>". A client certificate does not authorize a call.
 // The viewer role can call the List and Get methods, CheckCertificate and WhoAmI. The admin
-// role can call all methods.
+// role can call all methods, also RenewCertificate.
 service AdminService {
     rpc WhoAmI (WhoAmIRequest) returns (WhoAmIResponse) {}
     rpc ListMachines (ListMachinesRequest) returns (ListMachinesResponse) {}
@@ -168,4 +178,5 @@ service AdminService {
     rpc DecideNames (DecideNamesRequest) returns (DecideNamesResponse) {}
     rpc ListAudit (ListAuditRequest) returns (ListAuditResponse) {}
     rpc CheckCertificate (CheckCertificateRequest) returns (CheckCertificateResponse) {}
+    rpc RenewCertificate (RenewCertificateRequest) returns (RenewCertificateResponse) {}
 }

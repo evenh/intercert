@@ -5,7 +5,10 @@ import (
 	"crypto/x509"
 	"database/sql"
 	"errors"
+	"io/fs"
 	"log/slog"
+	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -21,6 +24,12 @@ const (
 	maxAuditLimit     = 1000
 	// onlineWindow is the longest time since the last call that a machine is online.
 	onlineWindow = time.Minute
+	// minRenewInterval is the shortest time between two forced renewals of one name. The ACME CA
+	// limits the number of certificates for the same names, so a repeat can lock the name.
+	minRenewInterval = time.Hour
+	// renewTimeout is the longest time of a forced renewal. The DNS-01 challenge can wait for
+	// the DNS propagation.
+	renewTimeout = 10 * time.Minute
 )
 
 // AdminService is the gRPC service for administrators. The authenticator puts the principal of
@@ -34,19 +43,26 @@ type AdminService struct {
 	// fs.ErrNotExist.
 	certificate func(ctx context.Context, dnsName string) (*x509.Certificate, error)
 	checks      *machineChecks // Nil if the server cannot send check requests to machines.
-	logger      *slog.Logger
+	// renew renews the certificate of a DNS name now, also if it is not near its expiry. Nil if
+	// the server cannot renew.
+	renew  func(ctx context.Context, dnsName string) error
+	logger *slog.Logger
+
+	renewMu sync.Mutex
+	renewed map[string]time.Time // The time of the last forced renewal of each name.
 }
 
 // NewAdminService returns an AdminService on db. certificate returns the certificate that
 // intercert has now for a DNS name, or [fs.ErrNotExist]. checks sends check requests to the
-// machines.
+// machines. renew renews a certificate.
 func NewAdminService(
 	db *sql.DB,
 	certificate func(ctx context.Context, dnsName string) (*x509.Certificate, error),
 	checks *machineChecks,
+	renew func(ctx context.Context, dnsName string) error,
 	logger *slog.Logger,
 ) *AdminService {
-	return &AdminService{db: db, certificate: certificate, checks: checks, logger: logger}
+	return &AdminService{db: db, certificate: certificate, checks: checks, renew: renew, logger: logger}
 }
 
 // require returns the principal of the call if it has at least role r.
@@ -192,6 +208,72 @@ func (s *AdminService) ListAudit(ctx context.Context, req *api.ListAuditRequest)
 		})
 	}
 	return res, nil
+}
+
+// RenewCertificate renews the certificate of a name now. The name must have a certificate in
+// storage. CertMagic sends the renewal event, and the machines get the new certificate through
+// their renewal streams. One name can have one forced renewal each hour.
+// ponytail: the limit is in memory on each replica. A table in the database would make it one
+// limit for all replicas.
+func (s *AdminService) RenewCertificate(ctx context.Context, req *api.RenewCertificateRequest) (*api.RenewCertificateResponse, error) {
+	p, err := require(ctx, roleAdmin)
+	if err != nil {
+		return nil, err
+	}
+	name := strings.ToLower(strings.TrimSpace(req.GetDnsName()))
+	if !validDNSName(name) {
+		return nil, status.Errorf(codes.InvalidArgument, "%q is not a valid DNS name", req.GetDnsName())
+	}
+	if s.renew == nil || s.certificate == nil {
+		return nil, status.Error(codes.FailedPrecondition, "this server cannot renew certificates")
+	}
+	if _, err = s.certificate(ctx, name); errors.Is(err, fs.ErrNotExist) {
+		return nil, status.Errorf(codes.NotFound, "intercert has no certificate for %s", name)
+	} else if err != nil {
+		return nil, s.unavailable(ctx, err)
+	}
+	if wait := s.renewWait(name); wait > 0 {
+		return nil, status.Errorf(codes.ResourceExhausted,
+			"%s had a forced renewal not long ago. Try again in %s", name, wait.Round(time.Minute))
+	}
+	// The renewal must finish also if the caller leaves, so the ACME order does not stop half way.
+	renewCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), renewTimeout)
+	defer cancel()
+	s.logger.InfoContext(ctx, "forced renewal", "dns_name", name, "actor", p.actor())
+	action := "renew_certificate"
+	err = s.renew(renewCtx, name)
+	if err != nil {
+		action = "renew_certificate_failed"
+		s.logger.ErrorContext(ctx, "the forced renewal failed", "dns_name", name, "error", err)
+	} else {
+		s.renewMu.Lock()
+		if s.renewed == nil {
+			s.renewed = make(map[string]time.Time)
+		}
+		s.renewed[name] = time.Now()
+		s.renewMu.Unlock()
+	}
+	// The audit entry also records a failure, because the ACME CA counted the attempt.
+	if auditErr := store.RecordAdminAction(context.WithoutCancel(ctx), s.db, store.AdminAction{
+		Actor: p.actor(), Action: action, DNSNames: []string{name},
+	}); auditErr != nil {
+		s.logger.ErrorContext(ctx, "cannot write the audit entry", "dns_name", name, "error", auditErr)
+	}
+	if err != nil {
+		return nil, status.Errorf(codes.Unavailable, "cannot renew %s: %v", name, err)
+	}
+	cert, err := s.certificate(ctx, name)
+	if err != nil {
+		return nil, s.unavailable(ctx, err)
+	}
+	return &api.RenewCertificateResponse{Certificate: tlscheck.Info(cert)}, nil
+}
+
+// renewWait returns the time until name can have a forced renewal again. 0 means now.
+func (s *AdminService) renewWait(name string) time.Duration {
+	s.renewMu.Lock()
+	defer s.renewMu.Unlock()
+	return max(0, minRenewInterval-time.Since(s.renewed[name]))
 }
 
 func (s *AdminService) decideMachine(ctx context.Context, id string, state store.MachineState, action string) (*api.Machine, error) {

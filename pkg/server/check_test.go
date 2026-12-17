@@ -57,7 +57,7 @@ func TestCheckCertificate(t *testing.T) {
 			return c, nil
 		}
 		return nil, fs.ErrNotExist
-	}, nil, slog.New(slog.DiscardHandler))
+	}, nil, nil, slog.New(slog.DiscardHandler))
 	viewer := withPrincipal(t.Context(), roleViewer)
 
 	res, err := s.CheckCertificate(viewer, &api.CheckCertificateRequest{DnsName: name, Port: uint32(port)})

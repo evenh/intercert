@@ -2,7 +2,11 @@ package server
 
 import (
 	"context"
+	"crypto/x509"
+	"errors"
+	"io/fs"
 	"log/slog"
+	"math/big"
 	"slices"
 	"testing"
 	"time"
@@ -33,7 +37,7 @@ func TestAdminService(t *testing.T) {
 	if _, err := store.RequestName(ctx, db, "m1", "vault.example.com", 10); err != nil {
 		t.Fatal(err)
 	}
-	s := NewAdminService(db, nil, nil, slog.New(slog.DiscardHandler))
+	s := NewAdminService(db, nil, nil, nil, slog.New(slog.DiscardHandler))
 	viewer, admin := withPrincipal(ctx, roleViewer), withPrincipal(ctx, roleAdmin)
 	approve := &api.ApproveMachineRequest{MachineId: "m1"}
 
@@ -125,5 +129,75 @@ func TestMachineOnline(t *testing.T) {
 				t.Errorf("online = %t, want %t", got, tt.want)
 			}
 		})
+	}
+}
+
+// TestRenewCertificate makes sure that only an admin can renew, that the name needs a stored
+// certificate, that a name has one forced renewal each hour, and that the audit has each try.
+func TestRenewCertificate(t *testing.T) {
+	t.Parallel()
+	db := storetest.OpenDB(t)
+	ctx := t.Context()
+	var renewed []string
+	var renewErr error
+	certificate := func(_ context.Context, name string) (*x509.Certificate, error) {
+		if name == "web.example.com" || name == "bad.example.com" {
+			return &x509.Certificate{SerialNumber: big.NewInt(1)}, nil
+		}
+		return nil, fs.ErrNotExist
+	}
+	renew := func(_ context.Context, name string) error {
+		renewed = append(renewed, name)
+		return renewErr
+	}
+	s := NewAdminService(db, certificate, nil, renew, slog.New(slog.DiscardHandler))
+	call := func(c context.Context, name string) codes.Code {
+		_, err := s.RenewCertificate(c, &api.RenewCertificateRequest{DnsName: name})
+		return status.Code(err)
+	}
+	admin := withPrincipal(ctx, roleAdmin)
+	for _, tt := range []struct {
+		name string
+		ctx  context.Context //nolint:containedctx // The test table has one context for each case.
+		dns  string
+		want codes.Code
+	}{
+		{"viewer", withPrincipal(ctx, roleViewer), "web.example.com", codes.PermissionDenied},
+		{"invalid name", admin, "not a name", codes.InvalidArgument},
+		{"no certificate", admin, "other.example.com", codes.NotFound},
+		{"renewed", admin, "web.example.com", codes.OK},
+		{"again at once", admin, "web.example.com", codes.ResourceExhausted},
+	} {
+		if got := call(tt.ctx, tt.dns); got != tt.want {
+			t.Errorf("%s: code = %s, want %s", tt.name, got, tt.want)
+		}
+	}
+	if !slices.Equal(renewed, []string{"web.example.com"}) {
+		t.Errorf("renewed = %v, want only web.example.com", renewed)
+	}
+	// A failed renewal does not start the wait, and the audit has the failure.
+	renewErr = errors.New("the ACME CA refused")
+	if got := call(admin, "bad.example.com"); got != codes.Unavailable {
+		t.Errorf("failed renewal: code = %s, want Unavailable", got)
+	}
+	renewErr = nil
+	if got := call(admin, "bad.example.com"); got != codes.OK {
+		t.Errorf("renewal after a failure: code = %s, want OK", got)
+	}
+	actions, err := store.ListAdminActions(ctx, db, 10)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var got []string
+	for _, a := range actions {
+		got = append(got, a.Action+" "+a.DNSNames[0])
+	}
+	slices.Sort(got)
+	want := []string{
+		"renew_certificate bad.example.com", "renew_certificate web.example.com",
+		"renew_certificate_failed bad.example.com",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("audit = %v, want %v", got, want)
 	}
 }

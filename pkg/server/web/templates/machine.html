@@ -32,7 +32,7 @@
         <td class="mono">{{with .GetServed}}<span title="{{.GetSha256}}"{{if ne .GetSha256 $current}} class="text-danger"{{end}}>{{short .GetSerial}}</span>{{else}}<span class="text-secondary">none</span>{{end}}</td>
         <td class="mono">{{or .GetCheckAddress "none"}}{{with .GetCheckError}}<div class="small text-warning-emphasis text-break">{{.}}</div>{{end}}</td>
         <td class="text-secondary text-nowrap">{{when .GetReported}}</td>
-        <td class="text-end"><form method="post" action="/check" class="d-inline"><input type="hidden" name="dns_name" value="{{.GetDnsName}}"><input type="hidden" name="machine_id" value="{{$m.GetId}}"><button class="btn btn-sm btn-outline-secondary text-nowrap">Check now</button></form></td>
+        <td class="text-end"><form method="post" action="/check" class="d-inline"><input type="hidden" name="dns_name" value="{{.GetDnsName}}"><input type="hidden" name="machine_id" value="{{$m.GetId}}"><button class="btn btn-sm btn-outline-secondary text-nowrap">Check now</button></form>{{if $.Admin}} <form method="post" action="/machines/{{$m.GetId}}/renew" class="d-inline" data-confirm="Renew {{.GetDnsName}} now? The ACME CA counts each renewal against its rate limits. The renewal can take some minutes."><input type="hidden" name="dns_name" value="{{.GetDnsName}}"><button class="btn btn-sm btn-outline-primary text-nowrap">Renew now</button></form>{{end}}</td>
       </tr>
     {{end}}
     </tbody>

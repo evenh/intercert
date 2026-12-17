@@ -39,7 +39,7 @@ func init() {
 		"OAuth scopes. For Entra ID, add the scope of the API, for example api://<client ID>/admin")
 	bindPrefixedFlags(adminCmd, "admin", "server", "server-ca-file", "issuer", "client-id", "scopes")
 	checkCmd.Flags().String("machine", "", "ID of the machine that checks the address in its configuration. Without it, the server checks")
-	adminCmd.AddCommand(machinesCmd, approveCmd, denyCmd, revokeCmd, whoamiCmd, auditCmd, checkCmd)
+	adminCmd.AddCommand(machinesCmd, approveCmd, denyCmd, revokeCmd, whoamiCmd, auditCmd, checkCmd, renewCmd)
 }
 
 var adminCmd = &cobra.Command{
@@ -170,6 +170,28 @@ var auditCmd = &cobra.Command{
 					e.GetActor(), e.GetAction(), e.GetMachineId(), strings.Join(e.GetDnsNames(), " "))
 			}
 			return w.Flush()
+		})
+	},
+}
+
+var renewCmd = &cobra.Command{
+	Use:   "renew <DNS name>",
+	Short: "Renew a certificate now",
+	Long: `Renew the certificate of a DNS name now, also if it is not near its expiry.
+The name must have a certificate in the storage of the server. The machines get the new
+certificate through their renewal streams. The ACME CA counts each renewal against its rate
+limits, so a name can have one forced renewal each hour. The command needs the admin role.`,
+	Args: cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return withAdmin(cmd, func(ctx context.Context, c api.AdminServiceClient) error {
+			res, err := c.RenewCertificate(ctx, &api.RenewCertificateRequest{DnsName: args[0]})
+			if err != nil {
+				return err
+			}
+			cert := res.GetCertificate()
+			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Renewed %s. Serial %s, valid until %s.\n",
+				args[0], cert.GetSerial(), time.Unix(cert.GetNotAfter(), 0).Format(time.RFC3339))
+			return err
 		})
 	},
 }

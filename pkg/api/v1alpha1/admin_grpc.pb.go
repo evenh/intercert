@@ -28,6 +28,7 @@ const (
 	AdminService_DecideNames_FullMethodName      = "/api.v1alpha1.AdminService/DecideNames"
 	AdminService_ListAudit_FullMethodName        = "/api.v1alpha1.AdminService/ListAudit"
 	AdminService_CheckCertificate_FullMethodName = "/api.v1alpha1.AdminService/CheckCertificate"
+	AdminService_RenewCertificate_FullMethodName = "/api.v1alpha1.AdminService/RenewCertificate"
 )
 
 // AdminServiceClient is the client API for AdminService service.
@@ -37,7 +38,7 @@ const (
 // AdminService manages machines and DNS names. Each call needs an OIDC access token in the
 // metadata "authorization: Bearer <token>". A client certificate does not authorize a call.
 // The viewer role can call the List and Get methods, CheckCertificate and WhoAmI. The admin
-// role can call all methods.
+// role can call all methods, also RenewCertificate.
 type AdminServiceClient interface {
 	WhoAmI(ctx context.Context, in *WhoAmIRequest, opts ...grpc.CallOption) (*WhoAmIResponse, error)
 	ListMachines(ctx context.Context, in *ListMachinesRequest, opts ...grpc.CallOption) (*ListMachinesResponse, error)
@@ -48,6 +49,7 @@ type AdminServiceClient interface {
 	DecideNames(ctx context.Context, in *DecideNamesRequest, opts ...grpc.CallOption) (*DecideNamesResponse, error)
 	ListAudit(ctx context.Context, in *ListAuditRequest, opts ...grpc.CallOption) (*ListAuditResponse, error)
 	CheckCertificate(ctx context.Context, in *CheckCertificateRequest, opts ...grpc.CallOption) (*CheckCertificateResponse, error)
+	RenewCertificate(ctx context.Context, in *RenewCertificateRequest, opts ...grpc.CallOption) (*RenewCertificateResponse, error)
 }
 
 type adminServiceClient struct {
@@ -148,6 +150,16 @@ func (c *adminServiceClient) CheckCertificate(ctx context.Context, in *CheckCert
 	return out, nil
 }
 
+func (c *adminServiceClient) RenewCertificate(ctx context.Context, in *RenewCertificateRequest, opts ...grpc.CallOption) (*RenewCertificateResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(RenewCertificateResponse)
+	err := c.cc.Invoke(ctx, AdminService_RenewCertificate_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AdminServiceServer is the server API for AdminService service.
 // All implementations must embed UnimplementedAdminServiceServer
 // for forward compatibility.
@@ -155,7 +167,7 @@ func (c *adminServiceClient) CheckCertificate(ctx context.Context, in *CheckCert
 // AdminService manages machines and DNS names. Each call needs an OIDC access token in the
 // metadata "authorization: Bearer <token>". A client certificate does not authorize a call.
 // The viewer role can call the List and Get methods, CheckCertificate and WhoAmI. The admin
-// role can call all methods.
+// role can call all methods, also RenewCertificate.
 type AdminServiceServer interface {
 	WhoAmI(context.Context, *WhoAmIRequest) (*WhoAmIResponse, error)
 	ListMachines(context.Context, *ListMachinesRequest) (*ListMachinesResponse, error)
@@ -166,6 +178,7 @@ type AdminServiceServer interface {
 	DecideNames(context.Context, *DecideNamesRequest) (*DecideNamesResponse, error)
 	ListAudit(context.Context, *ListAuditRequest) (*ListAuditResponse, error)
 	CheckCertificate(context.Context, *CheckCertificateRequest) (*CheckCertificateResponse, error)
+	RenewCertificate(context.Context, *RenewCertificateRequest) (*RenewCertificateResponse, error)
 	mustEmbedUnimplementedAdminServiceServer()
 }
 
@@ -202,6 +215,9 @@ func (UnimplementedAdminServiceServer) ListAudit(context.Context, *ListAuditRequ
 }
 func (UnimplementedAdminServiceServer) CheckCertificate(context.Context, *CheckCertificateRequest) (*CheckCertificateResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method CheckCertificate not implemented")
+}
+func (UnimplementedAdminServiceServer) RenewCertificate(context.Context, *RenewCertificateRequest) (*RenewCertificateResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method RenewCertificate not implemented")
 }
 func (UnimplementedAdminServiceServer) mustEmbedUnimplementedAdminServiceServer() {}
 func (UnimplementedAdminServiceServer) testEmbeddedByValue()                      {}
@@ -386,6 +402,24 @@ func _AdminService_CheckCertificate_Handler(srv interface{}, ctx context.Context
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AdminService_RenewCertificate_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(RenewCertificateRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).RenewCertificate(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_RenewCertificate_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).RenewCertificate(ctx, req.(*RenewCertificateRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // AdminService_ServiceDesc is the grpc.ServiceDesc for AdminService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -428,6 +462,10 @@ var AdminService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "CheckCertificate",
 			Handler:    _AdminService_CheckCertificate_Handler,
+		},
+		{
+			MethodName: "RenewCertificate",
+			Handler:    _AdminService_RenewCertificate_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},
