@@ -46,11 +46,15 @@ func processCertRequest(ctx context.Context, job certReq, client api.Certificate
 	request := &api.IssueCertRequest{DnsName: job.DNSName}
 	delay := issueRetryDelay
 	for attempt := 1; attempt <= maxAttempts && ctx.Err() == nil; attempt++ {
+		// The server can need minutes for a DNS-01 challenge. The two messages show the progress.
+		log.InfoContext(ctx, "requesting the certificate from the server", "attempt", attempt)
+		start := time.Now()
 		attemptCtx, cancel := context.WithTimeout(ctx, issuanceTimeout)
 		response, err := client.IssueCert(attemptCtx, request)
 		cancel()
 		d.metrics.requests.WithLabelValues(status.Code(err).String()).Inc()
 		if err == nil {
+			log.InfoContext(ctx, "received the certificate from the server", "duration", time.Since(start).Round(time.Millisecond))
 			if deliverErr := d.deliver(ctx, job.DNSName, response); deliverErr != nil {
 				log.WarnContext(ctx, "cannot deliver the certificate", "error", deliverErr)
 			}
