@@ -205,6 +205,7 @@ func (s *AdminService) ListAudit(ctx context.Context, req *api.ListAuditRequest)
 	for _, a := range actions {
 		res.Entries = append(res.Entries, &api.AuditEntry{
 			Time: a.Time.Unix(), Actor: a.Actor, Action: a.Action, MachineId: a.MachineID, DnsNames: a.DNSNames,
+			Detail: a.Detail,
 		})
 	}
 	return res, nil
@@ -240,12 +241,15 @@ func (s *AdminService) RenewCertificate(ctx context.Context, req *api.RenewCerti
 	renewCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), renewTimeout)
 	defer cancel()
 	s.logger.InfoContext(ctx, "forced renewal", "dns_name", name, "actor", p.actor())
-	action := "renew_certificate"
+	action, detail := "renew_certificate", ""
 	err = s.renew(renewCtx, name)
 	if err != nil {
-		action = "renew_certificate_failed"
+		action, detail = "renew_certificate_failed", clip(err.Error())
 		s.logger.ErrorContext(ctx, "the forced renewal failed", "dns_name", name, "error", err)
 	} else {
+		if cert, certErr := s.certificate(ctx, name); certErr == nil {
+			detail = "new serial " + tlscheck.Info(cert).GetSerial()
+		}
 		s.renewMu.Lock()
 		if s.renewed == nil {
 			s.renewed = make(map[string]time.Time)
@@ -255,7 +259,7 @@ func (s *AdminService) RenewCertificate(ctx context.Context, req *api.RenewCerti
 	}
 	// The audit entry also records a failure, because the ACME CA counted the attempt.
 	if auditErr := store.RecordAdminAction(context.WithoutCancel(ctx), s.db, store.AdminAction{
-		Actor: p.actor(), Action: action, DNSNames: []string{name},
+		Actor: p.actor(), Action: action, DNSNames: []string{name}, Detail: detail,
 	}); auditErr != nil {
 		s.logger.ErrorContext(ctx, "cannot write the audit entry", "dns_name", name, "error", auditErr)
 	}

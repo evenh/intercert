@@ -75,6 +75,60 @@ func (NameState) EnumDescriptor() ([]byte, []int) {
 	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{0}
 }
 
+// The action of a policy rule or a default.
+type PolicyAction int32
+
+const (
+	PolicyAction_POLICY_ACTION_UNSPECIFIED PolicyAction = 0
+	PolicyAction_POLICY_ACTION_ALLOW       PolicyAction = 1
+	// An administrator must decide.
+	PolicyAction_POLICY_ACTION_MANUAL PolicyAction = 2
+	PolicyAction_POLICY_ACTION_DENY   PolicyAction = 3
+)
+
+// Enum value maps for PolicyAction.
+var (
+	PolicyAction_name = map[int32]string{
+		0: "POLICY_ACTION_UNSPECIFIED",
+		1: "POLICY_ACTION_ALLOW",
+		2: "POLICY_ACTION_MANUAL",
+		3: "POLICY_ACTION_DENY",
+	}
+	PolicyAction_value = map[string]int32{
+		"POLICY_ACTION_UNSPECIFIED": 0,
+		"POLICY_ACTION_ALLOW":       1,
+		"POLICY_ACTION_MANUAL":      2,
+		"POLICY_ACTION_DENY":        3,
+	}
+)
+
+func (x PolicyAction) Enum() *PolicyAction {
+	p := new(PolicyAction)
+	*p = x
+	return p
+}
+
+func (x PolicyAction) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (PolicyAction) Descriptor() protoreflect.EnumDescriptor {
+	return file_api_v1alpha1_admin_proto_enumTypes[1].Descriptor()
+}
+
+func (PolicyAction) Type() protoreflect.EnumType {
+	return &file_api_v1alpha1_admin_proto_enumTypes[1]
+}
+
+func (x PolicyAction) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use PolicyAction.Descriptor instead.
+func (PolicyAction) EnumDescriptor() ([]byte, []int) {
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{1}
+}
+
 // A DNS name of a machine that has a state in the database.
 type MachineName struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
@@ -848,9 +902,11 @@ type AuditEntry struct {
 	// The subject and the name of the administrator, from the token.
 	Actor string `protobuf:"bytes,2,opt,name=actor,proto3" json:"actor,omitempty"`
 	// For example "approve_machine" or "allow_names".
-	Action        string   `protobuf:"bytes,3,opt,name=action,proto3" json:"action,omitempty"`
-	MachineId     string   `protobuf:"bytes,4,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
-	DnsNames      []string `protobuf:"bytes,5,rep,name=dns_names,json=dnsNames,proto3" json:"dns_names,omitempty"`
+	Action    string   `protobuf:"bytes,3,opt,name=action,proto3" json:"action,omitempty"`
+	MachineId string   `protobuf:"bytes,4,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
+	DnsNames  []string `protobuf:"bytes,5,rep,name=dns_names,json=dnsNames,proto3" json:"dns_names,omitempty"`
+	// What the action changed, for an action that has no machine and no DNS name.
+	Detail        string `protobuf:"bytes,6,opt,name=detail,proto3" json:"detail,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -918,6 +974,13 @@ func (x *AuditEntry) GetDnsNames() []string {
 		return x.DnsNames
 	}
 	return nil
+}
+
+func (x *AuditEntry) GetDetail() string {
+	if x != nil {
+		return x.Detail
+	}
+	return ""
 }
 
 type ListAuditResponse struct {
@@ -1300,6 +1363,978 @@ func (x *RenewCertificateResponse) GetCertificate() *CertificateInfo {
 	return nil
 }
 
+// An enrollment key. The server keeps only its hash.
+type EnrollmentKey struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Name  string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// In Unix seconds. 0 if the key does not expire.
+	Expires int64 `protobuf:"varint,2,opt,name=expires,proto3" json:"expires,omitempty"`
+	// In Unix seconds.
+	Created int64 `protobuf:"varint,3,opt,name=created,proto3" json:"created,omitempty"`
+	// The subject and the name of the administrator. "configuration" for the initial policy.
+	CreatedBy     string `protobuf:"bytes,4,opt,name=created_by,json=createdBy,proto3" json:"created_by,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *EnrollmentKey) Reset() {
+	*x = EnrollmentKey{}
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[23]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *EnrollmentKey) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*EnrollmentKey) ProtoMessage() {}
+
+func (x *EnrollmentKey) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[23]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use EnrollmentKey.ProtoReflect.Descriptor instead.
+func (*EnrollmentKey) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{23}
+}
+
+func (x *EnrollmentKey) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *EnrollmentKey) GetExpires() int64 {
+	if x != nil {
+		return x.Expires
+	}
+	return 0
+}
+
+func (x *EnrollmentKey) GetCreated() int64 {
+	if x != nil {
+		return x.Created
+	}
+	return 0
+}
+
+func (x *EnrollmentKey) GetCreatedBy() string {
+	if x != nil {
+		return x.CreatedBy
+	}
+	return ""
+}
+
+type ListEnrollmentKeysRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListEnrollmentKeysRequest) Reset() {
+	*x = ListEnrollmentKeysRequest{}
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[24]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListEnrollmentKeysRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListEnrollmentKeysRequest) ProtoMessage() {}
+
+func (x *ListEnrollmentKeysRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[24]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListEnrollmentKeysRequest.ProtoReflect.Descriptor instead.
+func (*ListEnrollmentKeysRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{24}
+}
+
+type ListEnrollmentKeysResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The keys, the oldest first.
+	Keys          []*EnrollmentKey `protobuf:"bytes,1,rep,name=keys,proto3" json:"keys,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *ListEnrollmentKeysResponse) Reset() {
+	*x = ListEnrollmentKeysResponse{}
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[25]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *ListEnrollmentKeysResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*ListEnrollmentKeysResponse) ProtoMessage() {}
+
+func (x *ListEnrollmentKeysResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[25]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use ListEnrollmentKeysResponse.ProtoReflect.Descriptor instead.
+func (*ListEnrollmentKeysResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{25}
+}
+
+func (x *ListEnrollmentKeysResponse) GetKeys() []*EnrollmentKey {
+	if x != nil {
+		return x.Keys
+	}
+	return nil
+}
+
+type CreateEnrollmentKeyRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// 1 to 64 lowercase letters, digits, '.', '-' or '_'.
+	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	// In Unix seconds. 0 for a key that does not expire. A time in the past is not valid.
+	Expires       int64 `protobuf:"varint,2,opt,name=expires,proto3" json:"expires,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateEnrollmentKeyRequest) Reset() {
+	*x = CreateEnrollmentKeyRequest{}
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[26]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateEnrollmentKeyRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateEnrollmentKeyRequest) ProtoMessage() {}
+
+func (x *CreateEnrollmentKeyRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[26]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateEnrollmentKeyRequest.ProtoReflect.Descriptor instead.
+func (*CreateEnrollmentKeyRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{26}
+}
+
+func (x *CreateEnrollmentKeyRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+func (x *CreateEnrollmentKeyRequest) GetExpires() int64 {
+	if x != nil {
+		return x.Expires
+	}
+	return 0
+}
+
+type CreateEnrollmentKeyResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Key   *EnrollmentKey         `protobuf:"bytes,1,opt,name=key,proto3" json:"key,omitempty"`
+	// The key. This is the only time that the server gives it. Give it to the machines.
+	Secret        string `protobuf:"bytes,2,opt,name=secret,proto3" json:"secret,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreateEnrollmentKeyResponse) Reset() {
+	*x = CreateEnrollmentKeyResponse{}
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[27]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreateEnrollmentKeyResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreateEnrollmentKeyResponse) ProtoMessage() {}
+
+func (x *CreateEnrollmentKeyResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[27]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreateEnrollmentKeyResponse.ProtoReflect.Descriptor instead.
+func (*CreateEnrollmentKeyResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{27}
+}
+
+func (x *CreateEnrollmentKeyResponse) GetKey() *EnrollmentKey {
+	if x != nil {
+		return x.Key
+	}
+	return nil
+}
+
+func (x *CreateEnrollmentKeyResponse) GetSecret() string {
+	if x != nil {
+		return x.Secret
+	}
+	return ""
+}
+
+type DeleteEnrollmentKeyRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Name          string                 `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteEnrollmentKeyRequest) Reset() {
+	*x = DeleteEnrollmentKeyRequest{}
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[28]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteEnrollmentKeyRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteEnrollmentKeyRequest) ProtoMessage() {}
+
+func (x *DeleteEnrollmentKeyRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[28]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteEnrollmentKeyRequest.ProtoReflect.Descriptor instead.
+func (*DeleteEnrollmentKeyRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{28}
+}
+
+func (x *DeleteEnrollmentKeyRequest) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+type DeleteEnrollmentKeyResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeleteEnrollmentKeyResponse) Reset() {
+	*x = DeleteEnrollmentKeyResponse{}
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[29]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeleteEnrollmentKeyResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeleteEnrollmentKeyResponse) ProtoMessage() {}
+
+func (x *DeleteEnrollmentKeyResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[29]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeleteEnrollmentKeyResponse.ProtoReflect.Descriptor instead.
+func (*DeleteEnrollmentKeyResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{29}
+}
+
+// A policy rule. Each match field is optional. A rule matches if each field that is set matches,
+// and a field matches if one of its values matches.
+type PolicyRule struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// Set by the server.
+	Id int64 `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	// Patterns on the DNS name, label by label. "**" as the first label matches one or more labels.
+	Names []string `protobuf:"bytes,2,rep,name=names,proto3" json:"names,omitempty"`
+	// Globs on the host name that the machine sent.
+	Hostnames []string `protobuf:"bytes,3,rep,name=hostnames,proto3" json:"hostnames,omitempty"`
+	// Address ranges of the source address, for example "10.20.0.0/16".
+	Cidrs []string `protobuf:"bytes,4,rep,name=cidrs,proto3" json:"cidrs,omitempty"`
+	// Names of enrollment keys. Each key must exist.
+	Keys          []string     `protobuf:"bytes,5,rep,name=keys,proto3" json:"keys,omitempty"`
+	Action        PolicyAction `protobuf:"varint,6,opt,name=action,proto3,enum=api.v1alpha1.PolicyAction" json:"action,omitempty"`
+	Comment       string       `protobuf:"bytes,7,opt,name=comment,proto3" json:"comment,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *PolicyRule) Reset() {
+	*x = PolicyRule{}
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[30]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *PolicyRule) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*PolicyRule) ProtoMessage() {}
+
+func (x *PolicyRule) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[30]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use PolicyRule.ProtoReflect.Descriptor instead.
+func (*PolicyRule) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{30}
+}
+
+func (x *PolicyRule) GetId() int64 {
+	if x != nil {
+		return x.Id
+	}
+	return 0
+}
+
+func (x *PolicyRule) GetNames() []string {
+	if x != nil {
+		return x.Names
+	}
+	return nil
+}
+
+func (x *PolicyRule) GetHostnames() []string {
+	if x != nil {
+		return x.Hostnames
+	}
+	return nil
+}
+
+func (x *PolicyRule) GetCidrs() []string {
+	if x != nil {
+		return x.Cidrs
+	}
+	return nil
+}
+
+func (x *PolicyRule) GetKeys() []string {
+	if x != nil {
+		return x.Keys
+	}
+	return nil
+}
+
+func (x *PolicyRule) GetAction() PolicyAction {
+	if x != nil {
+		return x.Action
+	}
+	return PolicyAction_POLICY_ACTION_UNSPECIFIED
+}
+
+func (x *PolicyRule) GetComment() string {
+	if x != nil {
+		return x.Comment
+	}
+	return ""
+}
+
+type GetPolicyRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetPolicyRequest) Reset() {
+	*x = GetPolicyRequest{}
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetPolicyRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetPolicyRequest) ProtoMessage() {}
+
+func (x *GetPolicyRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetPolicyRequest.ProtoReflect.Descriptor instead.
+func (*GetPolicyRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{31}
+}
+
+type GetPolicyResponse struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The rules in the order of evaluation. The first rule that matches decides.
+	Rules []*PolicyRule `protobuf:"bytes,1,rep,name=rules,proto3" json:"rules,omitempty"`
+	// The actions when no rule matches.
+	DefaultWithKey    PolicyAction `protobuf:"varint,2,opt,name=default_with_key,json=defaultWithKey,proto3,enum=api.v1alpha1.PolicyAction" json:"default_with_key,omitempty"`
+	DefaultWithoutKey PolicyAction `protobuf:"varint,3,opt,name=default_without_key,json=defaultWithoutKey,proto3,enum=api.v1alpha1.PolicyAction" json:"default_without_key,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *GetPolicyResponse) Reset() {
+	*x = GetPolicyResponse{}
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetPolicyResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetPolicyResponse) ProtoMessage() {}
+
+func (x *GetPolicyResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetPolicyResponse.ProtoReflect.Descriptor instead.
+func (*GetPolicyResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{32}
+}
+
+func (x *GetPolicyResponse) GetRules() []*PolicyRule {
+	if x != nil {
+		return x.Rules
+	}
+	return nil
+}
+
+func (x *GetPolicyResponse) GetDefaultWithKey() PolicyAction {
+	if x != nil {
+		return x.DefaultWithKey
+	}
+	return PolicyAction_POLICY_ACTION_UNSPECIFIED
+}
+
+func (x *GetPolicyResponse) GetDefaultWithoutKey() PolicyAction {
+	if x != nil {
+		return x.DefaultWithoutKey
+	}
+	return PolicyAction_POLICY_ACTION_UNSPECIFIED
+}
+
+type CreatePolicyRuleRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The server ignores the ID and adds the rule at the end.
+	Rule          *PolicyRule `protobuf:"bytes,1,opt,name=rule,proto3" json:"rule,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreatePolicyRuleRequest) Reset() {
+	*x = CreatePolicyRuleRequest{}
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreatePolicyRuleRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreatePolicyRuleRequest) ProtoMessage() {}
+
+func (x *CreatePolicyRuleRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreatePolicyRuleRequest.ProtoReflect.Descriptor instead.
+func (*CreatePolicyRuleRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *CreatePolicyRuleRequest) GetRule() *PolicyRule {
+	if x != nil {
+		return x.Rule
+	}
+	return nil
+}
+
+type CreatePolicyRuleResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Rule          *PolicyRule            `protobuf:"bytes,1,opt,name=rule,proto3" json:"rule,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *CreatePolicyRuleResponse) Reset() {
+	*x = CreatePolicyRuleResponse{}
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *CreatePolicyRuleResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*CreatePolicyRuleResponse) ProtoMessage() {}
+
+func (x *CreatePolicyRuleResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use CreatePolicyRuleResponse.ProtoReflect.Descriptor instead.
+func (*CreatePolicyRuleResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *CreatePolicyRuleResponse) GetRule() *PolicyRule {
+	if x != nil {
+		return x.Rule
+	}
+	return nil
+}
+
+type UpdatePolicyRuleRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The rule with the ID of this message gets all the other fields.
+	Rule          *PolicyRule `protobuf:"bytes,1,opt,name=rule,proto3" json:"rule,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdatePolicyRuleRequest) Reset() {
+	*x = UpdatePolicyRuleRequest{}
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdatePolicyRuleRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdatePolicyRuleRequest) ProtoMessage() {}
+
+func (x *UpdatePolicyRuleRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdatePolicyRuleRequest.ProtoReflect.Descriptor instead.
+func (*UpdatePolicyRuleRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *UpdatePolicyRuleRequest) GetRule() *PolicyRule {
+	if x != nil {
+		return x.Rule
+	}
+	return nil
+}
+
+type UpdatePolicyRuleResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Rule          *PolicyRule            `protobuf:"bytes,1,opt,name=rule,proto3" json:"rule,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdatePolicyRuleResponse) Reset() {
+	*x = UpdatePolicyRuleResponse{}
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[36]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdatePolicyRuleResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdatePolicyRuleResponse) ProtoMessage() {}
+
+func (x *UpdatePolicyRuleResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[36]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdatePolicyRuleResponse.ProtoReflect.Descriptor instead.
+func (*UpdatePolicyRuleResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{36}
+}
+
+func (x *UpdatePolicyRuleResponse) GetRule() *PolicyRule {
+	if x != nil {
+		return x.Rule
+	}
+	return nil
+}
+
+type DeletePolicyRuleRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Id            int64                  `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeletePolicyRuleRequest) Reset() {
+	*x = DeletePolicyRuleRequest{}
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[37]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeletePolicyRuleRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeletePolicyRuleRequest) ProtoMessage() {}
+
+func (x *DeletePolicyRuleRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[37]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeletePolicyRuleRequest.ProtoReflect.Descriptor instead.
+func (*DeletePolicyRuleRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{37}
+}
+
+func (x *DeletePolicyRuleRequest) GetId() int64 {
+	if x != nil {
+		return x.Id
+	}
+	return 0
+}
+
+type DeletePolicyRuleResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *DeletePolicyRuleResponse) Reset() {
+	*x = DeletePolicyRuleResponse{}
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[38]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *DeletePolicyRuleResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*DeletePolicyRuleResponse) ProtoMessage() {}
+
+func (x *DeletePolicyRuleResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[38]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use DeletePolicyRuleResponse.ProtoReflect.Descriptor instead.
+func (*DeletePolicyRuleResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{38}
+}
+
+type MovePolicyRuleRequest struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	Id    int64                  `protobuf:"varint,1,opt,name=id,proto3" json:"id,omitempty"`
+	// True to evaluate the rule earlier, false for later.
+	Up            bool `protobuf:"varint,2,opt,name=up,proto3" json:"up,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MovePolicyRuleRequest) Reset() {
+	*x = MovePolicyRuleRequest{}
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[39]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MovePolicyRuleRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MovePolicyRuleRequest) ProtoMessage() {}
+
+func (x *MovePolicyRuleRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[39]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MovePolicyRuleRequest.ProtoReflect.Descriptor instead.
+func (*MovePolicyRuleRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{39}
+}
+
+func (x *MovePolicyRuleRequest) GetId() int64 {
+	if x != nil {
+		return x.Id
+	}
+	return 0
+}
+
+func (x *MovePolicyRuleRequest) GetUp() bool {
+	if x != nil {
+		return x.Up
+	}
+	return false
+}
+
+type MovePolicyRuleResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *MovePolicyRuleResponse) Reset() {
+	*x = MovePolicyRuleResponse{}
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[40]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *MovePolicyRuleResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*MovePolicyRuleResponse) ProtoMessage() {}
+
+func (x *MovePolicyRuleResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[40]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use MovePolicyRuleResponse.ProtoReflect.Descriptor instead.
+func (*MovePolicyRuleResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{40}
+}
+
+type SetPolicyDefaultsRequest struct {
+	state             protoimpl.MessageState `protogen:"open.v1"`
+	DefaultWithKey    PolicyAction           `protobuf:"varint,1,opt,name=default_with_key,json=defaultWithKey,proto3,enum=api.v1alpha1.PolicyAction" json:"default_with_key,omitempty"`
+	DefaultWithoutKey PolicyAction           `protobuf:"varint,2,opt,name=default_without_key,json=defaultWithoutKey,proto3,enum=api.v1alpha1.PolicyAction" json:"default_without_key,omitempty"`
+	unknownFields     protoimpl.UnknownFields
+	sizeCache         protoimpl.SizeCache
+}
+
+func (x *SetPolicyDefaultsRequest) Reset() {
+	*x = SetPolicyDefaultsRequest{}
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[41]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetPolicyDefaultsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetPolicyDefaultsRequest) ProtoMessage() {}
+
+func (x *SetPolicyDefaultsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[41]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetPolicyDefaultsRequest.ProtoReflect.Descriptor instead.
+func (*SetPolicyDefaultsRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{41}
+}
+
+func (x *SetPolicyDefaultsRequest) GetDefaultWithKey() PolicyAction {
+	if x != nil {
+		return x.DefaultWithKey
+	}
+	return PolicyAction_POLICY_ACTION_UNSPECIFIED
+}
+
+func (x *SetPolicyDefaultsRequest) GetDefaultWithoutKey() PolicyAction {
+	if x != nil {
+		return x.DefaultWithoutKey
+	}
+	return PolicyAction_POLICY_ACTION_UNSPECIFIED
+}
+
+type SetPolicyDefaultsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SetPolicyDefaultsResponse) Reset() {
+	*x = SetPolicyDefaultsResponse{}
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[42]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SetPolicyDefaultsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SetPolicyDefaultsResponse) ProtoMessage() {}
+
+func (x *SetPolicyDefaultsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[42]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SetPolicyDefaultsResponse.ProtoReflect.Descriptor instead.
+func (*SetPolicyDefaultsResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{42}
+}
+
 var File_api_v1alpha1_admin_proto protoreflect.FileDescriptor
 
 const file_api_v1alpha1_admin_proto_rawDesc = "" +
@@ -1351,7 +2386,7 @@ const file_api_v1alpha1_admin_proto_rawDesc = "" +
 	"\x13DecideNamesResponse\x12/\n" +
 	"\amachine\x18\x01 \x01(\v2\x15.api.v1alpha1.MachineR\amachine\"(\n" +
 	"\x10ListAuditRequest\x12\x14\n" +
-	"\x05limit\x18\x01 \x01(\x05R\x05limit\"\x8a\x01\n" +
+	"\x05limit\x18\x01 \x01(\x05R\x05limit\"\xa2\x01\n" +
 	"\n" +
 	"AuditEntry\x12\x12\n" +
 	"\x04time\x18\x01 \x01(\x03R\x04time\x12\x14\n" +
@@ -1359,7 +2394,8 @@ const file_api_v1alpha1_admin_proto_rawDesc = "" +
 	"\x06action\x18\x03 \x01(\tR\x06action\x12\x1d\n" +
 	"\n" +
 	"machine_id\x18\x04 \x01(\tR\tmachineId\x12\x1b\n" +
-	"\tdns_names\x18\x05 \x03(\tR\bdnsNames\"G\n" +
+	"\tdns_names\x18\x05 \x03(\tR\bdnsNames\x12\x16\n" +
+	"\x06detail\x18\x06 \x01(\tR\x06detail\"G\n" +
 	"\x11ListAuditResponse\x122\n" +
 	"\aentries\x18\x01 \x03(\v2\x18.api.v1alpha1.AuditEntryR\aentries\"\x0f\n" +
 	"\rWhoAmIRequest\"R\n" +
@@ -1381,12 +2417,68 @@ const file_api_v1alpha1_admin_proto_rawDesc = "" +
 	"\x17RenewCertificateRequest\x12\x19\n" +
 	"\bdns_name\x18\x01 \x01(\tR\adnsName\"[\n" +
 	"\x18RenewCertificateResponse\x12?\n" +
-	"\vcertificate\x18\x01 \x01(\v2\x1d.api.v1alpha1.CertificateInfoR\vcertificate*n\n" +
+	"\vcertificate\x18\x01 \x01(\v2\x1d.api.v1alpha1.CertificateInfoR\vcertificate\"v\n" +
+	"\rEnrollmentKey\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
+	"\aexpires\x18\x02 \x01(\x03R\aexpires\x12\x18\n" +
+	"\acreated\x18\x03 \x01(\x03R\acreated\x12\x1d\n" +
+	"\n" +
+	"created_by\x18\x04 \x01(\tR\tcreatedBy\"\x1b\n" +
+	"\x19ListEnrollmentKeysRequest\"M\n" +
+	"\x1aListEnrollmentKeysResponse\x12/\n" +
+	"\x04keys\x18\x01 \x03(\v2\x1b.api.v1alpha1.EnrollmentKeyR\x04keys\"J\n" +
+	"\x1aCreateEnrollmentKeyRequest\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
+	"\aexpires\x18\x02 \x01(\x03R\aexpires\"d\n" +
+	"\x1bCreateEnrollmentKeyResponse\x12-\n" +
+	"\x03key\x18\x01 \x01(\v2\x1b.api.v1alpha1.EnrollmentKeyR\x03key\x12\x16\n" +
+	"\x06secret\x18\x02 \x01(\tR\x06secret\"0\n" +
+	"\x1aDeleteEnrollmentKeyRequest\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\"\x1d\n" +
+	"\x1bDeleteEnrollmentKeyResponse\"\xc8\x01\n" +
+	"\n" +
+	"PolicyRule\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x14\n" +
+	"\x05names\x18\x02 \x03(\tR\x05names\x12\x1c\n" +
+	"\thostnames\x18\x03 \x03(\tR\thostnames\x12\x14\n" +
+	"\x05cidrs\x18\x04 \x03(\tR\x05cidrs\x12\x12\n" +
+	"\x04keys\x18\x05 \x03(\tR\x04keys\x122\n" +
+	"\x06action\x18\x06 \x01(\x0e2\x1a.api.v1alpha1.PolicyActionR\x06action\x12\x18\n" +
+	"\acomment\x18\a \x01(\tR\acomment\"\x12\n" +
+	"\x10GetPolicyRequest\"\xd5\x01\n" +
+	"\x11GetPolicyResponse\x12.\n" +
+	"\x05rules\x18\x01 \x03(\v2\x18.api.v1alpha1.PolicyRuleR\x05rules\x12D\n" +
+	"\x10default_with_key\x18\x02 \x01(\x0e2\x1a.api.v1alpha1.PolicyActionR\x0edefaultWithKey\x12J\n" +
+	"\x13default_without_key\x18\x03 \x01(\x0e2\x1a.api.v1alpha1.PolicyActionR\x11defaultWithoutKey\"G\n" +
+	"\x17CreatePolicyRuleRequest\x12,\n" +
+	"\x04rule\x18\x01 \x01(\v2\x18.api.v1alpha1.PolicyRuleR\x04rule\"H\n" +
+	"\x18CreatePolicyRuleResponse\x12,\n" +
+	"\x04rule\x18\x01 \x01(\v2\x18.api.v1alpha1.PolicyRuleR\x04rule\"G\n" +
+	"\x17UpdatePolicyRuleRequest\x12,\n" +
+	"\x04rule\x18\x01 \x01(\v2\x18.api.v1alpha1.PolicyRuleR\x04rule\"H\n" +
+	"\x18UpdatePolicyRuleResponse\x12,\n" +
+	"\x04rule\x18\x01 \x01(\v2\x18.api.v1alpha1.PolicyRuleR\x04rule\")\n" +
+	"\x17DeletePolicyRuleRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\x03R\x02id\"\x1a\n" +
+	"\x18DeletePolicyRuleResponse\"7\n" +
+	"\x15MovePolicyRuleRequest\x12\x0e\n" +
+	"\x02id\x18\x01 \x01(\x03R\x02id\x12\x0e\n" +
+	"\x02up\x18\x02 \x01(\bR\x02up\"\x18\n" +
+	"\x16MovePolicyRuleResponse\"\xac\x01\n" +
+	"\x18SetPolicyDefaultsRequest\x12D\n" +
+	"\x10default_with_key\x18\x01 \x01(\x0e2\x1a.api.v1alpha1.PolicyActionR\x0edefaultWithKey\x12J\n" +
+	"\x13default_without_key\x18\x02 \x01(\x0e2\x1a.api.v1alpha1.PolicyActionR\x11defaultWithoutKey\"\x1b\n" +
+	"\x19SetPolicyDefaultsResponse*n\n" +
 	"\tNameState\x12\x1a\n" +
 	"\x16NAME_STATE_UNSPECIFIED\x10\x00\x12\x16\n" +
 	"\x12NAME_STATE_PENDING\x10\x01\x12\x16\n" +
 	"\x12NAME_STATE_ALLOWED\x10\x02\x12\x15\n" +
-	"\x11NAME_STATE_DENIED\x10\x032\x82\a\n" +
+	"\x11NAME_STATE_DENIED\x10\x03*x\n" +
+	"\fPolicyAction\x12\x1d\n" +
+	"\x19POLICY_ACTION_UNSPECIFIED\x10\x00\x12\x17\n" +
+	"\x13POLICY_ACTION_ALLOW\x10\x01\x12\x18\n" +
+	"\x14POLICY_ACTION_MANUAL\x10\x02\x12\x16\n" +
+	"\x12POLICY_ACTION_DENY\x10\x032\x8f\x0e\n" +
 	"\fAdminService\x12E\n" +
 	"\x06WhoAmI\x12\x1b.api.v1alpha1.WhoAmIRequest\x1a\x1c.api.v1alpha1.WhoAmIResponse\"\x00\x12W\n" +
 	"\fListMachines\x12!.api.v1alpha1.ListMachinesRequest\x1a\".api.v1alpha1.ListMachinesResponse\"\x00\x12Q\n" +
@@ -1398,7 +2490,16 @@ const file_api_v1alpha1_admin_proto_rawDesc = "" +
 	"\vDecideNames\x12 .api.v1alpha1.DecideNamesRequest\x1a!.api.v1alpha1.DecideNamesResponse\"\x00\x12N\n" +
 	"\tListAudit\x12\x1e.api.v1alpha1.ListAuditRequest\x1a\x1f.api.v1alpha1.ListAuditResponse\"\x00\x12c\n" +
 	"\x10CheckCertificate\x12%.api.v1alpha1.CheckCertificateRequest\x1a&.api.v1alpha1.CheckCertificateResponse\"\x00\x12c\n" +
-	"\x10RenewCertificate\x12%.api.v1alpha1.RenewCertificateRequest\x1a&.api.v1alpha1.RenewCertificateResponse\"\x00B\xac\x01\n" +
+	"\x10RenewCertificate\x12%.api.v1alpha1.RenewCertificateRequest\x1a&.api.v1alpha1.RenewCertificateResponse\"\x00\x12i\n" +
+	"\x12ListEnrollmentKeys\x12'.api.v1alpha1.ListEnrollmentKeysRequest\x1a(.api.v1alpha1.ListEnrollmentKeysResponse\"\x00\x12l\n" +
+	"\x13CreateEnrollmentKey\x12(.api.v1alpha1.CreateEnrollmentKeyRequest\x1a).api.v1alpha1.CreateEnrollmentKeyResponse\"\x00\x12l\n" +
+	"\x13DeleteEnrollmentKey\x12(.api.v1alpha1.DeleteEnrollmentKeyRequest\x1a).api.v1alpha1.DeleteEnrollmentKeyResponse\"\x00\x12N\n" +
+	"\tGetPolicy\x12\x1e.api.v1alpha1.GetPolicyRequest\x1a\x1f.api.v1alpha1.GetPolicyResponse\"\x00\x12c\n" +
+	"\x10CreatePolicyRule\x12%.api.v1alpha1.CreatePolicyRuleRequest\x1a&.api.v1alpha1.CreatePolicyRuleResponse\"\x00\x12c\n" +
+	"\x10UpdatePolicyRule\x12%.api.v1alpha1.UpdatePolicyRuleRequest\x1a&.api.v1alpha1.UpdatePolicyRuleResponse\"\x00\x12c\n" +
+	"\x10DeletePolicyRule\x12%.api.v1alpha1.DeletePolicyRuleRequest\x1a&.api.v1alpha1.DeletePolicyRuleResponse\"\x00\x12]\n" +
+	"\x0eMovePolicyRule\x12#.api.v1alpha1.MovePolicyRuleRequest\x1a$.api.v1alpha1.MovePolicyRuleResponse\"\x00\x12f\n" +
+	"\x11SetPolicyDefaults\x12&.api.v1alpha1.SetPolicyDefaultsRequest\x1a'.api.v1alpha1.SetPolicyDefaultsResponse\"\x00B\xac\x01\n" +
 	"\x10com.api.v1alpha1B\n" +
 	"AdminProtoP\x01Z;github.com/evenh/intercert/pkg/api/api/v1alpha1;apiv1alpha1\xa2\x02\x03AXX\xaa\x02\fApi.V1alpha1\xca\x02\fApi\\V1alpha1\xe2\x02\x18Api\\V1alpha1\\GPBMetadata\xea\x02\rApi::V1alpha1b\x06proto3"
 
@@ -1414,78 +2515,129 @@ func file_api_v1alpha1_admin_proto_rawDescGZIP() []byte {
 	return file_api_v1alpha1_admin_proto_rawDescData
 }
 
-var file_api_v1alpha1_admin_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_api_v1alpha1_admin_proto_msgTypes = make([]protoimpl.MessageInfo, 23)
+var file_api_v1alpha1_admin_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_api_v1alpha1_admin_proto_msgTypes = make([]protoimpl.MessageInfo, 43)
 var file_api_v1alpha1_admin_proto_goTypes = []any{
-	(NameState)(0),                   // 0: api.v1alpha1.NameState
-	(*MachineName)(nil),              // 1: api.v1alpha1.MachineName
-	(*Machine)(nil),                  // 2: api.v1alpha1.Machine
-	(*ListMachinesRequest)(nil),      // 3: api.v1alpha1.ListMachinesRequest
-	(*ListMachinesResponse)(nil),     // 4: api.v1alpha1.ListMachinesResponse
-	(*GetMachineRequest)(nil),        // 5: api.v1alpha1.GetMachineRequest
-	(*GetMachineResponse)(nil),       // 6: api.v1alpha1.GetMachineResponse
-	(*ApproveMachineRequest)(nil),    // 7: api.v1alpha1.ApproveMachineRequest
-	(*ApproveMachineResponse)(nil),   // 8: api.v1alpha1.ApproveMachineResponse
-	(*DenyMachineRequest)(nil),       // 9: api.v1alpha1.DenyMachineRequest
-	(*DenyMachineResponse)(nil),      // 10: api.v1alpha1.DenyMachineResponse
-	(*RevokeMachineRequest)(nil),     // 11: api.v1alpha1.RevokeMachineRequest
-	(*RevokeMachineResponse)(nil),    // 12: api.v1alpha1.RevokeMachineResponse
-	(*DecideNamesRequest)(nil),       // 13: api.v1alpha1.DecideNamesRequest
-	(*DecideNamesResponse)(nil),      // 14: api.v1alpha1.DecideNamesResponse
-	(*ListAuditRequest)(nil),         // 15: api.v1alpha1.ListAuditRequest
-	(*AuditEntry)(nil),               // 16: api.v1alpha1.AuditEntry
-	(*ListAuditResponse)(nil),        // 17: api.v1alpha1.ListAuditResponse
-	(*WhoAmIRequest)(nil),            // 18: api.v1alpha1.WhoAmIRequest
-	(*WhoAmIResponse)(nil),           // 19: api.v1alpha1.WhoAmIResponse
-	(*CheckCertificateRequest)(nil),  // 20: api.v1alpha1.CheckCertificateRequest
-	(*CheckCertificateResponse)(nil), // 21: api.v1alpha1.CheckCertificateResponse
-	(*RenewCertificateRequest)(nil),  // 22: api.v1alpha1.RenewCertificateRequest
-	(*RenewCertificateResponse)(nil), // 23: api.v1alpha1.RenewCertificateResponse
-	(EnrollmentState)(0),             // 24: api.v1alpha1.EnrollmentState
-	(*CertificateStatus)(nil),        // 25: api.v1alpha1.CertificateStatus
-	(*CertificateInfo)(nil),          // 26: api.v1alpha1.CertificateInfo
+	(NameState)(0),                      // 0: api.v1alpha1.NameState
+	(PolicyAction)(0),                   // 1: api.v1alpha1.PolicyAction
+	(*MachineName)(nil),                 // 2: api.v1alpha1.MachineName
+	(*Machine)(nil),                     // 3: api.v1alpha1.Machine
+	(*ListMachinesRequest)(nil),         // 4: api.v1alpha1.ListMachinesRequest
+	(*ListMachinesResponse)(nil),        // 5: api.v1alpha1.ListMachinesResponse
+	(*GetMachineRequest)(nil),           // 6: api.v1alpha1.GetMachineRequest
+	(*GetMachineResponse)(nil),          // 7: api.v1alpha1.GetMachineResponse
+	(*ApproveMachineRequest)(nil),       // 8: api.v1alpha1.ApproveMachineRequest
+	(*ApproveMachineResponse)(nil),      // 9: api.v1alpha1.ApproveMachineResponse
+	(*DenyMachineRequest)(nil),          // 10: api.v1alpha1.DenyMachineRequest
+	(*DenyMachineResponse)(nil),         // 11: api.v1alpha1.DenyMachineResponse
+	(*RevokeMachineRequest)(nil),        // 12: api.v1alpha1.RevokeMachineRequest
+	(*RevokeMachineResponse)(nil),       // 13: api.v1alpha1.RevokeMachineResponse
+	(*DecideNamesRequest)(nil),          // 14: api.v1alpha1.DecideNamesRequest
+	(*DecideNamesResponse)(nil),         // 15: api.v1alpha1.DecideNamesResponse
+	(*ListAuditRequest)(nil),            // 16: api.v1alpha1.ListAuditRequest
+	(*AuditEntry)(nil),                  // 17: api.v1alpha1.AuditEntry
+	(*ListAuditResponse)(nil),           // 18: api.v1alpha1.ListAuditResponse
+	(*WhoAmIRequest)(nil),               // 19: api.v1alpha1.WhoAmIRequest
+	(*WhoAmIResponse)(nil),              // 20: api.v1alpha1.WhoAmIResponse
+	(*CheckCertificateRequest)(nil),     // 21: api.v1alpha1.CheckCertificateRequest
+	(*CheckCertificateResponse)(nil),    // 22: api.v1alpha1.CheckCertificateResponse
+	(*RenewCertificateRequest)(nil),     // 23: api.v1alpha1.RenewCertificateRequest
+	(*RenewCertificateResponse)(nil),    // 24: api.v1alpha1.RenewCertificateResponse
+	(*EnrollmentKey)(nil),               // 25: api.v1alpha1.EnrollmentKey
+	(*ListEnrollmentKeysRequest)(nil),   // 26: api.v1alpha1.ListEnrollmentKeysRequest
+	(*ListEnrollmentKeysResponse)(nil),  // 27: api.v1alpha1.ListEnrollmentKeysResponse
+	(*CreateEnrollmentKeyRequest)(nil),  // 28: api.v1alpha1.CreateEnrollmentKeyRequest
+	(*CreateEnrollmentKeyResponse)(nil), // 29: api.v1alpha1.CreateEnrollmentKeyResponse
+	(*DeleteEnrollmentKeyRequest)(nil),  // 30: api.v1alpha1.DeleteEnrollmentKeyRequest
+	(*DeleteEnrollmentKeyResponse)(nil), // 31: api.v1alpha1.DeleteEnrollmentKeyResponse
+	(*PolicyRule)(nil),                  // 32: api.v1alpha1.PolicyRule
+	(*GetPolicyRequest)(nil),            // 33: api.v1alpha1.GetPolicyRequest
+	(*GetPolicyResponse)(nil),           // 34: api.v1alpha1.GetPolicyResponse
+	(*CreatePolicyRuleRequest)(nil),     // 35: api.v1alpha1.CreatePolicyRuleRequest
+	(*CreatePolicyRuleResponse)(nil),    // 36: api.v1alpha1.CreatePolicyRuleResponse
+	(*UpdatePolicyRuleRequest)(nil),     // 37: api.v1alpha1.UpdatePolicyRuleRequest
+	(*UpdatePolicyRuleResponse)(nil),    // 38: api.v1alpha1.UpdatePolicyRuleResponse
+	(*DeletePolicyRuleRequest)(nil),     // 39: api.v1alpha1.DeletePolicyRuleRequest
+	(*DeletePolicyRuleResponse)(nil),    // 40: api.v1alpha1.DeletePolicyRuleResponse
+	(*MovePolicyRuleRequest)(nil),       // 41: api.v1alpha1.MovePolicyRuleRequest
+	(*MovePolicyRuleResponse)(nil),      // 42: api.v1alpha1.MovePolicyRuleResponse
+	(*SetPolicyDefaultsRequest)(nil),    // 43: api.v1alpha1.SetPolicyDefaultsRequest
+	(*SetPolicyDefaultsResponse)(nil),   // 44: api.v1alpha1.SetPolicyDefaultsResponse
+	(EnrollmentState)(0),                // 45: api.v1alpha1.EnrollmentState
+	(*CertificateStatus)(nil),           // 46: api.v1alpha1.CertificateStatus
+	(*CertificateInfo)(nil),             // 47: api.v1alpha1.CertificateInfo
 }
 var file_api_v1alpha1_admin_proto_depIdxs = []int32{
 	0,  // 0: api.v1alpha1.MachineName.state:type_name -> api.v1alpha1.NameState
-	24, // 1: api.v1alpha1.Machine.state:type_name -> api.v1alpha1.EnrollmentState
-	1,  // 2: api.v1alpha1.Machine.names:type_name -> api.v1alpha1.MachineName
-	25, // 3: api.v1alpha1.Machine.certificates:type_name -> api.v1alpha1.CertificateStatus
-	2,  // 4: api.v1alpha1.ListMachinesResponse.machines:type_name -> api.v1alpha1.Machine
-	2,  // 5: api.v1alpha1.GetMachineResponse.machine:type_name -> api.v1alpha1.Machine
-	2,  // 6: api.v1alpha1.ApproveMachineResponse.machine:type_name -> api.v1alpha1.Machine
-	2,  // 7: api.v1alpha1.DenyMachineResponse.machine:type_name -> api.v1alpha1.Machine
-	2,  // 8: api.v1alpha1.RevokeMachineResponse.machine:type_name -> api.v1alpha1.Machine
+	45, // 1: api.v1alpha1.Machine.state:type_name -> api.v1alpha1.EnrollmentState
+	2,  // 2: api.v1alpha1.Machine.names:type_name -> api.v1alpha1.MachineName
+	46, // 3: api.v1alpha1.Machine.certificates:type_name -> api.v1alpha1.CertificateStatus
+	3,  // 4: api.v1alpha1.ListMachinesResponse.machines:type_name -> api.v1alpha1.Machine
+	3,  // 5: api.v1alpha1.GetMachineResponse.machine:type_name -> api.v1alpha1.Machine
+	3,  // 6: api.v1alpha1.ApproveMachineResponse.machine:type_name -> api.v1alpha1.Machine
+	3,  // 7: api.v1alpha1.DenyMachineResponse.machine:type_name -> api.v1alpha1.Machine
+	3,  // 8: api.v1alpha1.RevokeMachineResponse.machine:type_name -> api.v1alpha1.Machine
 	0,  // 9: api.v1alpha1.DecideNamesRequest.state:type_name -> api.v1alpha1.NameState
-	2,  // 10: api.v1alpha1.DecideNamesResponse.machine:type_name -> api.v1alpha1.Machine
-	16, // 11: api.v1alpha1.ListAuditResponse.entries:type_name -> api.v1alpha1.AuditEntry
-	26, // 12: api.v1alpha1.CheckCertificateResponse.expected:type_name -> api.v1alpha1.CertificateInfo
-	26, // 13: api.v1alpha1.CheckCertificateResponse.presented:type_name -> api.v1alpha1.CertificateInfo
-	26, // 14: api.v1alpha1.RenewCertificateResponse.certificate:type_name -> api.v1alpha1.CertificateInfo
-	18, // 15: api.v1alpha1.AdminService.WhoAmI:input_type -> api.v1alpha1.WhoAmIRequest
-	3,  // 16: api.v1alpha1.AdminService.ListMachines:input_type -> api.v1alpha1.ListMachinesRequest
-	5,  // 17: api.v1alpha1.AdminService.GetMachine:input_type -> api.v1alpha1.GetMachineRequest
-	7,  // 18: api.v1alpha1.AdminService.ApproveMachine:input_type -> api.v1alpha1.ApproveMachineRequest
-	9,  // 19: api.v1alpha1.AdminService.DenyMachine:input_type -> api.v1alpha1.DenyMachineRequest
-	11, // 20: api.v1alpha1.AdminService.RevokeMachine:input_type -> api.v1alpha1.RevokeMachineRequest
-	13, // 21: api.v1alpha1.AdminService.DecideNames:input_type -> api.v1alpha1.DecideNamesRequest
-	15, // 22: api.v1alpha1.AdminService.ListAudit:input_type -> api.v1alpha1.ListAuditRequest
-	20, // 23: api.v1alpha1.AdminService.CheckCertificate:input_type -> api.v1alpha1.CheckCertificateRequest
-	22, // 24: api.v1alpha1.AdminService.RenewCertificate:input_type -> api.v1alpha1.RenewCertificateRequest
-	19, // 25: api.v1alpha1.AdminService.WhoAmI:output_type -> api.v1alpha1.WhoAmIResponse
-	4,  // 26: api.v1alpha1.AdminService.ListMachines:output_type -> api.v1alpha1.ListMachinesResponse
-	6,  // 27: api.v1alpha1.AdminService.GetMachine:output_type -> api.v1alpha1.GetMachineResponse
-	8,  // 28: api.v1alpha1.AdminService.ApproveMachine:output_type -> api.v1alpha1.ApproveMachineResponse
-	10, // 29: api.v1alpha1.AdminService.DenyMachine:output_type -> api.v1alpha1.DenyMachineResponse
-	12, // 30: api.v1alpha1.AdminService.RevokeMachine:output_type -> api.v1alpha1.RevokeMachineResponse
-	14, // 31: api.v1alpha1.AdminService.DecideNames:output_type -> api.v1alpha1.DecideNamesResponse
-	17, // 32: api.v1alpha1.AdminService.ListAudit:output_type -> api.v1alpha1.ListAuditResponse
-	21, // 33: api.v1alpha1.AdminService.CheckCertificate:output_type -> api.v1alpha1.CheckCertificateResponse
-	23, // 34: api.v1alpha1.AdminService.RenewCertificate:output_type -> api.v1alpha1.RenewCertificateResponse
-	25, // [25:35] is the sub-list for method output_type
-	15, // [15:25] is the sub-list for method input_type
-	15, // [15:15] is the sub-list for extension type_name
-	15, // [15:15] is the sub-list for extension extendee
-	0,  // [0:15] is the sub-list for field type_name
+	3,  // 10: api.v1alpha1.DecideNamesResponse.machine:type_name -> api.v1alpha1.Machine
+	17, // 11: api.v1alpha1.ListAuditResponse.entries:type_name -> api.v1alpha1.AuditEntry
+	47, // 12: api.v1alpha1.CheckCertificateResponse.expected:type_name -> api.v1alpha1.CertificateInfo
+	47, // 13: api.v1alpha1.CheckCertificateResponse.presented:type_name -> api.v1alpha1.CertificateInfo
+	47, // 14: api.v1alpha1.RenewCertificateResponse.certificate:type_name -> api.v1alpha1.CertificateInfo
+	25, // 15: api.v1alpha1.ListEnrollmentKeysResponse.keys:type_name -> api.v1alpha1.EnrollmentKey
+	25, // 16: api.v1alpha1.CreateEnrollmentKeyResponse.key:type_name -> api.v1alpha1.EnrollmentKey
+	1,  // 17: api.v1alpha1.PolicyRule.action:type_name -> api.v1alpha1.PolicyAction
+	32, // 18: api.v1alpha1.GetPolicyResponse.rules:type_name -> api.v1alpha1.PolicyRule
+	1,  // 19: api.v1alpha1.GetPolicyResponse.default_with_key:type_name -> api.v1alpha1.PolicyAction
+	1,  // 20: api.v1alpha1.GetPolicyResponse.default_without_key:type_name -> api.v1alpha1.PolicyAction
+	32, // 21: api.v1alpha1.CreatePolicyRuleRequest.rule:type_name -> api.v1alpha1.PolicyRule
+	32, // 22: api.v1alpha1.CreatePolicyRuleResponse.rule:type_name -> api.v1alpha1.PolicyRule
+	32, // 23: api.v1alpha1.UpdatePolicyRuleRequest.rule:type_name -> api.v1alpha1.PolicyRule
+	32, // 24: api.v1alpha1.UpdatePolicyRuleResponse.rule:type_name -> api.v1alpha1.PolicyRule
+	1,  // 25: api.v1alpha1.SetPolicyDefaultsRequest.default_with_key:type_name -> api.v1alpha1.PolicyAction
+	1,  // 26: api.v1alpha1.SetPolicyDefaultsRequest.default_without_key:type_name -> api.v1alpha1.PolicyAction
+	19, // 27: api.v1alpha1.AdminService.WhoAmI:input_type -> api.v1alpha1.WhoAmIRequest
+	4,  // 28: api.v1alpha1.AdminService.ListMachines:input_type -> api.v1alpha1.ListMachinesRequest
+	6,  // 29: api.v1alpha1.AdminService.GetMachine:input_type -> api.v1alpha1.GetMachineRequest
+	8,  // 30: api.v1alpha1.AdminService.ApproveMachine:input_type -> api.v1alpha1.ApproveMachineRequest
+	10, // 31: api.v1alpha1.AdminService.DenyMachine:input_type -> api.v1alpha1.DenyMachineRequest
+	12, // 32: api.v1alpha1.AdminService.RevokeMachine:input_type -> api.v1alpha1.RevokeMachineRequest
+	14, // 33: api.v1alpha1.AdminService.DecideNames:input_type -> api.v1alpha1.DecideNamesRequest
+	16, // 34: api.v1alpha1.AdminService.ListAudit:input_type -> api.v1alpha1.ListAuditRequest
+	21, // 35: api.v1alpha1.AdminService.CheckCertificate:input_type -> api.v1alpha1.CheckCertificateRequest
+	23, // 36: api.v1alpha1.AdminService.RenewCertificate:input_type -> api.v1alpha1.RenewCertificateRequest
+	26, // 37: api.v1alpha1.AdminService.ListEnrollmentKeys:input_type -> api.v1alpha1.ListEnrollmentKeysRequest
+	28, // 38: api.v1alpha1.AdminService.CreateEnrollmentKey:input_type -> api.v1alpha1.CreateEnrollmentKeyRequest
+	30, // 39: api.v1alpha1.AdminService.DeleteEnrollmentKey:input_type -> api.v1alpha1.DeleteEnrollmentKeyRequest
+	33, // 40: api.v1alpha1.AdminService.GetPolicy:input_type -> api.v1alpha1.GetPolicyRequest
+	35, // 41: api.v1alpha1.AdminService.CreatePolicyRule:input_type -> api.v1alpha1.CreatePolicyRuleRequest
+	37, // 42: api.v1alpha1.AdminService.UpdatePolicyRule:input_type -> api.v1alpha1.UpdatePolicyRuleRequest
+	39, // 43: api.v1alpha1.AdminService.DeletePolicyRule:input_type -> api.v1alpha1.DeletePolicyRuleRequest
+	41, // 44: api.v1alpha1.AdminService.MovePolicyRule:input_type -> api.v1alpha1.MovePolicyRuleRequest
+	43, // 45: api.v1alpha1.AdminService.SetPolicyDefaults:input_type -> api.v1alpha1.SetPolicyDefaultsRequest
+	20, // 46: api.v1alpha1.AdminService.WhoAmI:output_type -> api.v1alpha1.WhoAmIResponse
+	5,  // 47: api.v1alpha1.AdminService.ListMachines:output_type -> api.v1alpha1.ListMachinesResponse
+	7,  // 48: api.v1alpha1.AdminService.GetMachine:output_type -> api.v1alpha1.GetMachineResponse
+	9,  // 49: api.v1alpha1.AdminService.ApproveMachine:output_type -> api.v1alpha1.ApproveMachineResponse
+	11, // 50: api.v1alpha1.AdminService.DenyMachine:output_type -> api.v1alpha1.DenyMachineResponse
+	13, // 51: api.v1alpha1.AdminService.RevokeMachine:output_type -> api.v1alpha1.RevokeMachineResponse
+	15, // 52: api.v1alpha1.AdminService.DecideNames:output_type -> api.v1alpha1.DecideNamesResponse
+	18, // 53: api.v1alpha1.AdminService.ListAudit:output_type -> api.v1alpha1.ListAuditResponse
+	22, // 54: api.v1alpha1.AdminService.CheckCertificate:output_type -> api.v1alpha1.CheckCertificateResponse
+	24, // 55: api.v1alpha1.AdminService.RenewCertificate:output_type -> api.v1alpha1.RenewCertificateResponse
+	27, // 56: api.v1alpha1.AdminService.ListEnrollmentKeys:output_type -> api.v1alpha1.ListEnrollmentKeysResponse
+	29, // 57: api.v1alpha1.AdminService.CreateEnrollmentKey:output_type -> api.v1alpha1.CreateEnrollmentKeyResponse
+	31, // 58: api.v1alpha1.AdminService.DeleteEnrollmentKey:output_type -> api.v1alpha1.DeleteEnrollmentKeyResponse
+	34, // 59: api.v1alpha1.AdminService.GetPolicy:output_type -> api.v1alpha1.GetPolicyResponse
+	36, // 60: api.v1alpha1.AdminService.CreatePolicyRule:output_type -> api.v1alpha1.CreatePolicyRuleResponse
+	38, // 61: api.v1alpha1.AdminService.UpdatePolicyRule:output_type -> api.v1alpha1.UpdatePolicyRuleResponse
+	40, // 62: api.v1alpha1.AdminService.DeletePolicyRule:output_type -> api.v1alpha1.DeletePolicyRuleResponse
+	42, // 63: api.v1alpha1.AdminService.MovePolicyRule:output_type -> api.v1alpha1.MovePolicyRuleResponse
+	44, // 64: api.v1alpha1.AdminService.SetPolicyDefaults:output_type -> api.v1alpha1.SetPolicyDefaultsResponse
+	46, // [46:65] is the sub-list for method output_type
+	27, // [27:46] is the sub-list for method input_type
+	27, // [27:27] is the sub-list for extension type_name
+	27, // [27:27] is the sub-list for extension extendee
+	0,  // [0:27] is the sub-list for field type_name
 }
 
 func init() { file_api_v1alpha1_admin_proto_init() }
@@ -1500,8 +2652,8 @@ func file_api_v1alpha1_admin_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_api_v1alpha1_admin_proto_rawDesc), len(file_api_v1alpha1_admin_proto_rawDesc)),
-			NumEnums:      1,
-			NumMessages:   23,
+			NumEnums:      2,
+			NumMessages:   43,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

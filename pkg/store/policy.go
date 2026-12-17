@@ -91,6 +91,15 @@ func DeleteEnrollmentKey(ctx context.Context, db Execer, name string) error {
 	return nil
 }
 
+// KeyInUse reports whether a policy rule has the enrollment key in its keys.
+func KeyInUse(ctx context.Context, db Querier, name string) (bool, error) {
+	var used bool
+	if err := db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM policy_rules WHERE $1 = ANY (keys))", name).Scan(&used); err != nil {
+		return false, fmt.Errorf("look for rules with the enrollment key %s: %w", name, err)
+	}
+	return used, nil
+}
+
 // ListPolicyRules returns the rules in the order of evaluation.
 func ListPolicyRules(ctx context.Context, db *sql.DB) ([]PolicyRule, error) {
 	rows, err := db.QueryContext(ctx, `

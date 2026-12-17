@@ -531,6 +531,8 @@ const (
 	sortDesc = "desc"
 	// sortByState is the name of the state column in the query of the machine list.
 	sortByState = "state"
+	// sortByNames is the name of the DNS names column, and the name of the names field of a rule.
+	sortByNames = "names"
 )
 
 // machineSort returns the comparison of a column of the machine list, or nil for a name that is
@@ -547,7 +549,7 @@ func machineSort(col string) func(a, b *api.Machine) int {
 		return func(a, b *api.Machine) int { return cmp.Compare(a.GetId(), b.GetId()) }
 	case sortByState:
 		return func(a, b *api.Machine) int { return cmp.Compare(a.GetState(), b.GetState()) }
-	case "names":
+	case sortByNames:
 		return func(a, b *api.Machine) int {
 			return cmp.Or(cmp.Compare(pendingCount(a), pendingCount(b)), cmp.Compare(len(a.GetNames()), len(b.GetNames())))
 		}

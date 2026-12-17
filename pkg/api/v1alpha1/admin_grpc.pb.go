@@ -19,16 +19,25 @@ import (
 const _ = grpc.SupportPackageIsVersion9
 
 const (
-	AdminService_WhoAmI_FullMethodName           = "/api.v1alpha1.AdminService/WhoAmI"
-	AdminService_ListMachines_FullMethodName     = "/api.v1alpha1.AdminService/ListMachines"
-	AdminService_GetMachine_FullMethodName       = "/api.v1alpha1.AdminService/GetMachine"
-	AdminService_ApproveMachine_FullMethodName   = "/api.v1alpha1.AdminService/ApproveMachine"
-	AdminService_DenyMachine_FullMethodName      = "/api.v1alpha1.AdminService/DenyMachine"
-	AdminService_RevokeMachine_FullMethodName    = "/api.v1alpha1.AdminService/RevokeMachine"
-	AdminService_DecideNames_FullMethodName      = "/api.v1alpha1.AdminService/DecideNames"
-	AdminService_ListAudit_FullMethodName        = "/api.v1alpha1.AdminService/ListAudit"
-	AdminService_CheckCertificate_FullMethodName = "/api.v1alpha1.AdminService/CheckCertificate"
-	AdminService_RenewCertificate_FullMethodName = "/api.v1alpha1.AdminService/RenewCertificate"
+	AdminService_WhoAmI_FullMethodName              = "/api.v1alpha1.AdminService/WhoAmI"
+	AdminService_ListMachines_FullMethodName        = "/api.v1alpha1.AdminService/ListMachines"
+	AdminService_GetMachine_FullMethodName          = "/api.v1alpha1.AdminService/GetMachine"
+	AdminService_ApproveMachine_FullMethodName      = "/api.v1alpha1.AdminService/ApproveMachine"
+	AdminService_DenyMachine_FullMethodName         = "/api.v1alpha1.AdminService/DenyMachine"
+	AdminService_RevokeMachine_FullMethodName       = "/api.v1alpha1.AdminService/RevokeMachine"
+	AdminService_DecideNames_FullMethodName         = "/api.v1alpha1.AdminService/DecideNames"
+	AdminService_ListAudit_FullMethodName           = "/api.v1alpha1.AdminService/ListAudit"
+	AdminService_CheckCertificate_FullMethodName    = "/api.v1alpha1.AdminService/CheckCertificate"
+	AdminService_RenewCertificate_FullMethodName    = "/api.v1alpha1.AdminService/RenewCertificate"
+	AdminService_ListEnrollmentKeys_FullMethodName  = "/api.v1alpha1.AdminService/ListEnrollmentKeys"
+	AdminService_CreateEnrollmentKey_FullMethodName = "/api.v1alpha1.AdminService/CreateEnrollmentKey"
+	AdminService_DeleteEnrollmentKey_FullMethodName = "/api.v1alpha1.AdminService/DeleteEnrollmentKey"
+	AdminService_GetPolicy_FullMethodName           = "/api.v1alpha1.AdminService/GetPolicy"
+	AdminService_CreatePolicyRule_FullMethodName    = "/api.v1alpha1.AdminService/CreatePolicyRule"
+	AdminService_UpdatePolicyRule_FullMethodName    = "/api.v1alpha1.AdminService/UpdatePolicyRule"
+	AdminService_DeletePolicyRule_FullMethodName    = "/api.v1alpha1.AdminService/DeletePolicyRule"
+	AdminService_MovePolicyRule_FullMethodName      = "/api.v1alpha1.AdminService/MovePolicyRule"
+	AdminService_SetPolicyDefaults_FullMethodName   = "/api.v1alpha1.AdminService/SetPolicyDefaults"
 )
 
 // AdminServiceClient is the client API for AdminService service.
@@ -38,7 +47,7 @@ const (
 // AdminService manages machines and DNS names. Each call needs an OIDC access token in the
 // metadata "authorization: Bearer <token>". A client certificate does not authorize a call.
 // The viewer role can call the List and Get methods, CheckCertificate and WhoAmI. The admin
-// role can call all methods, also RenewCertificate.
+// role can call all methods, also RenewCertificate and the methods that change the policy.
 type AdminServiceClient interface {
 	WhoAmI(ctx context.Context, in *WhoAmIRequest, opts ...grpc.CallOption) (*WhoAmIResponse, error)
 	ListMachines(ctx context.Context, in *ListMachinesRequest, opts ...grpc.CallOption) (*ListMachinesResponse, error)
@@ -50,6 +59,15 @@ type AdminServiceClient interface {
 	ListAudit(ctx context.Context, in *ListAuditRequest, opts ...grpc.CallOption) (*ListAuditResponse, error)
 	CheckCertificate(ctx context.Context, in *CheckCertificateRequest, opts ...grpc.CallOption) (*CheckCertificateResponse, error)
 	RenewCertificate(ctx context.Context, in *RenewCertificateRequest, opts ...grpc.CallOption) (*RenewCertificateResponse, error)
+	ListEnrollmentKeys(ctx context.Context, in *ListEnrollmentKeysRequest, opts ...grpc.CallOption) (*ListEnrollmentKeysResponse, error)
+	CreateEnrollmentKey(ctx context.Context, in *CreateEnrollmentKeyRequest, opts ...grpc.CallOption) (*CreateEnrollmentKeyResponse, error)
+	DeleteEnrollmentKey(ctx context.Context, in *DeleteEnrollmentKeyRequest, opts ...grpc.CallOption) (*DeleteEnrollmentKeyResponse, error)
+	GetPolicy(ctx context.Context, in *GetPolicyRequest, opts ...grpc.CallOption) (*GetPolicyResponse, error)
+	CreatePolicyRule(ctx context.Context, in *CreatePolicyRuleRequest, opts ...grpc.CallOption) (*CreatePolicyRuleResponse, error)
+	UpdatePolicyRule(ctx context.Context, in *UpdatePolicyRuleRequest, opts ...grpc.CallOption) (*UpdatePolicyRuleResponse, error)
+	DeletePolicyRule(ctx context.Context, in *DeletePolicyRuleRequest, opts ...grpc.CallOption) (*DeletePolicyRuleResponse, error)
+	MovePolicyRule(ctx context.Context, in *MovePolicyRuleRequest, opts ...grpc.CallOption) (*MovePolicyRuleResponse, error)
+	SetPolicyDefaults(ctx context.Context, in *SetPolicyDefaultsRequest, opts ...grpc.CallOption) (*SetPolicyDefaultsResponse, error)
 }
 
 type adminServiceClient struct {
@@ -160,6 +178,96 @@ func (c *adminServiceClient) RenewCertificate(ctx context.Context, in *RenewCert
 	return out, nil
 }
 
+func (c *adminServiceClient) ListEnrollmentKeys(ctx context.Context, in *ListEnrollmentKeysRequest, opts ...grpc.CallOption) (*ListEnrollmentKeysResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListEnrollmentKeysResponse)
+	err := c.cc.Invoke(ctx, AdminService_ListEnrollmentKeys_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) CreateEnrollmentKey(ctx context.Context, in *CreateEnrollmentKeyRequest, opts ...grpc.CallOption) (*CreateEnrollmentKeyResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreateEnrollmentKeyResponse)
+	err := c.cc.Invoke(ctx, AdminService_CreateEnrollmentKey_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) DeleteEnrollmentKey(ctx context.Context, in *DeleteEnrollmentKeyRequest, opts ...grpc.CallOption) (*DeleteEnrollmentKeyResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeleteEnrollmentKeyResponse)
+	err := c.cc.Invoke(ctx, AdminService_DeleteEnrollmentKey_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) GetPolicy(ctx context.Context, in *GetPolicyRequest, opts ...grpc.CallOption) (*GetPolicyResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetPolicyResponse)
+	err := c.cc.Invoke(ctx, AdminService_GetPolicy_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) CreatePolicyRule(ctx context.Context, in *CreatePolicyRuleRequest, opts ...grpc.CallOption) (*CreatePolicyRuleResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(CreatePolicyRuleResponse)
+	err := c.cc.Invoke(ctx, AdminService_CreatePolicyRule_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) UpdatePolicyRule(ctx context.Context, in *UpdatePolicyRuleRequest, opts ...grpc.CallOption) (*UpdatePolicyRuleResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(UpdatePolicyRuleResponse)
+	err := c.cc.Invoke(ctx, AdminService_UpdatePolicyRule_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) DeletePolicyRule(ctx context.Context, in *DeletePolicyRuleRequest, opts ...grpc.CallOption) (*DeletePolicyRuleResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(DeletePolicyRuleResponse)
+	err := c.cc.Invoke(ctx, AdminService_DeletePolicyRule_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) MovePolicyRule(ctx context.Context, in *MovePolicyRuleRequest, opts ...grpc.CallOption) (*MovePolicyRuleResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(MovePolicyRuleResponse)
+	err := c.cc.Invoke(ctx, AdminService_MovePolicyRule_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) SetPolicyDefaults(ctx context.Context, in *SetPolicyDefaultsRequest, opts ...grpc.CallOption) (*SetPolicyDefaultsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SetPolicyDefaultsResponse)
+	err := c.cc.Invoke(ctx, AdminService_SetPolicyDefaults_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AdminServiceServer is the server API for AdminService service.
 // All implementations must embed UnimplementedAdminServiceServer
 // for forward compatibility.
@@ -167,7 +275,7 @@ func (c *adminServiceClient) RenewCertificate(ctx context.Context, in *RenewCert
 // AdminService manages machines and DNS names. Each call needs an OIDC access token in the
 // metadata "authorization: Bearer <token>". A client certificate does not authorize a call.
 // The viewer role can call the List and Get methods, CheckCertificate and WhoAmI. The admin
-// role can call all methods, also RenewCertificate.
+// role can call all methods, also RenewCertificate and the methods that change the policy.
 type AdminServiceServer interface {
 	WhoAmI(context.Context, *WhoAmIRequest) (*WhoAmIResponse, error)
 	ListMachines(context.Context, *ListMachinesRequest) (*ListMachinesResponse, error)
@@ -179,6 +287,15 @@ type AdminServiceServer interface {
 	ListAudit(context.Context, *ListAuditRequest) (*ListAuditResponse, error)
 	CheckCertificate(context.Context, *CheckCertificateRequest) (*CheckCertificateResponse, error)
 	RenewCertificate(context.Context, *RenewCertificateRequest) (*RenewCertificateResponse, error)
+	ListEnrollmentKeys(context.Context, *ListEnrollmentKeysRequest) (*ListEnrollmentKeysResponse, error)
+	CreateEnrollmentKey(context.Context, *CreateEnrollmentKeyRequest) (*CreateEnrollmentKeyResponse, error)
+	DeleteEnrollmentKey(context.Context, *DeleteEnrollmentKeyRequest) (*DeleteEnrollmentKeyResponse, error)
+	GetPolicy(context.Context, *GetPolicyRequest) (*GetPolicyResponse, error)
+	CreatePolicyRule(context.Context, *CreatePolicyRuleRequest) (*CreatePolicyRuleResponse, error)
+	UpdatePolicyRule(context.Context, *UpdatePolicyRuleRequest) (*UpdatePolicyRuleResponse, error)
+	DeletePolicyRule(context.Context, *DeletePolicyRuleRequest) (*DeletePolicyRuleResponse, error)
+	MovePolicyRule(context.Context, *MovePolicyRuleRequest) (*MovePolicyRuleResponse, error)
+	SetPolicyDefaults(context.Context, *SetPolicyDefaultsRequest) (*SetPolicyDefaultsResponse, error)
 	mustEmbedUnimplementedAdminServiceServer()
 }
 
@@ -218,6 +335,33 @@ func (UnimplementedAdminServiceServer) CheckCertificate(context.Context, *CheckC
 }
 func (UnimplementedAdminServiceServer) RenewCertificate(context.Context, *RenewCertificateRequest) (*RenewCertificateResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RenewCertificate not implemented")
+}
+func (UnimplementedAdminServiceServer) ListEnrollmentKeys(context.Context, *ListEnrollmentKeysRequest) (*ListEnrollmentKeysResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListEnrollmentKeys not implemented")
+}
+func (UnimplementedAdminServiceServer) CreateEnrollmentKey(context.Context, *CreateEnrollmentKeyRequest) (*CreateEnrollmentKeyResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreateEnrollmentKey not implemented")
+}
+func (UnimplementedAdminServiceServer) DeleteEnrollmentKey(context.Context, *DeleteEnrollmentKeyRequest) (*DeleteEnrollmentKeyResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeleteEnrollmentKey not implemented")
+}
+func (UnimplementedAdminServiceServer) GetPolicy(context.Context, *GetPolicyRequest) (*GetPolicyResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetPolicy not implemented")
+}
+func (UnimplementedAdminServiceServer) CreatePolicyRule(context.Context, *CreatePolicyRuleRequest) (*CreatePolicyRuleResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method CreatePolicyRule not implemented")
+}
+func (UnimplementedAdminServiceServer) UpdatePolicyRule(context.Context, *UpdatePolicyRuleRequest) (*UpdatePolicyRuleResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method UpdatePolicyRule not implemented")
+}
+func (UnimplementedAdminServiceServer) DeletePolicyRule(context.Context, *DeletePolicyRuleRequest) (*DeletePolicyRuleResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method DeletePolicyRule not implemented")
+}
+func (UnimplementedAdminServiceServer) MovePolicyRule(context.Context, *MovePolicyRuleRequest) (*MovePolicyRuleResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method MovePolicyRule not implemented")
+}
+func (UnimplementedAdminServiceServer) SetPolicyDefaults(context.Context, *SetPolicyDefaultsRequest) (*SetPolicyDefaultsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method SetPolicyDefaults not implemented")
 }
 func (UnimplementedAdminServiceServer) mustEmbedUnimplementedAdminServiceServer() {}
 func (UnimplementedAdminServiceServer) testEmbeddedByValue()                      {}
@@ -420,6 +564,168 @@ func _AdminService_RenewCertificate_Handler(srv interface{}, ctx context.Context
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AdminService_ListEnrollmentKeys_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListEnrollmentKeysRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).ListEnrollmentKeys(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_ListEnrollmentKeys_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).ListEnrollmentKeys(ctx, req.(*ListEnrollmentKeysRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_CreateEnrollmentKey_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreateEnrollmentKeyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).CreateEnrollmentKey(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_CreateEnrollmentKey_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).CreateEnrollmentKey(ctx, req.(*CreateEnrollmentKeyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_DeleteEnrollmentKey_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeleteEnrollmentKeyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).DeleteEnrollmentKey(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_DeleteEnrollmentKey_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).DeleteEnrollmentKey(ctx, req.(*DeleteEnrollmentKeyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_GetPolicy_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetPolicyRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).GetPolicy(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_GetPolicy_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).GetPolicy(ctx, req.(*GetPolicyRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_CreatePolicyRule_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(CreatePolicyRuleRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).CreatePolicyRule(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_CreatePolicyRule_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).CreatePolicyRule(ctx, req.(*CreatePolicyRuleRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_UpdatePolicyRule_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdatePolicyRuleRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).UpdatePolicyRule(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_UpdatePolicyRule_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).UpdatePolicyRule(ctx, req.(*UpdatePolicyRuleRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_DeletePolicyRule_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(DeletePolicyRuleRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).DeletePolicyRule(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_DeletePolicyRule_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).DeletePolicyRule(ctx, req.(*DeletePolicyRuleRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_MovePolicyRule_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(MovePolicyRuleRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).MovePolicyRule(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_MovePolicyRule_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).MovePolicyRule(ctx, req.(*MovePolicyRuleRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_SetPolicyDefaults_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SetPolicyDefaultsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).SetPolicyDefaults(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_SetPolicyDefaults_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).SetPolicyDefaults(ctx, req.(*SetPolicyDefaultsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // AdminService_ServiceDesc is the grpc.ServiceDesc for AdminService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -466,6 +772,42 @@ var AdminService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "RenewCertificate",
 			Handler:    _AdminService_RenewCertificate_Handler,
+		},
+		{
+			MethodName: "ListEnrollmentKeys",
+			Handler:    _AdminService_ListEnrollmentKeys_Handler,
+		},
+		{
+			MethodName: "CreateEnrollmentKey",
+			Handler:    _AdminService_CreateEnrollmentKey_Handler,
+		},
+		{
+			MethodName: "DeleteEnrollmentKey",
+			Handler:    _AdminService_DeleteEnrollmentKey_Handler,
+		},
+		{
+			MethodName: "GetPolicy",
+			Handler:    _AdminService_GetPolicy_Handler,
+		},
+		{
+			MethodName: "CreatePolicyRule",
+			Handler:    _AdminService_CreatePolicyRule_Handler,
+		},
+		{
+			MethodName: "UpdatePolicyRule",
+			Handler:    _AdminService_UpdatePolicyRule_Handler,
+		},
+		{
+			MethodName: "DeletePolicyRule",
+			Handler:    _AdminService_DeletePolicyRule_Handler,
+		},
+		{
+			MethodName: "MovePolicyRule",
+			Handler:    _AdminService_MovePolicyRule_Handler,
+		},
+		{
+			MethodName: "SetPolicyDefaults",
+			Handler:    _AdminService_SetPolicyDefaults_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

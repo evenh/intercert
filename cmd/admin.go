@@ -164,10 +164,10 @@ var auditCmd = &cobra.Command{
 				return err
 			}
 			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0) //nolint:mnd // Column padding.
-			_, _ = fmt.Fprintln(w, "TIME\tACTOR\tACTION\tMACHINE ID\tDNS NAMES")
+			_, _ = fmt.Fprintln(w, "TIME\tACTOR\tACTION\tMACHINE ID\tDNS NAMES\tDETAIL")
 			for _, e := range res.GetEntries() {
-				_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", time.Unix(e.GetTime(), 0).Format(time.RFC3339),
-					e.GetActor(), e.GetAction(), e.GetMachineId(), strings.Join(e.GetDnsNames(), " "))
+				_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", time.Unix(e.GetTime(), 0).Format(time.RFC3339),
+					e.GetActor(), e.GetAction(), e.GetMachineId(), strings.Join(e.GetDnsNames(), " "), e.GetDetail())
 			}
 			return w.Flush()
 		})

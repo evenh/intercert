@@ -111,6 +111,8 @@ message AuditEntry {
     string action = 3;
     string machine_id = 4;
     repeated string dns_names = 5;
+    // What the action changed, for an action that has no machine and no DNS name.
+    string detail = 6;
 }
 
 message ListAuditResponse {
@@ -164,10 +166,128 @@ message RenewCertificateResponse {
     CertificateInfo certificate = 1;
 }
 
+// An enrollment key. The server keeps only its hash.
+message EnrollmentKey {
+    string name = 1;
+    // In Unix seconds. 0 if the key does not expire.
+    int64 expires = 2;
+    // In Unix seconds.
+    int64 created = 3;
+    // The subject and the name of the administrator. "configuration" for the initial policy.
+    string created_by = 4;
+}
+
+message ListEnrollmentKeysRequest {
+}
+
+message ListEnrollmentKeysResponse {
+    // The keys, the oldest first.
+    repeated EnrollmentKey keys = 1;
+}
+
+message CreateEnrollmentKeyRequest {
+    // 1 to 64 lowercase letters, digits, '.', '-' or '_'.
+    string name = 1;
+    // In Unix seconds. 0 for a key that does not expire. A time in the past is not valid.
+    int64 expires = 2;
+}
+
+message CreateEnrollmentKeyResponse {
+    EnrollmentKey key = 1;
+    // The key. This is the only time that the server gives it. Give it to the machines.
+    string secret = 2;
+}
+
+message DeleteEnrollmentKeyRequest {
+    string name = 1;
+}
+
+message DeleteEnrollmentKeyResponse {
+}
+
+// The action of a policy rule or a default.
+enum PolicyAction {
+    POLICY_ACTION_UNSPECIFIED = 0;
+    POLICY_ACTION_ALLOW = 1;
+    // An administrator must decide.
+    POLICY_ACTION_MANUAL = 2;
+    POLICY_ACTION_DENY = 3;
+}
+
+// A policy rule. Each match field is optional. A rule matches if each field that is set matches,
+// and a field matches if one of its values matches.
+message PolicyRule {
+    // Set by the server.
+    int64 id = 1;
+    // Patterns on the DNS name, label by label. "**" as the first label matches one or more labels.
+    repeated string names = 2;
+    // Globs on the host name that the machine sent.
+    repeated string hostnames = 3;
+    // Address ranges of the source address, for example "10.20.0.0/16".
+    repeated string cidrs = 4;
+    // Names of enrollment keys. Each key must exist.
+    repeated string keys = 5;
+    PolicyAction action = 6;
+    string comment = 7;
+}
+
+message GetPolicyRequest {
+}
+
+message GetPolicyResponse {
+    // The rules in the order of evaluation. The first rule that matches decides.
+    repeated PolicyRule rules = 1;
+    // The actions when no rule matches.
+    PolicyAction default_with_key = 2;
+    PolicyAction default_without_key = 3;
+}
+
+message CreatePolicyRuleRequest {
+    // The server ignores the ID and adds the rule at the end.
+    PolicyRule rule = 1;
+}
+
+message CreatePolicyRuleResponse {
+    PolicyRule rule = 1;
+}
+
+message UpdatePolicyRuleRequest {
+    // The rule with the ID of this message gets all the other fields.
+    PolicyRule rule = 1;
+}
+
+message UpdatePolicyRuleResponse {
+    PolicyRule rule = 1;
+}
+
+message DeletePolicyRuleRequest {
+    int64 id = 1;
+}
+
+message DeletePolicyRuleResponse {
+}
+
+message MovePolicyRuleRequest {
+    int64 id = 1;
+    // True to evaluate the rule earlier, false for later.
+    bool up = 2;
+}
+
+message MovePolicyRuleResponse {
+}
+
+message SetPolicyDefaultsRequest {
+    PolicyAction default_with_key = 1;
+    PolicyAction default_without_key = 2;
+}
+
+message SetPolicyDefaultsResponse {
+}
+
 // AdminService manages machines and DNS names. Each call needs an OIDC access token in the
 // metadata "authorization: Bearer <token>". A client certificate does not authorize a call.
 // The viewer role can call the List and Get methods, CheckCertificate and WhoAmI. The admin
-// role can call all methods, also RenewCertificate.
+// role can call all methods, also RenewCertificate and the methods that change the policy.
 service AdminService {
     rpc WhoAmI (WhoAmIRequest) returns (WhoAmIResponse) {}
     rpc ListMachines (ListMachinesRequest) returns (ListMachinesResponse) {}
@@ -179,4 +299,13 @@ service AdminService {
     rpc ListAudit (ListAuditRequest) returns (ListAuditResponse) {}
     rpc CheckCertificate (CheckCertificateRequest) returns (CheckCertificateResponse) {}
     rpc RenewCertificate (RenewCertificateRequest) returns (RenewCertificateResponse) {}
+    rpc ListEnrollmentKeys (ListEnrollmentKeysRequest) returns (ListEnrollmentKeysResponse) {}
+    rpc CreateEnrollmentKey (CreateEnrollmentKeyRequest) returns (CreateEnrollmentKeyResponse) {}
+    rpc DeleteEnrollmentKey (DeleteEnrollmentKeyRequest) returns (DeleteEnrollmentKeyResponse) {}
+    rpc GetPolicy (GetPolicyRequest) returns (GetPolicyResponse) {}
+    rpc CreatePolicyRule (CreatePolicyRuleRequest) returns (CreatePolicyRuleResponse) {}
+    rpc UpdatePolicyRule (UpdatePolicyRuleRequest) returns (UpdatePolicyRuleResponse) {}
+    rpc DeletePolicyRule (DeletePolicyRuleRequest) returns (DeletePolicyRuleResponse) {}
+    rpc MovePolicyRule (MovePolicyRuleRequest) returns (MovePolicyRuleResponse) {}
+    rpc SetPolicyDefaults (SetPolicyDefaultsRequest) returns (SetPolicyDefaultsResponse) {}
 }
