@@ -28,7 +28,7 @@ TLS-ALPN-01 challenges.
 | `pkg/client/` | Client run loop, worker queue, renewal stream, reconcile, delivery to the outputs and the hooks. |
 | `pkg/client/output/` | Output types (`pem`, `pem-bundle`, `pkcs12`, `windows-store`). To add a type, add a file with its `Factory`, a line in `factories`, and a row in `TestOutputs`. |
 | `pkg/store/` | Postgres: `Open` (pgx, embedded migrations under an advisory lock), `PostgresStorage`, the CertMagic storage (AES-256-GCM values, lease locks, `LISTEN`/`NOTIFY` on unlock), and `Notify`/`Listen`, the fan-out of renewals and check requests to all replicas, and the certificate status of the machines. |
-| `pkg/dnsprovider/` | DNS providers for libdns (DigitalOcean). To add a provider, add a `case` in `New` and a constructor file. |
+| `pkg/dnsprovider/` | DNS providers for libdns (DigitalOcean, Route 53, Google Cloud DNS). To add a provider, add a `case` in `New` and a constructor file. |
 | `pkg/doh/` | `Proxy`: a DNS server on the loopback address that sends each query to a DNS over HTTPS resolver. If `server.dns-over-https` is set, `serve` starts it, and the ACME client and the DNS-01 solver of CertMagic use it. Do not route Postgres or OIDC through it. |
 | `pkg/logging/` | `NewLogger(w, debug)` and the bridge from CertMagic (zap) to slog. |
 | `deploy/skiperator/`, `deploy/compose/` | Example deployments: Skiperator and Istio, and Docker Compose with Postgres. Do not make Skiperator or Kubernetes a requirement. |

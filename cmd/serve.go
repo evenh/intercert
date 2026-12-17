@@ -41,7 +41,7 @@ func init() {
 	flags.IntP("port", "p", defaultPort, "TCP port for the gRPC API")
 	flags.Bool("agree", false, "Accept the Terms of Service of the ACME CA. The server does not start without it.")
 	flags.StringP("directory", "D", "https://acme-staging-v02.api.letsencrypt.org/directory", "URL of the ACME directory")
-	flags.StringP("dns-provider", "P", "", "DNS provider for DNS-01 challenges (digitalocean)")
+	flags.StringP("dns-provider", "P", "", "DNS provider for DNS-01 challenges (digitalocean, route53, clouddns)")
 	flags.StringSliceP("domains", "d", nil, "Domain allowlist: the domains that the server issues certificates for, and the names under them")
 	flags.StringP("email", "e", "", "Contact email for the ACME account")
 	flags.String("database-url", "", "Postgres connection URL. The database keeps all server state")

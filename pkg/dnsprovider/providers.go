@@ -11,7 +11,11 @@ func New(name string) (certmagic.DNSProvider, error) {
 	switch name {
 	case "digitalocean":
 		return newDigitalOcean()
+	case "route53":
+		return newRoute53()
+	case "clouddns":
+		return newCloudDNS()
 	default:
-		return nil, errors.New("unknown provider: " + name)
+		return nil, errors.New("unknown provider: " + name + ". Use digitalocean, route53 or clouddns")
 	}
 }

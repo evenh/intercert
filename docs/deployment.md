@@ -12,7 +12,9 @@ are two examples.
 - **The encryption key.** Each replica reads the same key file. Keep a backup of the key apart
   from the database backup.
 - **Outbound access:**
-  - HTTPS to the ACME CA and to the API of the DNS provider.
+  - HTTPS to the ACME CA and to the API of the DNS provider: `api.digitalocean.com`,
+    `route53.amazonaws.com` (also `sts.amazonaws.com` for a role), or `dns.googleapis.com` (also
+    `oauth2.googleapis.com`).
   - DNS on port 53 to the authoritative nameservers of your domains. CertMagic asks them if the
     DNS-01 record is there. If a firewall blocks this, set `server.dns-over-https`. Then the DNS
     queries of CertMagic go over HTTPS to that resolver.

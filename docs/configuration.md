@@ -29,7 +29,7 @@ secret itself is never a key.
 | `server.agree` | `--agree` | `false` | Accept the Terms of Service of the ACME CA. The server does not start without it. |
 | `server.email` | `-e`, `--email` | | Contact email for the ACME account. Required. |
 | `server.directory` | `-D`, `--directory` | Let's Encrypt staging | URL of the ACME directory. For real certificates, use `https://acme-v02.api.letsencrypt.org/directory`. |
-| `server.dns-provider` | `-P`, `--dns-provider` | | DNS provider for DNS-01 challenges: `digitalocean`. The token comes from `DO_AUTH_TOKEN`. |
+| `server.dns-provider` | `-P`, `--dns-provider` | | DNS provider for DNS-01 challenges: `digitalocean`, `route53` or `clouddns` (Google Cloud DNS). The credentials come from the environment (see below). |
 | `server.dns-propagation-delay` | `--dns-propagation-delay` | `0` | Time to wait after the server writes a DNS-01 record and before it checks propagation. |
 | `server.dns-over-https` | `--dns-over-https` | | URL of a DNS over HTTPS resolver (RFC 8484), for example `https://1.1.1.1/dns-query`. The DNS queries of CertMagic go to it: the address of the ACME CA, the DNS-01 zone lookup and the propagation check. Postgres, the OIDC issuer and the API of the DNS provider use the system resolver. With a host name in the URL, the system resolver finds the address of the resolver. Without the key, CertMagic uses the system resolver and queries the authoritative nameservers on port 53. |
 | `server.domains` | `-d`, `--domains` | | Domain allowlist: the domains that the server issues certificates for. Each name under a domain is also in the allowlist. |
@@ -69,6 +69,10 @@ Without `server.oidc.issuer`, the admin API and the web UI are off.
 | Variable | Description |
 |---|---|
 | `DO_AUTH_TOKEN` | Token of the DigitalOcean API, for `dns-provider: digitalocean`. |
+| `AWS_ACCESS_KEY_ID`, `AWS_SECRET_ACCESS_KEY`, `AWS_PROFILE` | For `dns-provider: route53`. Without them, the AWS SDK uses the role of the platform (IRSA, ECS, EC2). |
+| `AWS_REGION`, `AWS_HOSTED_ZONE_ID` | For `route53`. The region is `us-east-1` if not set. The hosted zone ID is optional. The server finds the zone from the name if you do not set it. |
+| `GCP_PROJECT` (or `GOOGLE_CLOUD_PROJECT`) | The project with the Cloud DNS zone, for `dns-provider: clouddns`. Required. |
+| `GOOGLE_APPLICATION_CREDENTIALS` | File with the service account key, for `clouddns`. Without it, Google uses the service account of the platform (Workload Identity). The account needs `dns.changes.create`, `dns.resourceRecordSets.*` and `dns.managedZones.list`. |
 | `GOMEMLIMIT` | Soft memory limit of the Go runtime. Set it to the memory limit of the container. |
 
 ## Client (`intercert client` and `intercert client enroll`)

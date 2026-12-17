@@ -13,8 +13,9 @@ _ACME certificates (Let's Encrypt) for machines on a private network._
 
 intercert gets certificates for machines that the ACME CA cannot reach.
 
-1. The server runs in your network. It must have access to your DNS provider (DigitalOcean)
-   and to the ACME directory (usually Let's Encrypt).
+1. The server runs in your network. It must have access to your DNS provider
+   (DigitalOcean, Amazon Route 53 or Google Cloud DNS) and to the ACME directory (usually
+   Let's Encrypt).
 2. The domain allowlist of the server contains the domains that you control, for example
    `somecompany.io` and `other.co`.
 3. A client runs on each machine that needs certificates.
