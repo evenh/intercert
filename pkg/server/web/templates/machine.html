@@ -2,7 +2,7 @@
 {{$m := .Data.Machine}}
 <nav aria-label="breadcrumb"><ol class="breadcrumb mb-2"><li class="breadcrumb-item"><a href="/machines">Machines</a></li><li class="breadcrumb-item active">{{$m.GetHostname}}</li></ol></nav>
 <div class="d-flex align-items-center justify-content-between mb-3">
-  <h1 class="h4 mb-0">{{$m.GetHostname}} {{template "state" (machineState $m)}}</h1>
+  <h1 class="h4 mb-0">{{template "presence" $m}} {{$m.GetHostname}} {{template "state" (machineState $m)}}</h1>
   {{if .Admin}}<div class="text-nowrap">
     {{if ne (machineState $m) "approved"}}<form method="post" action="/machines/{{$m.GetId}}/approve" class="d-inline"><button class="btn btn-sm btn-primary">Approve</button></form>{{end}}
     {{if eq (machineState $m) "pending"}}<form method="post" action="/machines/{{$m.GetId}}/deny" class="d-inline" data-confirm="Deny {{$m.GetHostname}}?"><button class="btn btn-sm btn-outline-danger">Deny</button></form>{{end}}
@@ -14,7 +14,7 @@
     <dt class="col-sm-3">Machine ID</dt><dd class="col-sm-9">{{template "id" $m.GetId}}</dd>
     <dt class="col-sm-3">Enrollment key</dt><dd class="col-sm-9">{{or $m.GetEnrollmentKey "none"}}</dd>
     <dt class="col-sm-3">Last address</dt><dd class="col-sm-9 mono">{{or $m.GetLastIp "unknown"}}</dd>
-    <dt class="col-sm-3">Last seen</dt><dd class="col-sm-9">{{when $m.GetLastSeen}}</dd>
+    <dt class="col-sm-3">Last seen</dt><dd class="col-sm-9">{{if $m.GetOnline}}Online now{{else}}{{when $m.GetLastSeen}}{{end}}</dd>
     <dt class="col-sm-3 mb-0">Enrolled</dt><dd class="col-sm-9 mb-0">{{when $m.GetCreated}}</dd>
   </dl>
 </div>

@@ -5,6 +5,7 @@ import (
 	"log/slog"
 	"slices"
 	"testing"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -97,5 +98,32 @@ func checkAudit(viewer context.Context, t *testing.T, s *AdminService) {
 	}
 	if !slices.Equal(actions, []string{"deny_names", "approve_machine"}) {
 		t.Errorf("audit actions = %v, want the newest first", actions)
+	}
+}
+
+// TestMachineOnline makes sure that a machine is online if the server saw it in the last minute.
+func TestMachineOnline(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		name string
+		seen time.Duration // The time since the last call. 0 means never.
+		want bool
+	}{
+		{"never seen", 0, false},
+		{"seen now", time.Second, true},
+		{"at the limit", onlineWindow - time.Second, true},
+		{"too old", onlineWindow + time.Second, false},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			m := store.Machine{ID: "m1"}
+			if tt.seen > 0 {
+				m.LastSeen = time.Now().Add(-tt.seen)
+			}
+			if got := toAPIMachine(m, nil).GetOnline(); got != tt.want {
+				t.Errorf("online = %t, want %t", got, tt.want)
+			}
+		})
 	}
 }

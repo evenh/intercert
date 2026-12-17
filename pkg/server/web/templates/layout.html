@@ -39,6 +39,8 @@
 </body>
 </html>{{end}}
 
+{{define "presence"}}<span class="dot {{if .GetOnline}}dot-online{{else}}dot-offline{{end}}" role="img" aria-label="{{if .GetOnline}}Online{{else}}Offline{{end}}" title="{{if .GetOnline}}Online{{else}}Offline: not seen in the last minute{{end}}"></span>{{end}}
+
 {{define "state"}}<span class="badge state {{badge .}}">{{.}}</span>{{end}}
 
 {{define "id"}}<span class="mono" title="{{.}}">{{short .}}</span><button type="button" class="copy" data-copy="{{.}}" title="Copy" aria-label="Copy {{.}}"><svg width="12" height="12" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2a2 2 0 0 1 2-2h6a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zm2-1a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V2a1 1 0 0 0-1-1zM2 5a1 1 0 0 0-1 1v8a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-1h1v1a2 2 0 0 1-2 2H2a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h1v1z"/></svg></button>{{end}}

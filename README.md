@@ -304,6 +304,10 @@ reconcile delivers each name, so a report comes at least once each hour. A repor
   connects with TLS and sends the name of the certificate (no name for a wildcard). The
   hooks run before the check, so the check sees the result of the hooks.
 
+The web UI and the CLI show each machine with its host name and an online indicator. A machine is
+online if the server saw it in the last minute. A machine with an open renewal stream is seen every
+20 seconds. A machine that the server did not see for more than one minute shows as offline.
+
 The page of a machine in the web UI shows the reports with a state:
 
 | State | Meaning |

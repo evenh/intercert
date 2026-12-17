@@ -80,6 +80,22 @@
   font-size: 0.8rem;
 }
 
+.dot {
+  display: inline-block;
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  margin-right: 0.15rem;
+}
+
+.dot-online {
+  background: #16a34a;
+}
+
+.dot-offline {
+  background: #cbd5e1;
+}
+
 .state {
   font-weight: 500;
   border: 1px solid transparent;

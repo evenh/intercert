@@ -147,7 +147,10 @@ type Machine struct {
 	// The names for which the policy gives "manual", and their states.
 	Names []*MachineName `protobuf:"bytes,8,rep,name=names,proto3" json:"names,omitempty"`
 	// The certificates that the machine reported. Only GetMachine sets it.
-	Certificates  []*CertificateStatus `protobuf:"bytes,9,rep,name=certificates,proto3" json:"certificates,omitempty"`
+	Certificates []*CertificateStatus `protobuf:"bytes,9,rep,name=certificates,proto3" json:"certificates,omitempty"`
+	// True if the server saw the machine in the last minute. A machine with a renewal stream
+	// is seen every 20 seconds.
+	Online        bool `protobuf:"varint,10,opt,name=online,proto3" json:"online,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -243,6 +246,13 @@ func (x *Machine) GetCertificates() []*CertificateStatus {
 		return x.Certificates
 	}
 	return nil
+}
+
+func (x *Machine) GetOnline() bool {
+	if x != nil {
+		return x.Online
+	}
+	return false
 }
 
 type ListMachinesRequest struct {
@@ -1207,7 +1217,7 @@ const file_api_v1alpha1_admin_proto_rawDesc = "" +
 	"\x18api/v1alpha1/admin.proto\x12\fapi.v1alpha1\x1a\x1eapi/v1alpha1/certificate.proto\x1a\x1dapi/v1alpha1/enrollment.proto\"W\n" +
 	"\vMachineName\x12\x19\n" +
 	"\bdns_name\x18\x01 \x01(\tR\adnsName\x12-\n" +
-	"\x05state\x18\x02 \x01(\x0e2\x17.api.v1alpha1.NameStateR\x05state\"\xd7\x02\n" +
+	"\x05state\x18\x02 \x01(\x0e2\x17.api.v1alpha1.NameStateR\x05state\"\xef\x02\n" +
 	"\aMachine\x12\x0e\n" +
 	"\x02id\x18\x01 \x01(\tR\x02id\x12\x1a\n" +
 	"\bhostname\x18\x02 \x01(\tR\bhostname\x123\n" +
@@ -1217,7 +1227,9 @@ const file_api_v1alpha1_admin_proto_rawDesc = "" +
 	"\tlast_seen\x18\x06 \x01(\x03R\blastSeen\x12\x18\n" +
 	"\acreated\x18\a \x01(\x03R\acreated\x12/\n" +
 	"\x05names\x18\b \x03(\v2\x19.api.v1alpha1.MachineNameR\x05names\x12C\n" +
-	"\fcertificates\x18\t \x03(\v2\x1f.api.v1alpha1.CertificateStatusR\fcertificates\"\x15\n" +
+	"\fcertificates\x18\t \x03(\v2\x1f.api.v1alpha1.CertificateStatusR\fcertificates\x12\x16\n" +
+	"\x06online\x18\n" +
+	" \x01(\bR\x06online\"\x15\n" +
 	"\x13ListMachinesRequest\"I\n" +
 	"\x14ListMachinesResponse\x121\n" +
 	"\bmachines\x18\x01 \x03(\v2\x15.api.v1alpha1.MachineR\bmachines\"2\n" +

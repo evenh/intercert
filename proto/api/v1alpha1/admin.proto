@@ -38,6 +38,9 @@ message Machine {
     repeated MachineName names = 8;
     // The certificates that the machine reported. Only GetMachine sets it.
     repeated CertificateStatus certificates = 9;
+    // True if the server saw the machine in the last minute. A machine with a renewal stream
+    // is seen every 20 seconds.
+    bool online = 10;
 }
 
 message ListMachinesRequest {

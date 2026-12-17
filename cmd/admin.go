@@ -234,7 +234,7 @@ func printCheck(out io.Writer, res *api.CheckCertificateResponse) error {
 
 func printMachines(out io.Writer, machines []*api.Machine) error {
 	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0) //nolint:mnd // Column padding.
-	_, _ = fmt.Fprintln(w, "MACHINE ID\tHOSTNAME\tSTATE\tLAST IP\tLAST SEEN\tENROLLMENT KEY\tDNS NAMES")
+	_, _ = fmt.Fprintln(w, "MACHINE ID\tHOSTNAME\tSTATE\tONLINE\tLAST IP\tLAST SEEN\tENROLLMENT KEY\tDNS NAMES")
 	for _, m := range machines {
 		seen := ""
 		if m.GetLastSeen() != 0 {
@@ -245,8 +245,12 @@ func printMachines(out io.Writer, machines []*api.Machine) error {
 			state := strings.ToLower(strings.TrimPrefix(n.GetState().String(), "NAME_STATE_"))
 			names = append(names, n.GetDnsName()+"="+state)
 		}
-		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", m.GetId(), m.GetHostname(),
-			strings.ToLower(strings.TrimPrefix(m.GetState().String(), "ENROLLMENT_STATE_")),
+		online := "offline"
+		if m.GetOnline() {
+			online = "online"
+		}
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\t%s\t%s\n", m.GetId(), m.GetHostname(),
+			strings.ToLower(strings.TrimPrefix(m.GetState().String(), "ENROLLMENT_STATE_")), online,
 			m.GetLastIp(), seen, m.GetEnrollmentKey(), strings.Join(names, " "))
 	}
 	return w.Flush()

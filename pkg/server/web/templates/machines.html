@@ -12,7 +12,7 @@
     <tbody>
     {{range .Data.Machines}}
       <tr>
-        <td><a href="/machines/{{.GetId}}" class="fw-medium">{{.GetHostname}}</a></td>
+        <td>{{template "presence" .}} <a href="/machines/{{.GetId}}" class="fw-medium">{{.GetHostname}}</a></td>
         <td>{{template "id" .GetId}}</td>
         <td>{{template "state" (machineState .)}}</td>
         <td>{{with pendingNames .}}<span class="badge state {{badge "pending"}}">{{.}} pending</span>{{else}}<span class="text-secondary">{{len .GetNames}}</span>{{end}}</td>

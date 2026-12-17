@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"errors"
 	"log/slog"
+	"time"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -18,6 +19,8 @@ import (
 const (
 	defaultAuditLimit = 100
 	maxAuditLimit     = 1000
+	// onlineWindow is the longest time since the last call that a machine is online.
+	onlineWindow = time.Minute
 )
 
 // AdminService is the gRPC service for administrators. The authenticator puts the principal of
@@ -255,6 +258,7 @@ func toAPIMachine(m store.Machine, names []store.MachineName) *api.Machine {
 	}
 	if !m.LastSeen.IsZero() {
 		out.LastSeen = m.LastSeen.Unix()
+		out.Online = time.Since(m.LastSeen) <= onlineWindow
 	}
 	for _, n := range names {
 		if n.MachineID == m.ID {

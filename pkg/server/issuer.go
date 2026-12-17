@@ -50,6 +50,10 @@ type IssuerService struct {
 	obtains singleflight.Group // Concurrent requests for one name share one ManageSync.
 }
 
+// presenceInterval is the time between two records of a connected machine. It is less than the
+// online window of the admin API, so a connected machine is always online.
+const presenceInterval = 20 * time.Second
+
 const (
 	// newOrdersPerHour and newOrdersBurst limit the new ACME orders of one machine on one
 	// replica. A new order is a name without a certificate in storage. The ACME CA limits new
@@ -316,15 +320,31 @@ func (s *IssuerService) OnCertificateRenewal(
 	if err := res.SendHeader(metadata.MD{}); err != nil {
 		return err
 	}
+	presence := time.NewTicker(presenceInterval)
+	defer presence.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
+		case <-presence.C:
+			s.markSeen(ctx, m.ID)
 		case event := <-events:
 			if err := s.sendEvent(ctx, res, m, event); err != nil {
 				return err
 			}
 		}
+	}
+}
+
+// markSeen records that the machine is connected. An open stream has no other call, so the
+// administrator would see the machine as offline. A failure only logs, and the next tick tries
+// again.
+func (s *IssuerService) markSeen(ctx context.Context, machineID string) {
+	if s.db == nil {
+		return
+	}
+	if _, err := store.SeenMachine(ctx, s.db, machineID, ""); err != nil {
+		s.logger.WarnContext(ctx, "cannot record that the machine is connected", "machine_id", machineID, "error", err)
 	}
 }
 
