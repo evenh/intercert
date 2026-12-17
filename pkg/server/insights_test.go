@@ -122,3 +122,37 @@ func TestUIInsights(t *testing.T) {
 		t.Errorf("/insights = %d, want the limits", res.StatusCode)
 	}
 }
+
+// TestBlockedBy makes sure that each limit of the CA blocks a new order for the right names.
+func TestBlockedBy(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	many := func(n int, name string, ok bool, ago time.Duration) []store.ACMEEvent {
+		var out []store.ACMEEvent
+		for range n {
+			out = append(out, store.ACMEEvent{Time: now.Add(-ago), DNSName: name, Success: ok})
+		}
+		return out
+	}
+	for _, tt := range []struct {
+		name   string
+		events []store.ACMEEvent
+		target string
+		want   string // A part of the reason. Empty if no limit blocks.
+	}{
+		{"none", many(3, "a.example.com", true, time.Minute), "a.example.com", ""},
+		{"orders", many(ordersLimit, "x.example.org", true, time.Minute), "a.example.com", "last 3 hours"},
+		{"old orders", many(ordersLimit, "x.example.org", true, 4*time.Hour), "a.example.com", ""},
+		{"domain", many(domainLimit, "b.example.com", true, 24*time.Hour), "a.example.com", "certificates for example.com"},
+		{"other domain", many(domainLimit, "b.example.net", true, 24*time.Hour), "a.example.com", ""},
+		{"same name", many(duplicateLimit, "A.example.com", true, 24*time.Hour), "a.example.com", "certificates for a.example.com"},
+		{"failed", many(validationLimit, "a.example.com", false, 10*time.Minute), "a.example.com", "failed in the last hour"},
+		{"failed other name", many(validationLimit, "b.example.com", false, 10*time.Minute), "a.example.com", ""},
+		{"failed long ago", many(validationLimit, "a.example.com", false, 2*time.Hour), "a.example.com", ""},
+	} {
+		got := blockedBy(tt.events, tt.target, now)
+		if (tt.want == "") != (got == "") || !strings.Contains(got, tt.want) {
+			t.Errorf("%s: blockedBy = %q, want %q", tt.name, got, tt.want)
+		}
+	}
+}

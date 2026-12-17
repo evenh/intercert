@@ -180,3 +180,60 @@ const (
 	eventObtained = "cert_obtained"
 	eventFailed   = "cert_failed"
 )
+
+// acmeBlocked tells why a new ACME order for the DNS name would break a rate limit of the CA, or
+// returns an empty text. The events are in the database, so all replicas count the same orders.
+func acmeBlocked(ctx context.Context, db *sql.DB, dnsName string) (string, error) {
+	if db == nil {
+		return "", nil
+	}
+	now := time.Now()
+	events, err := store.ListACMEEvents(ctx, db, now.Add(-weekWindow))
+	if err != nil {
+		return "", fmt.Errorf("count the ACME orders: %w", err)
+	}
+	return blockedBy(events, dnsName, now), nil
+}
+
+// blockedBy returns the limit that the events have used up for the name, or an empty text.
+func blockedBy(events []store.ACMEEvent, dnsName string, now time.Time) string {
+	name := strings.ToLower(dnsName)
+	domain, err := publicsuffix.EffectiveTLDPlusOne(strings.TrimPrefix(name, "*."))
+	if err != nil {
+		domain = name
+	}
+	var orders, inDomain, sameName, failed int
+	for _, e := range events {
+		age := now.Sub(e.Time)
+		eName := strings.ToLower(e.DNSName)
+		if age <= ordersWindow {
+			orders++
+		}
+		if e.Success {
+			sameName += btoi(eName == name)
+			if d, dErr := publicsuffix.EffectiveTLDPlusOne(strings.TrimPrefix(eName, "*.")); (dErr == nil && d == domain) || eName == name {
+				inDomain++
+			}
+		} else if age <= validationWindow && eName == name {
+			failed++
+		}
+	}
+	switch {
+	case orders >= ordersLimit:
+		return fmt.Sprintf("the server made %d ACME orders in the last 3 hours, the limit of the CA", orders)
+	case inDomain >= domainLimit:
+		return fmt.Sprintf("the server got %d certificates for %s in the last 7 days, the limit of the CA", inDomain, domain)
+	case sameName >= duplicateLimit:
+		return fmt.Sprintf("the server got %d certificates for %s in the last 7 days, the limit of the CA", sameName, name)
+	case failed >= validationLimit:
+		return fmt.Sprintf("%d orders for %s failed in the last hour, the limit of the CA", failed, name)
+	}
+	return ""
+}
+
+func btoi(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}

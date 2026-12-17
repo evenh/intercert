@@ -136,6 +136,9 @@ func ListPolicyRules(ctx context.Context, db *sql.DB) ([]PolicyRule, error) {
 
 // AddPolicyRule adds r at the end of the rules and returns its ID.
 func AddPolicyRule(ctx context.Context, db Querier, r PolicyRule) (int64, error) {
+	if err := lockRules(ctx, db); err != nil {
+		return 0, err
+	}
 	var id int64
 	err := db.QueryRowContext(ctx, `
 		INSERT INTO policy_rules (position, action, names, hostnames, cidrs, keys, comment)
@@ -182,6 +185,9 @@ func DeletePolicyRule(ctx context.Context, db Execer, id int64) error {
 // it does nothing. If there is no such rule, the error wraps ErrRuleNotFound. The positions are
 // unique, because AddPolicyRule gives the next number.
 func MovePolicyRule(ctx context.Context, tx *sql.Tx, id int64, up bool) error {
+	if err := lockRules(ctx, tx); err != nil {
+		return err
+	}
 	cmpOp, order := ">", "ASC"
 	if up {
 		cmpOp, order = "<", "DESC"
@@ -309,4 +315,14 @@ func cidrStrings(prefixes []netip.Prefix) []string {
 		out = append(out, p.String())
 	}
 	return out
+}
+
+// lockRules takes a lock on the order of the rules until the end of the transaction, so that
+// two replicas cannot add or move rules at the same time.
+func lockRules(ctx context.Context, db Querier) error {
+	var one int
+	if err := db.QueryRowContext(ctx, "SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtext('intercert.policy_rules'))) AS l").Scan(&one); err != nil {
+		return fmt.Errorf("lock the policy rules: %w", err)
+	}
+	return nil
 }

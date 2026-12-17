@@ -196,6 +196,10 @@ each DNS name.
     checks the rule with `config.ParseRule` and makes sure that each key exists.
   - Each admin method calls `require` with its role first. A decision writes its audit entry in
     the same transaction (`store.InTx`).
+- State that more than one replica uses must be in Postgres, not in memory. The limit of the forced
+  renewal (`renew_claims`) and the count of ACME orders (`acme_events`, `acmeBlocked`) are examples.
+  Take `lockRules` when you change the order of the policy rules. `newOrders` is per replica, so
+  `acmeBlocked` protects the limits of the CA for all replicas.
 - Each path that gives a certificate or a renewal event to a machine must call
   `policy.authorize`. A policy decision is `FailedPrecondition` (pending) or `PermissionDenied`.
   The client does not retry these codes.

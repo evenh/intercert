@@ -64,7 +64,7 @@ const (
 
 // newOrders limits the new ACME orders of each machine.
 // ponytail: the limit applies on each replica, and the map grows with the number of machines.
-// A table in the database would make it one limit for all replicas.
+// The count of ACME orders in the database limits all replicas together (acmeBlocked).
 type newOrders struct {
 	mu       sync.Mutex
 	machines map[string]*rate.Limiter
@@ -255,9 +255,19 @@ func (s *IssuerService) IssueCert(ctx context.Context, req *api.IssueCertRequest
 	}
 
 	// A name without a certificate in storage needs a new ACME order.
-	if _, cacheErr := s.magic.CacheManagedCertificate(ctx, dnsName); cacheErr != nil && !s.orders.allow(m.ID) {
-		reqLog.WarnContext(ctx, "the machine started too many new ACME orders")
-		return nil, status.Errorf(codes.ResourceExhausted, "a machine can get at most %d new certificates in one hour", newOrdersPerHour)
+	if _, cacheErr := s.magic.CacheManagedCertificate(ctx, dnsName); cacheErr != nil {
+		if !s.orders.allow(m.ID) {
+			reqLog.WarnContext(ctx, "the machine started too many new ACME orders")
+			return nil, status.Errorf(codes.ResourceExhausted, "a machine can get at most %d new certificates in one hour", newOrdersPerHour)
+		}
+		// The count of all replicas is in the database, so the server does not use up a limit of the CA.
+		why, blockErr := acmeBlocked(ctx, s.db, dnsName)
+		if blockErr != nil {
+			reqLog.WarnContext(ctx, "cannot count the ACME orders", slog.Any("error", blockErr))
+		} else if why != "" {
+			reqLog.WarnContext(ctx, "a new ACME order would break a rate limit", slog.String("reason", why))
+			return nil, status.Errorf(codes.ResourceExhausted, "the server cannot order a certificate for %s now: %s", dnsName, why)
+		}
 	}
 	// ManageSync gets the certificate from the CA, or from storage when it is already there.
 	// Concurrent requests for one name share one call, so that each waits for one storage lock.

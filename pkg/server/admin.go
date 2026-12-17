@@ -8,7 +8,6 @@ import (
 	"io/fs"
 	"log/slog"
 	"strings"
-	"sync"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -47,9 +46,6 @@ type AdminService struct {
 	// the server cannot renew.
 	renew  func(ctx context.Context, dnsName string) error
 	logger *slog.Logger
-
-	renewMu sync.Mutex
-	renewed map[string]time.Time // The time of the last forced renewal of each name.
 }
 
 // NewAdminService returns an AdminService on db. certificate returns the certificate that
@@ -214,8 +210,7 @@ func (s *AdminService) ListAudit(ctx context.Context, req *api.ListAuditRequest)
 // RenewCertificate renews the certificate of a name now. The name must have a certificate in
 // storage. CertMagic sends the renewal event, and the machines get the new certificate through
 // their renewal streams. One name can have one forced renewal each hour.
-// ponytail: the limit is in memory on each replica. A table in the database would make it one
-// limit for all replicas.
+// The database holds the claim, so the limit is the same on all replicas.
 func (s *AdminService) RenewCertificate(ctx context.Context, req *api.RenewCertificateRequest) (*api.RenewCertificateResponse, error) {
 	p, err := require(ctx, roleAdmin)
 	if err != nil {
@@ -233,7 +228,18 @@ func (s *AdminService) RenewCertificate(ctx context.Context, req *api.RenewCerti
 	} else if err != nil {
 		return nil, s.unavailable(ctx, err)
 	}
-	if wait := s.renewWait(name); wait > 0 {
+	if why, blockErr := acmeBlocked(ctx, s.db, name); blockErr != nil {
+		return nil, s.unavailable(ctx, blockErr)
+	} else if why != "" {
+		return nil, status.Errorf(codes.ResourceExhausted, "a renewal of %s would break a rate limit of the CA: %s", name, why)
+	}
+	// The claim is in the database, so that all replicas share the limit, and only one replica
+	// renews a name at a time.
+	claimed, wait, err := store.ClaimRenewal(ctx, s.db, name, minRenewInterval)
+	if err != nil {
+		return nil, s.unavailable(ctx, err)
+	}
+	if !claimed {
 		return nil, status.Errorf(codes.ResourceExhausted,
 			"%s had a forced renewal not long ago. Try again in %s", name, wait.Round(time.Minute))
 	}
@@ -245,17 +251,15 @@ func (s *AdminService) RenewCertificate(ctx context.Context, req *api.RenewCerti
 	err = s.renew(renewCtx, name)
 	if err != nil {
 		action, detail = "renew_certificate_failed", clip(err.Error())
+		// A failed renewal does not start the wait, so that the administrator can try again.
+		if relErr := store.ReleaseRenewal(context.WithoutCancel(ctx), s.db, name); relErr != nil {
+			s.logger.ErrorContext(ctx, "cannot release the renewal claim", "dns_name", name, "error", relErr)
+		}
 		s.logger.ErrorContext(ctx, "the forced renewal failed", "dns_name", name, "error", err)
 	} else {
 		if cert, certErr := s.certificate(ctx, name); certErr == nil {
 			detail = "new serial " + tlscheck.Info(cert).GetSerial()
 		}
-		s.renewMu.Lock()
-		if s.renewed == nil {
-			s.renewed = make(map[string]time.Time)
-		}
-		s.renewed[name] = time.Now()
-		s.renewMu.Unlock()
 	}
 	// The audit entry also records a failure, because the ACME CA counted the attempt.
 	if auditErr := store.RecordAdminAction(context.WithoutCancel(ctx), s.db, store.AdminAction{
@@ -271,13 +275,6 @@ func (s *AdminService) RenewCertificate(ctx context.Context, req *api.RenewCerti
 		return nil, s.unavailable(ctx, err)
 	}
 	return &api.RenewCertificateResponse{Certificate: tlscheck.Info(cert)}, nil
-}
-
-// renewWait returns the time until name can have a forced renewal again. 0 means now.
-func (s *AdminService) renewWait(name string) time.Duration {
-	s.renewMu.Lock()
-	defer s.renewMu.Unlock()
-	return max(0, minRenewInterval-time.Since(s.renewed[name]))
 }
 
 func (s *AdminService) decideMachine(ctx context.Context, id string, state store.MachineState, action string) (*api.Machine, error) {

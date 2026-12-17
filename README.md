@@ -234,6 +234,9 @@ The server also limits each machine:
 - At most 100 DNS names wait for an administrator. Then a new name gets `ResourceExhausted`.
 - At most 10 new certificates in one hour on each replica, with a burst of 10. A name that
   has a certificate in storage does not count.
+- No new order if the orders of all replicas used up a rate limit of the CA (see "Insights").
+  The server counts the orders in the database. The machine gets `ResourceExhausted` and asks
+  again later.
 - At most 4 renewal streams, each with at most 100 names.
 - A status report counts only for the names that the machine can have.
 
@@ -347,7 +350,8 @@ orders of the last 7 days. It also shows the use of the rate limits of Let's Enc
 for the account, certificates for a registered domain, certificates for the same name, and
 failed orders for a name. The CA does not tell how much of a limit is left. The server counts its
 own orders in the database for 30 days, so the numbers are an estimate. Orders of other ACME
-clients on the same account or domain are not in the count.
+clients on the same account or domain are not in the count. The server uses the same count to
+refuse a new order or a forced renewal that would break a limit.
 
 ## Policy
 
@@ -516,7 +520,8 @@ old certificate wrong, for example a lost key. The admin role is necessary.
 - CertMagic sends the renewal event, so each machine that has the name gets the new certificate
   through its renewal stream.
 - The ACME CA counts each renewal against its rate limits. A name can have one forced renewal
-  each hour on a replica.
+  each hour. All replicas share this limit, and a failed renewal does not start the wait. The
+  server also refuses a renewal that would break a rate limit of the CA.
 - The audit log has an entry for each try, also for a failed renewal.
 
 ### Certificate check
