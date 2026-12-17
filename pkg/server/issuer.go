@@ -20,7 +20,9 @@ import (
 	"github.com/evenh/intercert/pkg/store"
 
 	"github.com/caddyserver/certmagic"
+	"github.com/mholt/acmez/v3"
 	"github.com/prometheus/client_golang/prometheus"
+	"go.uber.org/zap"
 	"golang.org/x/sync/singleflight"
 	"golang.org/x/time/rate"
 	"google.golang.org/grpc/codes"
@@ -142,6 +144,10 @@ func NewIssuerService(
 		},
 	})
 
+	solver, err := newDNSSolver(config, dnsProvider, cmLogger.Named("dnsprovider"))
+	if err != nil {
+		return nil, err
+	}
 	acmeIssuer := certmagic.NewACMEIssuer(magic, certmagic.ACMEIssuer{
 		CA:                      config.Directory,
 		Email:                   config.Email,
@@ -149,14 +155,7 @@ func NewIssuerService(
 		DisableHTTPChallenge:    true,
 		DisableTLSALPNChallenge: true,
 		Logger:                  cmLogger.Named("acme"),
-		DNS01Solver: &certmagic.DNS01Solver{
-			DNSProvider: dnsProvider,
-			Logger:      cmLogger.Named("dnsprovider"),
-			TTL:         time.Minute,
-			// CertMagic #427: the propagation check can pass when only one authoritative
-			// nameserver has the record. A delay gives the other nameservers time.
-			PropagationDelay: config.DNSPropagationDelay,
-		},
+		DNS01Solver:             solver,
 	})
 	magic.Issuers = []certmagic.Issuer{acmeIssuer}
 
@@ -188,6 +187,23 @@ func NewIssuerService(
 	)
 
 	return issuer, nil
+}
+
+// newDNSSolver returns the DNS-01 solver. If DNSOverHTTPS is set, the propagation check uses
+// that resolver.
+func newDNSSolver(config *config.ServerConfig, provider certmagic.DNSProvider, logger *zap.Logger) (acmez.Solver, error) {
+	s := &certmagic.DNS01Solver{
+		DNSProvider: provider,
+		Logger:      logger,
+		TTL:         time.Minute,
+		// CertMagic #427: the propagation check can pass when only one authoritative
+		// nameserver has the record. A delay gives the other nameservers time.
+		PropagationDelay: config.DNSPropagationDelay,
+	}
+	if config.DNSOverHTTPS == "" {
+		return s, nil
+	}
+	return newDoHSolver(s, config.DNSOverHTTPS)
 }
 
 // IssueCert gets a certificate for a DNS name that the policy allows for the machine, and returns

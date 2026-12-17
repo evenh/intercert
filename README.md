@@ -55,6 +55,10 @@ intercert serve --agree --email ops@example.com \
 If a DNS-01 validation fails because a nameserver does not have the record yet, set
 `--dns-propagation-delay`, for example `30s`. The server then waits before it checks the record.
 
+If a firewall blocks DNS to the authoritative nameservers, set `--dns-over-https` to a DNS over
+HTTPS resolver, for example `https://cloudflare-dns.com/dns-query`. The server then checks the
+record through this resolver.
+
 You can also set `server.database-url` and `server.encryption-key-file` in
 `~/.intercert/config.yaml`. The server applies the database migrations at start.
 
