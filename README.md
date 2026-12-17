@@ -503,7 +503,9 @@ serial, the SHA-256 fingerprint and the validity of both certificates.
 - If the server cannot connect, the result shows only "cannot connect to" and the address. The
   log of the server has the full error.
 - If the server cannot reach the host, use the machine (Check now on the page of the machine, or
-  `--machine`). See "Certificate status".
+  `--machine`). See "Certificate status". This is the usual case in a locked-down network, for
+  example with outbound rules in Istio, where the server can connect only to the ACME CA, the
+  DNS provider and the OIDC issuer.
 - If the host shows another certificate, or the check cannot connect, the CLI command fails.
 
 **Break-glass.** If the OIDC provider is not available, change the state in the database:

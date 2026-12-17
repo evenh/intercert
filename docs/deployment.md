@@ -17,6 +17,10 @@ are two examples.
     DNS-01 record is there. If a firewall blocks this, set `server.dns-over-https`. Then the DNS
     queries of CertMagic go over HTTPS to that resolver.
   - HTTPS to the OIDC issuer, if the admin API is on.
+  - The certificate check of the server (the Check page and `intercert admin check`) connects
+    from the server to the host that you give. If outbound rules allow only the hosts above, this
+    check fails. Use the check on the machine (**Check now** or `--machine`). The machine
+    connects to its own `check` address and needs no rule on the server.
 - **A server certificate.** Set `server.hostname` to a name in the domain allowlist, and the
   server gets its own certificate. Or give a certificate file with `server.tls-cert-file`.
 

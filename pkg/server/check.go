@@ -87,7 +87,7 @@ func (s *AdminService) CheckCertificate(ctx context.Context, req *api.CheckCerti
 	switch {
 	case errors.As(dialErr, &opErr) && opErr.Op == "dial":
 		s.logger.InfoContext(ctx, "the check cannot connect", "dns_name", name, "error", dialErr)
-		res.Error = "cannot connect to " + res.GetAddress()
+		res.Error = "cannot connect to " + res.GetAddress() + ". If outbound rules block the server, check on the machine"
 	case dialErr != nil:
 		res.Error = dialErr.Error()
 	default:
