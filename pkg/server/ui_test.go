@@ -263,3 +263,39 @@ func TestStaticFiles(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestMachineSorts makes sure that each column sorts, that online comes first in the status
+// column, and that a click on the sorted column reverses the order.
+func TestMachineSorts(t *testing.T) {
+	t.Parallel()
+	web := &api.Machine{Id: "2", Hostname: "web", Online: true, LastSeen: 20, EnrollmentKey: "b"}
+	db := &api.Machine{Id: "1", Hostname: "DB", LastSeen: 10, EnrollmentKey: "a"}
+	for col, want := range map[string]string{
+		"status": "web", "hostname": "DB", "id": "DB", "seen": "DB", "key": "DB",
+	} {
+		cmpFunc := machineSort(col)
+		if cmpFunc == nil {
+			t.Fatalf("no sort for %q", col)
+		}
+		first := web
+		if cmpFunc(db, web) < 0 {
+			first = db
+		}
+		if first.GetHostname() != want {
+			t.Errorf("sort %s: first = %s, want %s", col, first.GetHostname(), want)
+		}
+	}
+	for _, tt := range []struct{ col, sortKey, dir, want string }{
+		{"hostname", "", "", "/machines?dir=asc&sort=hostname"},
+		{"hostname", "hostname", "asc", "/machines?dir=desc&sort=hostname"},
+		{"hostname", "hostname", "desc", "/machines?dir=asc&sort=hostname"},
+		{"seen", "hostname", "asc", "/machines?dir=asc&sort=seen"},
+	} {
+		if got := sortURL(tt.col, tt.sortKey, tt.dir, ""); got != tt.want {
+			t.Errorf("sortURL(%q, %q, %q) = %s, want %s", tt.col, tt.sortKey, tt.dir, got, tt.want)
+		}
+	}
+	if got := sortURL("id", "", "", "web 1"); got != "/machines?dir=asc&q=web+1&sort=id" {
+		t.Errorf("sortURL with a filter = %s", got)
+	}
+}

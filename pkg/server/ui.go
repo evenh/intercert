@@ -182,16 +182,10 @@ func templateFuncs() template.FuncMap {
 		"nameState": func(n *api.MachineName) string {
 			return strings.ToLower(strings.TrimPrefix(n.GetState().String(), "NAME_STATE_"))
 		},
-		"pendingNames": func(m *api.Machine) int {
-			n := 0
-			for _, name := range m.GetNames() {
-				if name.GetState() == api.NameState_NAME_STATE_PENDING {
-					n++
-				}
-			}
-			return n
-		},
-		"certState": certState,
+		"sortURL":      sortURL,
+		"sortMark":     sortMark,
+		"pendingNames": pendingCount,
+		"certState":    certState,
 		// badge gives the Bootstrap classes for a state: green good, amber waiting, red bad.
 		// stateLabel is the text of a state in the UI. An approved machine works, so the UI says
 		// "ready".
@@ -503,14 +497,108 @@ func (u *ui) machines(w http.ResponseWriter, r *http.Request, p principal) {
 	}
 	q := strings.ToLower(strings.TrimSpace(r.URL.Query().Get("q")))
 	machines := slices.DeleteFunc(res.GetMachines(), func(m *api.Machine) bool { return !matches(m, q) })
-	// The machines that wait for a decision come first.
-	slices.SortStableFunc(machines, func(a, b *api.Machine) int {
-		return cmp.Compare(waitRank(a), waitRank(b))
-	})
+	sortKey, dir := r.URL.Query().Get("sort"), r.URL.Query().Get("dir")
+	if cmpFunc := machineSort(sortKey); cmpFunc != nil {
+		slices.SortStableFunc(machines, func(a, b *api.Machine) int {
+			if dir == sortDesc {
+				return cmpFunc(b, a)
+			}
+			return cmpFunc(a, b)
+		})
+	} else {
+		sortKey, dir = "", ""
+		// The default: the machines that wait for a decision come first.
+		slices.SortStableFunc(machines, func(a, b *api.Machine) int {
+			return cmp.Compare(waitRank(a), waitRank(b))
+		})
+	}
+	online := 0
+	for _, m := range machines {
+		if m.GetOnline() {
+			online++
+		}
+	}
 	u.render(w, r, http.StatusOK, "machines", u.page(p, "Machines", "machines", struct {
-		Machines []*api.Machine
-		Query    string
-	}{machines, r.URL.Query().Get("q")}))
+		Machines        []*api.Machine
+		Query           string
+		Sort, Dir       string
+		Online, Offline int
+	}{machines, r.URL.Query().Get("q"), sortKey, dir, online, len(machines) - online}))
+}
+
+const (
+	sortAsc  = "asc"
+	sortDesc = "desc"
+	// sortByState is the name of the state column in the query of the machine list.
+	sortByState = "state"
+)
+
+// machineSort returns the comparison of a column of the machine list, or nil for a name that is
+// not a column. The function compares in the ascending order. For "status", online comes first.
+func machineSort(col string) func(a, b *api.Machine) int {
+	switch col {
+	case "status":
+		return func(a, b *api.Machine) int { return cmp.Compare(boolRank(!a.GetOnline()), boolRank(!b.GetOnline())) }
+	case "hostname":
+		return func(a, b *api.Machine) int {
+			return cmp.Compare(strings.ToLower(a.GetHostname()), strings.ToLower(b.GetHostname()))
+		}
+	case "id":
+		return func(a, b *api.Machine) int { return cmp.Compare(a.GetId(), b.GetId()) }
+	case sortByState:
+		return func(a, b *api.Machine) int { return cmp.Compare(a.GetState(), b.GetState()) }
+	case "names":
+		return func(a, b *api.Machine) int {
+			return cmp.Or(cmp.Compare(pendingCount(a), pendingCount(b)), cmp.Compare(len(a.GetNames()), len(b.GetNames())))
+		}
+	case "seen":
+		return func(a, b *api.Machine) int { return cmp.Compare(a.GetLastSeen(), b.GetLastSeen()) }
+	case "key":
+		return func(a, b *api.Machine) int { return cmp.Compare(a.GetEnrollmentKey(), b.GetEnrollmentKey()) }
+	}
+	return nil
+}
+
+func boolRank(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func pendingCount(m *api.Machine) int {
+	n := 0
+	for _, name := range m.GetNames() {
+		if name.GetState() == api.NameState_NAME_STATE_PENDING {
+			n++
+		}
+	}
+	return n
+}
+
+// sortURL returns the link of a column header. A click on the column that is sorted now
+// reverses the order. The link keeps the filter.
+func sortURL(col, sortKey, dir, query string) string {
+	d := sortAsc
+	if col == sortKey && dir == sortAsc {
+		d = sortDesc
+	}
+	v := url.Values{"sort": {col}, "dir": {d}}
+	if query != "" {
+		v.Set("q", query)
+	}
+	return "/machines?" + v.Encode()
+}
+
+// sortMark returns the arrow for the column that is sorted now.
+func sortMark(col, sortKey, dir string) string {
+	switch {
+	case col != sortKey:
+		return ""
+	case dir == sortDesc:
+		return " \u25BC"
+	}
+	return " \u25B2"
 }
 
 // waitRank is 0 for a machine that waits for a decision, and 1 for the others.

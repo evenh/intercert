@@ -307,6 +307,9 @@ reconcile delivers each name, so a report comes at least once each hour. A repor
 The web UI and the CLI show each machine with its host name and an online indicator. A machine is
 online if the server saw it in the last minute. A machine with an open renewal stream is seen every
 20 seconds. A machine that the server did not see for more than one minute shows as offline.
+The machine list shows the counts of online and offline machines. Click a column header to sort
+by it, and click again to reverse the order. Without a sort, the machines that wait for a
+decision come first.
 
 The page of a machine in the web UI shows the reports with a state:
 

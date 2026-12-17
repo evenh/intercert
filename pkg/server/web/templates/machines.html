@@ -1,6 +1,7 @@
 {{define "content"}}
 <div class="d-flex align-items-baseline justify-content-between mb-3">
   <h1 class="h4 mb-0">Machines <span class="text-secondary fw-normal">{{len .Data.Machines}}</span></h1>
+  <div class="text-secondary"><span class="dot dot-online"></span> {{.Data.Online}} online <span class="dot dot-offline ms-2"></span> {{.Data.Offline}} offline</div>
 </div>
 <form method="get" action="/machines" class="mb-3" role="search">
   <input type="search" name="q" value="{{.Data.Query}}" class="form-control" placeholder="Filter by hostname, machine ID, state, enrollment key or DNS name" aria-label="Filter">
@@ -8,11 +9,21 @@
 <div class="panel">
 {{if .Data.Machines}}
   <table class="table table-hover align-middle">
-    <thead><tr><th>Hostname</th><th>Machine ID</th><th>State</th><th>DNS names</th><th>Last seen</th><th>Enrollment key</th>{{if .Admin}}<th></th>{{end}}</tr></thead>
+    <thead><tr>
+      <th><a href="{{sortURL "status" .Data.Sort .Data.Dir .Data.Query}}" class="sort">Status{{sortMark "status" .Data.Sort .Data.Dir}}</a></th>
+      <th><a href="{{sortURL "hostname" .Data.Sort .Data.Dir .Data.Query}}" class="sort">Hostname{{sortMark "hostname" .Data.Sort .Data.Dir}}</a></th>
+      <th><a href="{{sortURL "id" .Data.Sort .Data.Dir .Data.Query}}" class="sort">Machine ID{{sortMark "id" .Data.Sort .Data.Dir}}</a></th>
+      <th><a href="{{sortURL "state" .Data.Sort .Data.Dir .Data.Query}}" class="sort">State{{sortMark "state" .Data.Sort .Data.Dir}}</a></th>
+      <th><a href="{{sortURL "names" .Data.Sort .Data.Dir .Data.Query}}" class="sort">DNS names{{sortMark "names" .Data.Sort .Data.Dir}}</a></th>
+      <th><a href="{{sortURL "seen" .Data.Sort .Data.Dir .Data.Query}}" class="sort">Last seen{{sortMark "seen" .Data.Sort .Data.Dir}}</a></th>
+      <th><a href="{{sortURL "key" .Data.Sort .Data.Dir .Data.Query}}" class="sort">Enrollment key{{sortMark "key" .Data.Sort .Data.Dir}}</a></th>
+      {{if .Admin}}<th></th>{{end}}
+    </tr></thead>
     <tbody>
     {{range .Data.Machines}}
-      <tr>
-        <td>{{template "presence" .}} <a href="/machines/{{.GetId}}" class="fw-medium">{{.GetHostname}}</a></td>
+      <tr{{if not .GetOnline}} class="offline"{{end}}>
+        <td class="text-nowrap">{{template "presence" .}} {{if .GetOnline}}<span class="text-success-emphasis">Online</span>{{else}}<span class="text-secondary">Offline</span>{{end}}</td>
+        <td><a href="/machines/{{.GetId}}" class="fw-medium">{{.GetHostname}}</a></td>
         <td>{{template "id" .GetId}}</td>
         <td>{{template "state" (machineState .)}}</td>
         <td>{{with pendingNames .}}<span class="badge state {{badge "pending"}}">{{.}} pending</span>{{else}}<span class="text-secondary">{{len .GetNames}}</span>{{end}}</td>
