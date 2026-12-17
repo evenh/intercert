@@ -290,3 +290,43 @@ func TestRenewalStreamAppliesPolicy(t *testing.T) {
 		}
 	})
 }
+
+// TestPolicyFromDatabase makes sure that a change of the rules in the database applies to the
+// next decision, without a restart.
+func TestPolicyFromDatabase(t *testing.T) {
+	t.Parallel()
+	db := storetest.OpenDB(t)
+	ctx := t.Context()
+	p := &policy{
+		load: policyLoader(db), db: db,
+		allowlist: newAllowlist(nil, slog.New(slog.DiscardHandler)),
+	}
+	m, err := store.EnrollMachine(ctx, db, store.Machine{ID: "m1", Hostname: "web1", State: store.MachineApproved, PublicKey: []byte{1}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	state := func() store.NameState {
+		t.Helper()
+		s, authErr := p.authorize(ctx, m, "web.example.com", "")
+		if authErr != nil {
+			t.Fatal(authErr)
+		}
+		return s
+	}
+	if got := state(); got != store.NamePending {
+		t.Fatalf("without a rule: state = %s, want pending", got)
+	}
+	id, err := store.AddPolicyRule(ctx, db, store.PolicyRule{Rule: config.Rule{Names: []string{"web.example.com"}, Action: config.ActionAllow}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := state(); got != store.NameAllowed {
+		t.Errorf("with an allow rule: state = %s, want allowed", got)
+	}
+	if err = store.DeletePolicyRule(ctx, db, id); err != nil {
+		t.Fatal(err)
+	}
+	if got := state(); got != store.NamePending {
+		t.Errorf("after the delete: state = %s, want pending", got)
+	}
+}

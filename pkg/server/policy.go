@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"database/sql"
+	"fmt"
 	"net/netip"
 	"path"
 	"slices"
@@ -17,7 +18,11 @@ import (
 // applies first. Then the rules apply in order, and the first rule that matches decides. If no
 // rule matches, the default for calls with or without an enrollment key decides.
 type policy struct {
+	// Policy is the keys, rules and defaults that decide. If load is not nil, current gets a
+	// new copy from it for each decision, so a change of an administrator applies at once.
 	config.Policy
+
+	load func(ctx context.Context) (config.Policy, error)
 
 	allowlist *allowlist
 	db        *sql.DB
@@ -25,6 +30,22 @@ type policy struct {
 	// get it, because the machine would get the private key of the server. Empty if the server
 	// certificate comes from a file.
 	serverName string
+}
+
+// current returns the policy with the keys, rules and defaults of now. Without load, it returns
+// p. ponytail: a decision reads three small tables. Add a cache with a short time if the load
+// matters.
+func (p *policy) current(ctx context.Context) (*policy, error) {
+	if p.load == nil {
+		return p, nil
+	}
+	loaded, err := p.load(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("load the policy: %w", err)
+	}
+	c := *p
+	c.Policy = loaded
+	return &c, nil
 }
 
 // maxPendingNames is the largest number of DNS names of one machine that wait for an
@@ -98,7 +119,11 @@ func stricter(a, b config.Action) config.Action {
 func (p *policy) authorize(ctx context.Context, m store.Machine, dnsName, ip string) (store.NameState, error) {
 	dnsName = strings.ToLower(dnsName)
 	addr, _ := netip.ParseAddr(ip)
-	switch p.decide(subject{dnsName: dnsName, hostname: m.Hostname, ip: addr, key: m.EnrollmentKey}) {
+	cur, err := p.current(ctx)
+	if err != nil {
+		return "", err
+	}
+	switch cur.decide(subject{dnsName: dnsName, hostname: m.Hostname, ip: addr, key: m.EnrollmentKey}) {
 	case config.ActionAllow:
 		return store.NameAllowed, nil
 	case config.ActionDeny:
@@ -113,7 +138,11 @@ func (p *policy) authorize(ctx context.Context, m store.Machine, dnsName, ip str
 func (p *policy) allowed(ctx context.Context, m store.Machine, dnsName, ip string) (bool, error) {
 	dnsName = strings.ToLower(dnsName)
 	addr, _ := netip.ParseAddr(ip)
-	switch p.decide(subject{dnsName: dnsName, hostname: m.Hostname, ip: addr, key: m.EnrollmentKey}) {
+	cur, err := p.current(ctx)
+	if err != nil {
+		return false, err
+	}
+	switch cur.decide(subject{dnsName: dnsName, hostname: m.Hostname, ip: addr, key: m.EnrollmentKey}) {
 	case config.ActionAllow:
 		return true, nil
 	case config.ActionDeny:

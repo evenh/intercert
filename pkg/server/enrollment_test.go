@@ -88,7 +88,7 @@ func TestEnrollmentKey(t *testing.T) {
 		{"not a bearer value", metadata.NewIncomingContext(t.Context(), metadata.Pairs("authorization", testEnrollmentKey)), "", true},
 	}
 	for _, tt := range tests {
-		got, err := s.enrollmentKey(tt.ctx, time.Now())
+		got, err := s.policy.enrollmentKey(tt.ctx, time.Now())
 		if got != tt.want || (err != nil) != tt.wantErr {
 			t.Errorf("%s: enrollmentKey = %q, %v, want %q, error %v", tt.name, got, err, tt.want, tt.wantErr)
 		}

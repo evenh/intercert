@@ -98,22 +98,10 @@ func (s *EnrollmentService) Enroll(ctx context.Context, req *api.EnrollRequest) 
 		return nil, status.Error(codes.InvalidArgument, "the public key of the CSR is not supported")
 	}
 
-	keyName, err := s.enrollmentKey(ctx, time.Now())
-	if err != nil {
-		s.logger.WarnContext(ctx, "refused an enrollment key", "machine_id", id, "hostname", hostname, "ip", peerIP(ctx), "error", err)
-		// The caller has no identity yet, so it gets the same error for each refused key.
-		return nil, status.Error(codes.Unauthenticated, "the enrollment key is not valid")
-	}
 	ip := peerIP(ctx)
-	addr, _ := netip.ParseAddr(ip)
-	state := store.MachinePending
-	switch s.policy.decide(subject{hostname: hostname, ip: addr, key: keyName}) {
-	case config.ActionAllow:
-		state = store.MachineApproved
-	case config.ActionDeny:
-		s.logger.WarnContext(ctx, "the policy refused an enrollment", "machine_id", id, "hostname", hostname, "ip", ip, "enrollment_key", keyName)
-		return nil, status.Error(codes.PermissionDenied, "the policy refuses this machine")
-	case config.ActionManual:
+	keyName, state, err := s.decideEnrollment(ctx, id, hostname, ip)
+	if err != nil {
+		return nil, err
 	}
 	if state == store.MachinePending {
 		if err = s.roomForPending(ctx, id); err != nil {
@@ -150,6 +138,33 @@ func (s *EnrollmentService) Enroll(ctx context.Context, req *api.EnrollRequest) 
 		return nil, err
 	}
 	return &api.EnrollResponse{Enrollment: e}, nil
+}
+
+// decideEnrollment returns the name of the enrollment key of the call and the state that the
+// policy gives to the new machine. A key that is not valid or a policy that refuses the machine
+// gives an error.
+func (s *EnrollmentService) decideEnrollment(ctx context.Context, id, hostname, ip string) (string, store.MachineState, error) {
+	policy, err := s.policy.current(ctx)
+	if err != nil {
+		s.logger.ErrorContext(ctx, "cannot load the policy", "error", err)
+		return "", "", status.Error(codes.Unavailable, "cannot load the policy")
+	}
+	keyName, err := policy.enrollmentKey(ctx, time.Now())
+	if err != nil {
+		s.logger.WarnContext(ctx, "refused an enrollment key", "machine_id", id, "hostname", hostname, "ip", ip, "error", err)
+		// The caller has no identity yet, so it gets the same error for each refused key.
+		return "", "", status.Error(codes.Unauthenticated, "the enrollment key is not valid")
+	}
+	addr, _ := netip.ParseAddr(ip)
+	switch policy.decide(subject{hostname: hostname, ip: addr, key: keyName}) {
+	case config.ActionAllow:
+		return keyName, store.MachineApproved, nil
+	case config.ActionDeny:
+		s.logger.WarnContext(ctx, "the policy refused an enrollment", "machine_id", id, "hostname", hostname, "ip", ip, "enrollment_key", keyName)
+		return "", "", status.Error(codes.PermissionDenied, "the policy refuses this machine")
+	case config.ActionManual:
+	}
+	return keyName, store.MachinePending, nil
 }
 
 // GetEnrollment returns the enrollment of a machine. A client calls it until an administrator
@@ -237,7 +252,7 @@ func (s *EnrollmentService) roomForPending(ctx context.Context, id string) error
 
 // enrollmentKey returns the name of the enrollment key in the metadata of ctx, or "" if the
 // call has no key. A key that does not match or that expired gives an error.
-func (s *EnrollmentService) enrollmentKey(ctx context.Context, now time.Time) (string, error) {
+func (p *policy) enrollmentKey(ctx context.Context, now time.Time) (string, error) {
 	if len(metadata.ValueFromIncomingContext(ctx, "authorization")) == 0 {
 		return "", nil
 	}
@@ -246,7 +261,7 @@ func (s *EnrollmentService) enrollmentKey(ctx context.Context, now time.Time) (s
 		return "", err
 	}
 	hash := identity.HashEnrollmentKey(key)
-	for _, k := range s.policy.Keys {
+	for _, k := range p.Keys {
 		if subtle.ConstantTimeCompare([]byte(hash), []byte(k.SHA256)) != 1 {
 			continue
 		}

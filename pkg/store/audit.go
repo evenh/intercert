@@ -37,6 +37,8 @@ type AdminAction struct {
 	Action    string
 	MachineID string
 	DNSNames  []string
+	// Detail tells what the action changed, for an action that has no machine and no DNS name.
+	Detail string
 }
 
 // RecordAdminAction adds a to the audit table. The database sets the time.
@@ -46,8 +48,8 @@ func RecordAdminAction(ctx context.Context, db Execer, a AdminAction) error {
 		names = []string{}
 	}
 	if _, err := db.ExecContext(ctx,
-		"INSERT INTO admin_audit (actor, action, machine_id, dns_names) VALUES ($1, $2, $3, $4)",
-		a.Actor, a.Action, a.MachineID, names); err != nil {
+		"INSERT INTO admin_audit (actor, action, machine_id, dns_names, detail) VALUES ($1, $2, $3, $4, $5)",
+		a.Actor, a.Action, a.MachineID, names, a.Detail); err != nil {
 		return fmt.Errorf("record the action %s: %w", a.Action, err)
 	}
 	return nil
@@ -56,7 +58,7 @@ func RecordAdminAction(ctx context.Context, db Execer, a AdminAction) error {
 // ListAdminActions returns the newest limit actions, the newest first.
 func ListAdminActions(ctx context.Context, db *sql.DB, limit int) ([]AdminAction, error) {
 	rows, err := db.QueryContext(ctx, `
-		SELECT at, actor, action, machine_id, array_to_string(dns_names, ' ')
+		SELECT at, actor, action, machine_id, array_to_string(dns_names, ' '), detail
 		FROM admin_audit ORDER BY at DESC, id DESC LIMIT $1`, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list the audit: %w", err)
@@ -66,7 +68,7 @@ func ListAdminActions(ctx context.Context, db *sql.DB, limit int) ([]AdminAction
 	for rows.Next() {
 		var a AdminAction
 		var names string
-		if err = rows.Scan(&a.Time, &a.Actor, &a.Action, &a.MachineID, &names); err != nil {
+		if err = rows.Scan(&a.Time, &a.Actor, &a.Action, &a.MachineID, &names, &a.Detail); err != nil {
 			return nil, fmt.Errorf("list the audit: %w", err)
 		}
 		a.DNSNames = strings.Fields(names)

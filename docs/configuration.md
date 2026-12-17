@@ -11,7 +11,8 @@ intercert reads its configuration from these sources. The first source that has 
 4. The default value.
 
 The lists `server.policy.keys`, `server.policy.rules` and `client.certificates` come only from
-the configuration file. A key that ends in `-file` holds the path of a file with a secret. The
+the configuration file. The server reads `server.policy` only at its first start with a new
+database. A key that ends in `-file` holds the path of a file with a secret. The
 secret itself is never a key.
 
 ## All commands
@@ -48,7 +49,10 @@ secret itself is never a key.
 
 ### `server.policy`
 
-The README ("Policy") tells how the server uses these keys.
+The README ("Policy") tells how the server uses these keys. These keys are the initial policy.
+The first server that starts with a new database writes them to the database. After that, the
+administrators manage the enrollment keys, the rules and the defaults in the web UI and with
+`intercert admin`, and the server ignores these keys.
 
 | Key | Default | Description |
 |---|---|---|

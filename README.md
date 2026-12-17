@@ -347,10 +347,18 @@ On Linux, use a systemd unit. On macOS, use launchd.
 The policy decides each enrollment and each DNS name. The server applies it at each certificate
 request and at each renewal event. Thus a change of the policy applies at the next request.
 
+The enrollment keys, the rules and the two defaults are in the database. The administrators
+manage them in the web UI and with `intercert admin`. The `server.policy` keys in the
+configuration file are only the initial policy: the first replica that starts writes them to
+the database, and later starts ignore them. Use this to set up a server that has no OIDC
+issuer yet.
+
 1. The domain allowlist applies first. A name that is not in it is denied.
 2. The rules apply in order. The first rule that matches decides.
 3. If no rule matches, `default-with-key` or `default-without-key` decides. Both are `manual` by
    default. Names have no owner, so a machine with `allow` can get each name in the allowlist.
+
+The initial policy in the configuration file has this format. The web UI has the same fields.
 
 ```yaml
 server:
@@ -387,8 +395,8 @@ server:
   in the PROXY header (see "PROXY protocol"). If `server.trusted-proxies` contains a network
   that other clients can send from, these clients can send a false address. Keep the list
   as small as possible.
-- `keys` matches the enrollment key of the last enrollment with a key. The key must still be in
-  `server.policy.keys`. The expiry date applies only to new enrollments.
+- `keys` matches the enrollment key of the last enrollment with a key. The key must still
+  exist. The expiry date applies only to new enrollments.
 - For an enrollment, only the rules without `names` apply. `deny` refuses the machine. `manual`
   keeps it pending.
 - `manual` for a DNS name means that an administrator decides. Until then, the client gets no

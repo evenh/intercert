@@ -177,7 +177,7 @@ func NewIssuerService(
 		cache:    cache,
 		logger:   issuerLogger,
 		policy: &policy{
-			Policy:    config.Policy,
+			load:      policyLoader(db),
 			allowlist: newAllowlist(config.Domains, logger.With("component", "allowlist")),
 			db:        db,
 		},
@@ -192,6 +192,11 @@ func NewIssuerService(
 	)
 
 	return issuer, nil
+}
+
+// policyLoader returns the function of policy.load that reads the policy from db.
+func policyLoader(db *sql.DB) func(context.Context) (config.Policy, error) {
+	return func(ctx context.Context) (config.Policy, error) { return store.LoadPolicy(ctx, db) }
 }
 
 // dnsResolverTimeout is the propagation timeout with a DNS resolver. A resolver can cache a

@@ -9,7 +9,6 @@ import (
 	"net/netip"
 	"os"
 	"os/signal"
-	"path"
 	"slices"
 	"strings"
 	"syscall"
@@ -241,10 +240,10 @@ func serverPolicy() (config.Policy, error) {
 		return config.Policy{}, err
 	}
 	p := config.Policy{Keys: keys}
-	if p.DefaultWithKey, err = action(viper.GetString("server.policy.default-with-key"), config.ActionManual); err != nil {
+	if p.DefaultWithKey, err = config.ParseAction(viper.GetString("server.policy.default-with-key"), config.ActionManual); err != nil {
 		return config.Policy{}, fmt.Errorf("server.policy.default-with-key: %w", err)
 	}
-	if p.DefaultWithoutKey, err = action(viper.GetString("server.policy.default-without-key"), config.ActionManual); err != nil {
+	if p.DefaultWithoutKey, err = config.ParseAction(viper.GetString("server.policy.default-without-key"), config.ActionManual); err != nil {
 		return config.Policy{}, fmt.Errorf("server.policy.default-without-key: %w", err)
 	}
 	var raw []rawRule
@@ -262,23 +261,11 @@ func serverPolicy() (config.Policy, error) {
 }
 
 func policyRule(r rawRule, keys []config.EnrollmentKey) (config.Rule, error) {
-	a, err := action(r.Action, "")
+	rule, err := config.ParseRule(config.RuleSpec{
+		Names: r.Match.Names, Hostnames: r.Match.Hostnames, CIDRs: r.Match.CIDRs, Keys: r.Match.Keys, Action: r.Action,
+	})
 	if err != nil {
 		return config.Rule{}, err
-	}
-	rule := config.Rule{Action: a, Keys: r.Match.Keys}
-	if rule.Names, err = namePatterns(r.Match.Names); err != nil {
-		return config.Rule{}, err
-	}
-	if rule.Hostnames, err = globs(r.Match.Hostnames); err != nil {
-		return config.Rule{}, err
-	}
-	for _, c := range r.Match.CIDRs {
-		prefix, parseErr := netip.ParsePrefix(c)
-		if parseErr != nil {
-			return config.Rule{}, parseErr
-		}
-		rule.CIDRs = append(rule.CIDRs, prefix.Masked())
 	}
 	for _, k := range rule.Keys {
 		if !slices.ContainsFunc(keys, func(e config.EnrollmentKey) bool { return e.Name == k }) {
@@ -286,54 +273,4 @@ func policyRule(r rawRule, keys []config.EnrollmentKey) (config.Rule, error) {
 		}
 	}
 	return rule, nil
-}
-
-// action returns s as an action, or def if s is empty.
-func action(s string, def config.Action) (config.Action, error) {
-	switch a := config.Action(strings.ToLower(s)); a {
-	case "":
-		if def == "" {
-			return "", errors.New("the action is missing, use allow, manual or deny")
-		}
-		return def, nil
-	case config.ActionAllow, config.ActionManual, config.ActionDeny:
-		return a, nil
-	default:
-		return "", fmt.Errorf("the action %q is not allow, manual or deny", s)
-	}
-}
-
-// namePatterns returns the DNS name patterns in lowercase. Each label is a glob for one label.
-// Only the first label can be "**", which matches one or more labels.
-func namePatterns(patterns []string) ([]string, error) {
-	out, err := globs(patterns)
-	if err != nil {
-		return nil, err
-	}
-	for _, p := range out {
-		for i, label := range strings.Split(p, ".") {
-			switch {
-			case label == "":
-				return nil, fmt.Errorf("the pattern %q has an empty label", p)
-			case strings.Contains(label, "**") && (label != "**" || i > 0):
-				return nil, fmt.Errorf("the pattern %q can have \"**\" only as its first label", p)
-			case strings.Contains(label, "/"):
-				return nil, fmt.Errorf("the pattern %q has a \"/\"", p)
-			}
-		}
-	}
-	return out, nil
-}
-
-// globs returns the patterns in lowercase. It returns an error for a pattern that is not valid.
-func globs(patterns []string) ([]string, error) {
-	out := make([]string, 0, len(patterns))
-	for _, p := range patterns {
-		p = strings.ToLower(p)
-		if _, err := path.Match(p, ""); err != nil {
-			return nil, fmt.Errorf("the pattern %q is not valid: %w", p, err)
-		}
-		out = append(out, p)
-	}
-	return out, nil
 }
