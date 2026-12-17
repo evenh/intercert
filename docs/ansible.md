@@ -17,7 +17,7 @@ The role does these steps:
 # defaults/main.yml
 intercert_version: "1.0.0"
 intercert_server: intercert.example.com
-intercert_enrollment_key: "{{ vault_intercert_enrollment_key }}" # From `intercert keygen`.
+intercert_enrollment_key: "{{ vault_intercert_enrollment_key }}" # From `intercert admin key-create`.
 intercert_certificates:
   - name: www.example.com
     outputs:
@@ -31,8 +31,8 @@ intercert_certificates:
     check: 127.0.0.1:443
 ```
 
-Put the hash of the enrollment key in `server.policy.keys` on the server. Keep the key itself
-only in Vault.
+Make the enrollment key and the rule that allows it in the web UI, or with
+`intercert admin key-create` and `intercert admin rule-add`. Keep the key itself only in Vault.
 
 ## Configuration template
 

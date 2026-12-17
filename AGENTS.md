@@ -18,10 +18,10 @@ TLS-ALPN-01 challenges.
 
 | Path | Contents |
 |---|---|
-| `main.go`, `cmd/` | Cobra commands: `serve`, `client`, `client enroll`, `keygen`, `admin` (the admin API with a device login), `version`. Viper reads the configuration from `--config` or `~/.intercert/config.yaml`. `client --service` runs under the Windows service control manager. |
+| `main.go`, `cmd/` | Cobra commands: `serve`, `client`, `client enroll`, `keygen` (a key for the initial policy), `admin` (the admin API with a device login: machines, keys, policy, renew, audit), `version`. Viper reads the configuration from `--config` or `~/.intercert/config.yaml`. `client --service` runs under the Windows service control manager. |
 | `proto/api/v1alpha1/` | API definition, one file for each service: `issuer.proto`, `enrollment.proto`, `admin.proto`. `certificate.proto` has the messages that they share. Run `make proto` after a change (`buf` is necessary). |
 | `pkg/api/v1alpha1/` | Generated code. Do not edit it by hand. |
-| `pkg/server/` | Issuer service (CertMagic), policy (domain allowlist in the configuration, enrollment keys, rules and defaults in the database), enrollment service, distribution of renewal events, the audit, metrics and auth interceptors, the admin API, the HTTP listener (`/healthz`, `/readyz`, `/metrics`), the PROXY v2 listener (`proxyproto.go`), the web UI (`ui.go`, templates and static files in `web/`), the server certificate sources. |
+| `pkg/server/` | Issuer service (CertMagic), policy (domain allowlist in the configuration, enrollment keys, rules and defaults in the database), enrollment service, distribution of renewal events, the audit, metrics and auth interceptors, the admin API (`admin.go`, and `admin_policy.go` for keys and rules), the HTTP listener (`/healthz`, `/readyz`, `/metrics`), the PROXY v2 listener (`proxyproto.go`), the web UI (`ui.go`, `ui_policy.go`, templates and static files in `web/`), the server certificate sources. |
 | `pkg/identity/` | Identity CA, `MachineID` (SHA-256 of the SPKI), enrollment keys and `TLSConfig`, which the server and the client share. |
 | `pkg/tlscheck/` | `Presented` (the certificate that a TLS host shows) and `Info`. The certificate check of the server and of the client use it. |
 | `pkg/store/storetest/` | `OpenDB(t)`: a migrated test database in its own schema, for tests outside `pkg/store`. |
@@ -189,6 +189,11 @@ each DNS name.
     limit, so that the method cannot reach other hosts from the server.
   - A check request on the renewal stream has a name and an ID only. The client connects
     only to the `check` address in its own configuration. Do not send an address to a client.
+  - `CreateEnrollmentKey` is the only place that makes a key. The server keeps only the hash and
+    shows the key once. Do not log the key or put it in an audit entry. The UI page that shows the
+    key must send `Cache-Control: no-store`.
+  - The policy is in the database. A change of a rule or a key goes through `AdminService`, which
+    checks the rule with `config.ParseRule` and makes sure that each key exists.
   - Each admin method calls `require` with its role first. A decision writes its audit entry in
     the same transaction (`store.InTx`).
 - Each path that gives a certificate or a renewal event to a machine must call

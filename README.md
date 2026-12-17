@@ -195,24 +195,18 @@ the time and the source address of the last call. Behind a load balancer, the ad
 correct only if the load balancer keeps the source address or sends a PROXY header (see
 "PROXY protocol").
 
-1. Make an enrollment key on any computer:
+1. Make an enrollment key. Use the web UI (Keys, then Make key) or the command line:
 
    ```bash
-   intercert keygen
+   intercert admin key-create ansible-prod --expires 2027-06-30
    ```
 
-2. Put the hash in the server configuration. The expiry date is optional.
+   The server shows the key once and keeps only its hash. The expiry date is optional.
 
-   ```yaml
-   server:
-     policy:
-       keys:
-         - name: ansible-prod
-           sha256: 9f2c...
-           expires: 2027-06-30
-       rules:
-         - match: { keys: ["ansible-prod"], names: ["*.example.com"] }
-           action: allow
+2. Add a rule that allows the key. Use the web UI (Policy) or the command line:
+
+   ```bash
+   intercert admin rule-add --action allow --key ansible-prod --name '*.example.com'
    ```
 
    Without a rule, a known key does not approve the machine. The rule also limits the names
