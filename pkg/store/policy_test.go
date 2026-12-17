@@ -102,33 +102,3 @@ func TestPolicyRules(t *testing.T) {
 		t.Errorf("update of a missing rule: error = %v, want ErrRuleNotFound", err)
 	}
 }
-
-// TestSeedPolicy makes sure that the first call writes the policy and that later calls do not
-// change what the administrators did.
-func TestSeedPolicy(t *testing.T) {
-	t.Parallel()
-	db := testDB(t)
-	ctx := t.Context()
-	p := config.Policy{
-		Keys:           []config.EnrollmentKey{{Name: "ansible", SHA256: "aa"}},
-		Rules:          []config.Rule{{Keys: []string{"ansible"}, Action: config.ActionAllow}},
-		DefaultWithKey: config.ActionAllow, DefaultWithoutKey: config.ActionDeny,
-	}
-	if seeded, err := SeedPolicy(ctx, db, p); err != nil || !seeded {
-		t.Fatalf("first SeedPolicy = %t, %v, want true", seeded, err)
-	}
-	got, err := LoadPolicy(ctx, db)
-	if err != nil || len(got.Keys) != 1 || len(got.Rules) != 1 ||
-		got.DefaultWithKey != config.ActionAllow || got.DefaultWithoutKey != config.ActionDeny {
-		t.Fatalf("LoadPolicy = %+v, %v", got, err)
-	}
-	if err = DeleteEnrollmentKey(ctx, db, "ansible"); err != nil {
-		t.Fatal(err)
-	}
-	if seeded, seedErr := SeedPolicy(ctx, db, p); seedErr != nil || seeded {
-		t.Errorf("second SeedPolicy = %t, %v, want false", seeded, seedErr)
-	}
-	if keys, _ := ListEnrollmentKeys(ctx, db); len(keys) != 0 {
-		t.Errorf("the second SeedPolicy added %d keys back", len(keys))
-	}
-}

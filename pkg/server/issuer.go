@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"log/slog"
 	"strings"
-	"sync"
 	"time"
 
 	"github.com/evenh/intercert/pkg/config"
@@ -23,7 +22,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus"
 	"go.uber.org/zap"
 	"golang.org/x/sync/singleflight"
-	"golang.org/x/time/rate"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
@@ -46,7 +44,6 @@ type IssuerService struct {
 	acmeEvents *prometheus.CounterVec // Nil in tests that make an IssuerService directly.
 	expiry     *prometheus.GaugeVec
 
-	orders  newOrders          // Limits the new ACME orders of each machine.
 	obtains singleflight.Group // Concurrent requests for one name share one ManageSync.
 }
 
@@ -54,36 +51,10 @@ type IssuerService struct {
 // online window of the admin API, so a connected machine is always online.
 const presenceInterval = 20 * time.Second
 
-const (
-	// newOrdersPerHour and newOrdersBurst limit the new ACME orders of one machine on one
-	// replica. A new order is a name without a certificate in storage. The ACME CA limits new
-	// certificates for each registered domain, and all machines share that limit.
-	newOrdersPerHour = 10
-	newOrdersBurst   = 10
-)
-
-// newOrders limits the new ACME orders of each machine.
-// ponytail: the limit applies on each replica, and the map grows with the number of machines.
-// The count of ACME orders in the database limits all replicas together (acmeBlocked).
-type newOrders struct {
-	mu       sync.Mutex
-	machines map[string]*rate.Limiter
-}
-
-// allow reports whether the machine with the ID id can start a new ACME order now.
-func (o *newOrders) allow(id string) bool {
-	o.mu.Lock()
-	defer o.mu.Unlock()
-	if o.machines == nil {
-		o.machines = make(map[string]*rate.Limiter)
-	}
-	l, ok := o.machines[id]
-	if !ok {
-		l = rate.NewLimiter(rate.Every(time.Hour/newOrdersPerHour), newOrdersBurst)
-		o.machines[id] = l
-	}
-	return l.Allow()
-}
+// newOrdersPerHour limits the new ACME orders of one machine. A new order is a name without a
+// certificate in storage. The database holds the count, so all replicas share the limit. The
+// ACME CA limits new certificates for each registered domain, and all machines share that limit.
+const newOrdersPerHour = 10
 
 // keyType is the type of the private keys of new certificates. ECDSA P-384 follows CNSA 1.0
 // and the recommendation of Let's Encrypt (https://letsencrypt.org/2026/12/03/crypto-algorithms).
@@ -256,17 +227,8 @@ func (s *IssuerService) IssueCert(ctx context.Context, req *api.IssueCertRequest
 
 	// A name without a certificate in storage needs a new ACME order.
 	if _, cacheErr := s.magic.CacheManagedCertificate(ctx, dnsName); cacheErr != nil {
-		if !s.orders.allow(m.ID) {
-			reqLog.WarnContext(ctx, "the machine started too many new ACME orders")
-			return nil, status.Errorf(codes.ResourceExhausted, "a machine can get at most %d new certificates in one hour", newOrdersPerHour)
-		}
-		// The count of all replicas is in the database, so the server does not use up a limit of the CA.
-		why, blockErr := acmeBlocked(ctx, s.db, dnsName)
-		if blockErr != nil {
-			reqLog.WarnContext(ctx, "cannot count the ACME orders", slog.Any("error", blockErr))
-		} else if why != "" {
-			reqLog.WarnContext(ctx, "a new ACME order would break a rate limit", slog.String("reason", why))
-			return nil, status.Errorf(codes.ResourceExhausted, "the server cannot order a certificate for %s now: %s", dnsName, why)
+		if err = s.allowNewOrder(ctx, reqLog, m.ID, dnsName); err != nil {
+			return nil, err
 		}
 	}
 	// ManageSync gets the certificate from the CA, or from storage when it is already there.
@@ -451,4 +413,31 @@ func (s *IssuerService) collectors() []prometheus.Collector {
 			Help: "Open renewal streams on this replica.",
 		}, func() float64 { return float64(s.renewals.count()) }),
 	}
+}
+
+// allowNewOrder returns a gRPC error if a new ACME order of the machine for the name is not
+// possible now: the machine started too many orders, or an order would break a rate limit.
+func (s *IssuerService) allowNewOrder(ctx context.Context, reqLog *slog.Logger, machineID, dnsName string) error {
+	if s.db != nil {
+		allowed, err := store.AllowOrder(ctx, s.db, machineID, newOrdersPerHour, time.Hour)
+		if err != nil {
+			reqLog.ErrorContext(ctx, "cannot count the new ACME orders of the machine", slog.Any("error", err))
+			return status.Error(codes.Unavailable, "cannot count the new orders")
+		}
+		if !allowed {
+			reqLog.WarnContext(ctx, "the machine started too many new ACME orders")
+			return status.Errorf(codes.ResourceExhausted, "a machine can get at most %d new certificates in one hour", newOrdersPerHour)
+		}
+	}
+	// The count of all replicas is in the database, so the server does not use up a limit of the CA.
+	why, err := acmeBlocked(ctx, s.db, dnsName)
+	if err != nil {
+		reqLog.WarnContext(ctx, "cannot count the ACME orders", slog.Any("error", err))
+		return nil
+	}
+	if why != "" {
+		reqLog.WarnContext(ctx, "a new ACME order would break a rate limit", slog.String("reason", why))
+		return status.Errorf(codes.ResourceExhausted, "the server cannot order a certificate for %s now: %s", dnsName, why)
+	}
+	return nil
 }

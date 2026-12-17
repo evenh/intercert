@@ -8,8 +8,7 @@ import (
 	"strings"
 )
 
-// RuleSpec is a policy rule as text, from the admin API or the initial configuration of the
-// server. ParseRule makes a Rule from it.
+// RuleSpec is a policy rule as text, from the admin API. ParseRule makes a Rule from it.
 type RuleSpec struct {
 	Names     []string
 	Hostnames []string

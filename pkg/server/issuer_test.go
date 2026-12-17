@@ -13,7 +13,6 @@ import (
 	"math/big"
 	"slices"
 	"testing"
-	"testing/synctest"
 	"time"
 
 	"github.com/caddyserver/certmagic"
@@ -140,28 +139,4 @@ func TestPEMEncodingRoundTrip(t *testing.T) {
 			}
 		})
 	}
-}
-
-// TestNewOrders makes sure that each machine gets newOrdersBurst new orders at once, and one
-// more after the refill time.
-func TestNewOrders(t *testing.T) {
-	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		var o newOrders
-		for range newOrdersBurst {
-			if !o.allow("m1") {
-				t.Fatal("refused an order in the burst")
-			}
-		}
-		if o.allow("m1") {
-			t.Fatal("allowed an order over the burst")
-		}
-		if !o.allow("m2") {
-			t.Fatal("the limit of one machine applies to another")
-		}
-		time.Sleep(time.Hour / newOrdersPerHour)
-		if !o.allow("m1") {
-			t.Fatal("refused an order after the refill time")
-		}
-	})
 }

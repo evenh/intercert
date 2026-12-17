@@ -258,39 +258,6 @@ func LoadPolicy(ctx context.Context, db *sql.DB) (config.Policy, error) {
 	return p, nil
 }
 
-// SeedPolicy writes p to the database if no server did it before, and tells whether it did. It
-// is the initial policy from the configuration file. After the first start, the administrators
-// manage the policy and the server ignores the configuration file for it.
-func SeedPolicy(ctx context.Context, db *sql.DB, p config.Policy) (bool, error) {
-	seeded := false
-	err := InTx(ctx, db, func(tx *sql.Tx) error {
-		var done bool
-		if err := tx.QueryRowContext(ctx, "SELECT seeded FROM policy_defaults FOR UPDATE").Scan(&done); err != nil {
-			return fmt.Errorf("read the policy seed: %w", err)
-		}
-		if done {
-			return nil
-		}
-		for _, k := range p.Keys {
-			if err := AddEnrollmentKey(ctx, tx, EnrollmentKey{EnrollmentKey: k, CreatedBy: "configuration"}); err != nil {
-				return err
-			}
-		}
-		for _, r := range p.Rules {
-			if _, err := AddPolicyRule(ctx, tx, PolicyRule{Rule: r, Comment: "from the configuration file"}); err != nil {
-				return err
-			}
-		}
-		if _, err := tx.ExecContext(ctx, "UPDATE policy_defaults SET with_key = $1, without_key = $2, seeded = true",
-			string(p.DefaultWithKey), string(p.DefaultWithoutKey)); err != nil {
-			return fmt.Errorf("write the policy defaults: %w", err)
-		}
-		seeded = true
-		return nil
-	})
-	return seeded, err
-}
-
 // splitArray returns the values of a text array that array_to_string joined with the unit
 // separator. A value cannot have this character. An empty array gives nil.
 func splitArray(s string) []string {

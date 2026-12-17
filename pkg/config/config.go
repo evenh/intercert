@@ -21,6 +21,9 @@ type ServerConfig struct {
 	// TrustedProxies are the addresses that can send a PROXY header. If it is empty, no
 	// address can send one.
 	TrustedProxies []netip.Prefix
+	// HistoryRetention is how long the database keeps the history: the audit of the
+	// administrators, the ACME events and the orders of the machines.
+	HistoryRetention time.Duration
 	// Agree is true when the operator accepts the Terms of Service of the ACME CA.
 	Agree       bool
 	Directory   string // URL of the ACME directory.
@@ -45,8 +48,6 @@ type ServerConfig struct {
 	// makes a CA and keeps it in the database.
 	IdentityCACertFile string
 	IdentityCAKeyFile  string
-	// Policy decides which machines and DNS names the server approves.
-	Policy Policy
 	// DNSPropagationDelay is the time that the server waits after it writes a DNS-01 record and
 	// before it starts the propagation check. Zero means no wait.
 	DNSPropagationDelay time.Duration
@@ -91,7 +92,7 @@ const (
 	ActionDeny   Action = "deny"
 )
 
-// Policy is the policy of the server: enrollment keys, rules and defaults.
+// Policy is the policy of the server: enrollment keys, rules and defaults. The database holds it.
 type Policy struct {
 	Keys []EnrollmentKey
 	// Rules are evaluated in order. The first rule that matches decides.
@@ -111,7 +112,7 @@ type Rule struct {
 	Action    Action
 }
 
-// EnrollmentKey is a named, reusable enrollment key. The configuration holds only its hash.
+// EnrollmentKey is a named, reusable enrollment key. The database holds only its hash.
 type EnrollmentKey struct {
 	Name    string
 	SHA256  string    // Hex SHA-256 of the key.

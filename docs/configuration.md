@@ -10,9 +10,9 @@ intercert reads its configuration from these sources. The first source that has 
    is not an error.
 4. The default value.
 
-The lists `server.policy.keys`, `server.policy.rules` and `client.certificates` come only from
-the configuration file. The server reads `server.policy` only at its first start with a new
-database. A key that ends in `-file` holds the path of a file with a secret. The
+The list `client.certificates` comes only from the configuration file. The server has no
+configuration for the policy. The administrators manage it in the web UI and with
+`intercert admin`. A key that ends in `-file` holds the path of a file with a secret. The
 secret itself is never a key.
 
 ## All commands
@@ -46,20 +46,7 @@ secret itself is never a key.
 | `server.identity-ca-cert-file` | `--identity-ca-cert-file` | | PEM file with the identity CA. Without it, the server makes a CA and keeps it in the database. |
 | `server.identity-ca-key-file` | `--identity-ca-key-file` | | PEM file with the key of the identity CA. |
 | `server.identity-lifetime` | `--identity-lifetime` | `720h` | Lifetime of an identity certificate, from `1h` to `8760h`. |
-
-### `server.policy`
-
-The README ("Policy") tells how the server uses these keys. These keys are the initial policy.
-The first server that starts with a new database writes them to the database. After that, the
-administrators manage the enrollment keys, the rules and the defaults in the web UI and with
-`intercert admin`, and the server ignores these keys.
-
-| Key | Default | Description |
-|---|---|---|
-| `server.policy.keys` | | Enrollment keys. Each has `name`, `sha256` (the hex SHA-256 of the key, from `printf %s "$KEY" | sha256sum`) and an optional `expires` (`2006-01-02`). |
-| `server.policy.rules` | | Rules in order. Each has `match` (`names`, `hostnames`, `cidrs`, `keys`) and `action` (`allow`, `manual` or `deny`). |
-| `server.policy.default-with-key` | `manual` | The action when no rule matches and the machine has a known enrollment key. |
-| `server.policy.default-without-key` | `manual` | The action when no rule matches and the machine has no enrollment key. |
+| `server.history-retention` | `--history-retention` | `2160h` | How long the database keeps the audit, the ACME events and the orders of the machines (90 days). Not less than `168h`. Each replica removes older rows each hour. |
 
 ### `server.oidc`
 

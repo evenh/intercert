@@ -2,15 +2,11 @@ package cmd
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
 	"errors"
 	"fmt"
 	"net/netip"
 	"os"
 	"os/signal"
-	"slices"
-	"strings"
 	"syscall"
 	"time"
 
@@ -29,6 +25,10 @@ const (
 	// defaultIdentityLifetime is the default lifetime of an identity certificate.
 	defaultIdentityLifetime = 30 * 24 * time.Hour
 	defaultShutdownDelay    = 5 * time.Second
+	// defaultHistoryRetention is 90 days. minHistoryRetention is the window of the ACME limits
+	// that the Insights page counts.
+	defaultHistoryRetention = 90 * 24 * time.Hour
+	minHistoryRetention     = 7 * 24 * time.Hour
 	// minIdentityLifetime and maxIdentityLifetime limit the identity lifetime.
 	minIdentityLifetime = time.Hour
 	maxIdentityLifetime = 365 * 24 * time.Hour
@@ -55,6 +55,8 @@ func init() {
 	flags.Duration("identity-lifetime", defaultIdentityLifetime,
 		"Lifetime of a machine identity certificate, from 1h to 8760h. The client renews it at 2/3 of the lifetime")
 	flags.DurationP("expiry", "x", defaultExpiryCheck, "Interval between two checks for certificates to renew")
+	flags.Duration("history-retention", defaultHistoryRetention,
+		"How long the database keeps the audit, the ACME events and the orders of the machines. Not less than 168h (7 days)")
 	flags.String("http-addr", ":6301", "Address of the HTTP listener for /healthz, /readyz and /metrics")
 	flags.Duration("shutdown-delay", defaultShutdownDelay, "Time between SIGTERM and the stop of the gRPC listener. In this time /readyz gives 503")
 	flags.StringSlice("trusted-proxies", nil, "Networks (CIDR) that can send a PROXY v2 header. Without it, the server refuses each header")
@@ -67,7 +69,7 @@ func init() {
 		"port", "agree", "directory", "dns-provider", "domains", "email", "expiry",
 		"database-url", "encryption-key-file", "hostname", "tls-cert-file", "tls-key-file",
 		"identity-ca-cert-file", "identity-ca-key-file", "identity-lifetime", "dns-propagation-delay",
-		"dns-over-https", "http-addr", "shutdown-delay", "trusted-proxies")
+		"dns-over-https", "history-retention", "http-addr", "shutdown-delay", "trusted-proxies")
 }
 
 var serveCmd = &cobra.Command{
@@ -90,6 +92,7 @@ var serveCmd = &cobra.Command{
 			DatabaseURL:       viper.GetString("server.database-url"),
 			EncryptionKeyFile: viper.GetString("server.encryption-key-file"),
 			ExpiryCheckAt:     viper.GetDuration("server.expiry"),
+			HistoryRetention:  viper.GetDuration("server.history-retention"),
 
 			Hostname:           viper.GetString("server.hostname"),
 			TLSCertFile:        viper.GetString("server.tls-cert-file"),
@@ -107,11 +110,10 @@ var serveCmd = &cobra.Command{
 			}
 			c.TrustedProxies = append(c.TrustedProxies, prefix.Masked())
 		}
-		policy, err := serverPolicy()
-		if err != nil {
-			return err
+		if viper.IsSet("server.policy") {
+			logger.Warn("the server ignores server.policy. Manage the policy in the web UI or with `intercert admin`")
 		}
-		c.Policy = policy
+		var err error
 		if c.OIDC, err = oidcConfig(); err != nil {
 			return err
 		}
@@ -177,100 +179,9 @@ func validateServerConfig(c *config.ServerConfig) error {
 		return errors.New("set --hostname, or --tls-cert-file and --tls-key-file")
 	case c.IdentityLifetime < minIdentityLifetime || c.IdentityLifetime > maxIdentityLifetime:
 		return fmt.Errorf("--identity-lifetime is %s, it must be from %s to %s", c.IdentityLifetime, minIdentityLifetime, maxIdentityLifetime)
+	case c.HistoryRetention < minHistoryRetention:
+		return fmt.Errorf("--history-retention is %s, it must be %s or more", c.HistoryRetention, minHistoryRetention)
 	default:
 		return nil
 	}
-}
-
-// rawEnrollmentKey is one entry of server.policy.keys in the configuration file.
-type rawEnrollmentKey struct {
-	Name    string `mapstructure:"name"`
-	SHA256  string `mapstructure:"sha256"`
-	Expires any    `mapstructure:"expires"` // A YAML date, or a string in the form 2006-01-02.
-}
-
-// enrollmentKeys reads server.policy.keys from the configuration file.
-func enrollmentKeys() ([]config.EnrollmentKey, error) {
-	var raw []rawEnrollmentKey
-	if err := viper.UnmarshalKey("server.policy.keys", &raw); err != nil {
-		return nil, fmt.Errorf("read server.policy.keys: %w", err)
-	}
-	keys := make([]config.EnrollmentKey, 0, len(raw))
-	for i, r := range raw {
-		if r.Name == "" {
-			return nil, fmt.Errorf("server.policy.keys[%d] has no name", i)
-		}
-		if _, err := hex.DecodeString(r.SHA256); err != nil || len(r.SHA256) != sha256.Size*2 {
-			return nil, fmt.Errorf("the sha256 of enrollment key %q must be 64 hex characters", r.Name)
-		}
-		key := config.EnrollmentKey{Name: r.Name, SHA256: strings.ToLower(r.SHA256)}
-		switch expires := r.Expires.(type) {
-		case nil:
-		case time.Time:
-			key.Expires = expires
-		case string:
-			t, err := time.Parse(time.DateOnly, expires)
-			if err != nil {
-				return nil, fmt.Errorf("the expiry date of enrollment key %q: %w", r.Name, err)
-			}
-			key.Expires = t
-		default:
-			return nil, fmt.Errorf("the expiry date of enrollment key %q must have the form 2006-01-02", r.Name)
-		}
-		keys = append(keys, key)
-	}
-	return keys, nil
-}
-
-// rawRule is one entry of server.policy.rules in the configuration file.
-type rawRule struct {
-	Match struct {
-		Names     []string `mapstructure:"names"`
-		Hostnames []string `mapstructure:"hostnames"`
-		CIDRs     []string `mapstructure:"cidrs"`
-		Keys      []string `mapstructure:"keys"`
-	} `mapstructure:"match"`
-	Action string `mapstructure:"action"`
-}
-
-// serverPolicy reads server.policy from the configuration file.
-func serverPolicy() (config.Policy, error) {
-	keys, err := enrollmentKeys()
-	if err != nil {
-		return config.Policy{}, err
-	}
-	p := config.Policy{Keys: keys}
-	if p.DefaultWithKey, err = config.ParseAction(viper.GetString("server.policy.default-with-key"), config.ActionManual); err != nil {
-		return config.Policy{}, fmt.Errorf("server.policy.default-with-key: %w", err)
-	}
-	if p.DefaultWithoutKey, err = config.ParseAction(viper.GetString("server.policy.default-without-key"), config.ActionManual); err != nil {
-		return config.Policy{}, fmt.Errorf("server.policy.default-without-key: %w", err)
-	}
-	var raw []rawRule
-	if err = viper.UnmarshalKey("server.policy.rules", &raw); err != nil {
-		return config.Policy{}, fmt.Errorf("read server.policy.rules: %w", err)
-	}
-	for i, r := range raw {
-		rule, ruleErr := policyRule(r, keys)
-		if ruleErr != nil {
-			return config.Policy{}, fmt.Errorf("server.policy.rules[%d]: %w", i, ruleErr)
-		}
-		p.Rules = append(p.Rules, rule)
-	}
-	return p, nil
-}
-
-func policyRule(r rawRule, keys []config.EnrollmentKey) (config.Rule, error) {
-	rule, err := config.ParseRule(config.RuleSpec{
-		Names: r.Match.Names, Hostnames: r.Match.Hostnames, CIDRs: r.Match.CIDRs, Keys: r.Match.Keys, Action: r.Action,
-	})
-	if err != nil {
-		return config.Rule{}, err
-	}
-	for _, k := range rule.Keys {
-		if !slices.ContainsFunc(keys, func(e config.EnrollmentKey) bool { return e.Name == k }) {
-			return config.Rule{}, fmt.Errorf("the enrollment key %q is not in server.policy.keys", k)
-		}
-	}
-	return rule, nil
 }

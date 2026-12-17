@@ -75,7 +75,7 @@ Each configuration key can also come from an environment variable. The name is t
 uppercase with the prefix `INTERCERT_`, and `_` in place of `.` and `-`. For example,
 `INTERCERT_SERVER_DATABASE_URL` sets `server.database-url`. A flag has priority over the
 environment, and the environment has priority over the configuration file. The lists
-`server.policy` and `client.certificates` come only from the file.
+`client.certificates` comes only from the file.
 
 ### TLS
 
@@ -232,8 +232,8 @@ the same error. The log of the server tells why.
 The server also limits each machine:
 
 - At most 100 DNS names wait for an administrator. Then a new name gets `ResourceExhausted`.
-- At most 10 new certificates in one hour on each replica, with a burst of 10. A name that
-  has a certificate in storage does not count.
+- At most 10 new certificates in one hour for each machine, for all replicas together. A name
+  that has a certificate in storage does not count.
 - No new order if the orders of all replicas used up a rate limit of the CA (see "Insights").
   The server counts the orders in the database. The machine gets `ResourceExhausted` and asks
   again later.
@@ -349,9 +349,16 @@ certificates that expire in 7 and in 30 days, the certificates that expire first
 orders of the last 7 days. It also shows the use of the rate limits of Let's Encrypt: new orders
 for the account, certificates for a registered domain, certificates for the same name, and
 failed orders for a name. The CA does not tell how much of a limit is left. The server counts its
-own orders in the database for 30 days, so the numbers are an estimate. Orders of other ACME
+own orders in the database, so the numbers are an estimate. Orders of other ACME
 clients on the same account or domain are not in the count. The server uses the same count to
 refuse a new order or a forced renewal that would break a limit.
+
+## History
+
+The database keeps the audit of the administrators, the ACME events and the orders of the
+machines for 90 days. Set `server.history-retention` to change this. The least value is 7 days,
+because the Insights page counts the orders of 7 days. Each replica removes the older rows at
+start and then each hour.
 
 ## Policy
 
@@ -359,33 +366,23 @@ The policy decides each enrollment and each DNS name. The server applies it at e
 request and at each renewal event. Thus a change of the policy applies at the next request.
 
 The enrollment keys, the rules and the two defaults are in the database. The administrators
-manage them in the web UI and with `intercert admin`. The `server.policy` keys in the
-configuration file are only the initial policy: the first replica that starts writes them to
-the database, and later starts ignore them. Use this to set up a server that has no OIDC
-issuer yet.
+manage them in the web UI and with `intercert admin`. The server has no configuration for the
+policy. A new database has no keys and no rules, and both defaults are `manual`. Thus the server
+approves nothing until an administrator decides or adds a rule. Without OIDC, no administrator
+can decide.
 
 1. The domain allowlist applies first. A name that is not in it is denied.
 2. The rules apply in order. The first rule that matches decides.
 3. If no rule matches, `default-with-key` or `default-without-key` decides. Both are `manual` by
    default. Names have no owner, so a machine with `allow` can get each name in the allowlist.
 
-The initial policy in the configuration file has this format. The web UI has the same fields.
+A rule has these fields in the web UI and in the commands of `intercert admin`:
 
-```yaml
-server:
-  policy:
-    default-with-key: manual      # allow | manual | deny
-    default-without-key: manual
-    keys:
-      - name: ansible-prod
-        sha256: 9f2c...
-    rules:
-      - match: { names: ["**.pci.example.com"] }
-        action: manual            # also with a key, at each depth below pci.example.com
-      - match: { names: ["*.db.example.com"], keys: ["ansible-prod"], cidrs: ["10.20.0.0/16"] }
-        action: allow
-      - match: { hostnames: ["lab-*"] }
-        action: deny
+```bash
+intercert admin rule-add --action manual --name '**.pci.example.com'   # also with a key
+intercert admin rule-add --action allow --name '*.db.example.com' --key ansible-prod --cidr 10.20.0.0/16
+intercert admin rule-add --action deny --hostname 'lab-*'
+intercert admin policy-defaults --with-key manual --without-key manual
 ```
 
 - Each match field is optional. All fields that are set must match. One value in a field must

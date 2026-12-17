@@ -20,13 +20,6 @@ data:
       # database, mount the CA and add sslrootcert=<file>.
       database-url: postgres://intercert@intercert-db.corp.example:5432/intercert?sslmode=verify-full
       encryption-key-file: /secrets/encryption.key
-      policy:
-        keys:
-          - name: ansible-prod
-            sha256: "<64 hex characters: printf %s $KEY | sha256sum>"
-        rules:
-          - match: { keys: [ansible-prod], names: ["*.corp.example"] }
-            action: allow
       oidc:
         public-url: https://intercert.corp.example
         client-secret-file: /azure/AZURE_APP_CLIENT_SECRET

@@ -45,15 +45,6 @@ func Run(ctx context.Context, config *config.ServerConfig, userAgent string, log
 		return err
 	}
 
-	// The first start writes the policy of the configuration file to the database. Then the
-	// administrators manage it, and the server ignores the configuration file for it.
-	if seeded, seedErr := store.SeedPolicy(ctx, db, config.Policy); seedErr != nil {
-		return seedErr
-	} else if seeded {
-		logger.InfoContext(ctx, "wrote the policy of the configuration file to the database",
-			"keys", len(config.Policy.Keys), "rules", len(config.Policy.Rules))
-	}
-
 	issuerService, err := NewIssuerService(config, db, storage, userAgent, logger)
 	if err != nil {
 		return err
@@ -73,6 +64,7 @@ func Run(ctx context.Context, config *config.ServerConfig, userAgent string, log
 	wg.Go(func() {
 		store.Listen(ctx, db, logger.With("component", "notifications"), issuerService.checks.handle)
 	})
+	wg.Go(func() { pruneHistory(ctx, db, config.HistoryRetention, logger.With("component", "retention")) })
 	auth := newAuthenticator(func(ctx context.Context, id, ip string) (store.Machine, error) {
 		return store.SeenMachine(ctx, db, id, ip)
 	}, logger.With("component", "auth"))

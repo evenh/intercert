@@ -25,8 +25,7 @@ CREATE TABLE policy_rules (
 CREATE TABLE policy_defaults (
     singleton   boolean PRIMARY KEY DEFAULT true CHECK (singleton),
     with_key    text NOT NULL DEFAULT 'manual' CHECK (with_key IN ('allow', 'manual', 'deny')),
-    without_key text NOT NULL DEFAULT 'manual' CHECK (without_key IN ('allow', 'manual', 'deny')),
-    seeded      boolean NOT NULL DEFAULT false
+    without_key text NOT NULL DEFAULT 'manual' CHECK (without_key IN ('allow', 'manual', 'deny'))
 );
 INSERT INTO policy_defaults DEFAULT VALUES;
 
