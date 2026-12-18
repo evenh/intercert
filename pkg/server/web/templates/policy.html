@@ -5,19 +5,19 @@
 <p class="text-secondary">The first rule that matches decides. A name that is not in the domain allowlist of the server is always denied. If no rule matches, the defaults below decide. A change applies at the next request.</p>
 
 <h2 class="h6 text-secondary text-uppercase mb-2">Rules</h2>
-<div class="panel mb-4">
+<div class="card shadow-sm overflow-auto mb-4">
 {{if .Data.Policy.GetRules}}
-  <table class="table align-middle">
+  <table class="table mb-0 align-middle">
     <thead><tr><th>#</th><th>Action</th><th>DNS names</th><th>Hostnames</th><th>Address ranges</th><th>Keys</th><th>Comment</th>{{if .Admin}}<th></th>{{end}}</tr></thead>
     <tbody>
     {{range $i, $r := .Data.Policy.GetRules}}
       <tr>
         <td class="text-secondary">{{inc $i}}</td>
         <td>{{template "state" (actionText $r.GetAction)}}</td>
-        <td class="mono">{{join $r.GetNames}}</td>
-        <td class="mono">{{join $r.GetHostnames}}</td>
-        <td class="mono">{{join $r.GetCidrs}}</td>
-        <td class="mono">{{join $r.GetKeys}}</td>
+        <td class="font-monospace small">{{join $r.GetNames}}</td>
+        <td class="font-monospace small">{{join $r.GetHostnames}}</td>
+        <td class="font-monospace small">{{join $r.GetCidrs}}</td>
+        <td class="font-monospace small">{{join $r.GetKeys}}</td>
         <td class="text-secondary">{{$r.GetComment}}</td>
         {{if $.Admin}}<td class="text-end text-nowrap">
           <form method="post" action="/policy/rules/{{$r.GetId}}/up" class="d-inline"><button class="btn btn-sm btn-outline-secondary" title="Move up" aria-label="Move rule {{inc $i}} up"{{if eq $i 0}} disabled{{end}}>&#9650;</button></form>
@@ -30,12 +30,12 @@
     </tbody>
   </table>
 {{else}}
-  <p class="empty mb-0">No rules. The defaults decide each enrollment and each name.</p>
+  <p class="text-secondary text-center py-5 px-3 mb-0">No rules. The defaults decide each enrollment and each name.</p>
 {{end}}
 </div>
 
 <h2 class="h6 text-secondary text-uppercase mb-2">Defaults</h2>
-<div class="panel p-3 mb-4">
+<div class="card shadow-sm overflow-auto p-3 mb-4">
   <form method="post" action="/policy/defaults" class="row g-3 align-items-end">
     <div class="col-sm-4">
       <label class="form-label" for="with_key">Machine with a known enrollment key</label>
@@ -57,23 +57,23 @@
 {{if .Admin}}
 {{$e := .Data.Edit}}
 <h2 class="h6 text-secondary text-uppercase mb-2" id="rule-form">{{if $e.GetId}}Edit rule{{else}}Add a rule at the end{{end}}</h2>
-<div class="panel p-3">
+<div class="card shadow-sm overflow-auto p-3">
   <form method="post" action="/policy/rules{{if $e.GetId}}/{{$e.GetId}}{{end}}">
     <p class="text-secondary small">Each field is optional. A rule matches if each field that you fill matches. A field matches if one of its lines matches. Without a field, the rule matches everything. For an enrollment, only the fields without DNS names apply.</p>
     <div class="row g-3">
       <div class="col-md-6">
         <label class="form-label" for="names">DNS names</label>
-        <textarea id="names" name="names" rows="3" class="form-control mono" placeholder="*.db.example.com&#10;**.pci.example.com">{{join $e.GetNames "\n"}}</textarea>
+        <textarea id="names" name="names" rows="3" class="form-control font-monospace small" placeholder="*.db.example.com&#10;**.pci.example.com">{{join $e.GetNames "\n"}}</textarea>
         <div class="form-text">One pattern on each line. <code>*</code> is one label. <code>**</code> as the first label is one or more labels.</div>
       </div>
       <div class="col-md-6">
         <label class="form-label" for="hostnames">Hostnames</label>
-        <textarea id="hostnames" name="hostnames" rows="3" class="form-control mono" placeholder="lab-*">{{join $e.GetHostnames "\n"}}</textarea>
+        <textarea id="hostnames" name="hostnames" rows="3" class="form-control font-monospace small" placeholder="lab-*">{{join $e.GetHostnames "\n"}}</textarea>
         <div class="form-text">Globs on the host name that the machine sent. The machine chooses it, so do not use <em>allow</em> with only this field.</div>
       </div>
       <div class="col-md-6">
         <label class="form-label" for="cidrs">Address ranges</label>
-        <textarea id="cidrs" name="cidrs" rows="2" class="form-control mono" placeholder="10.20.0.0/16">{{join $e.GetCidrs "\n"}}</textarea>
+        <textarea id="cidrs" name="cidrs" rows="2" class="form-control font-monospace small" placeholder="10.20.0.0/16">{{join $e.GetCidrs "\n"}}</textarea>
       </div>
       <div class="col-md-6">
         <span class="form-label d-block">Enrollment keys</span>

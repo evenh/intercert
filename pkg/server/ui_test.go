@@ -364,3 +364,25 @@ func TestUIPolicy(t *testing.T) {
 		t.Errorf("/audit = %d, want the policy changes", res.StatusCode)
 	}
 }
+
+// TestUICertificates makes sure that the page needs a session, shows the names of the machines,
+// and has the checkbox for the superseded certificates.
+func TestUICertificates(t *testing.T) {
+	t.Parallel()
+	u := newUITest(t)
+	if err := store.DecideNames(t.Context(), u.ui.admin.db, "m1", store.NameAllowed, []string{"web.example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	_, viewer := u.login([]string{"intercert.read"})
+	res, body := u.request(http.MethodGet, "/certificates", viewer, nil)
+	if res.StatusCode != http.StatusOK || !strings.Contains(body, "web.example.com") || !strings.Contains(body, "no certificate") ||
+		!strings.Contains(body, "Show superseded certificates") || strings.Contains(body, " checked") {
+		t.Errorf("GET /certificates = %d, want the name, no certificate and an unchecked box", res.StatusCode)
+	}
+	if res, body = u.request(http.MethodGet, "/certificates?superseded=1", viewer, nil); res.StatusCode != http.StatusOK || !strings.Contains(body, " checked") {
+		t.Errorf("GET /certificates?superseded=1 = %d, want a checked box", res.StatusCode)
+	}
+	if res, _ = u.request(http.MethodGet, "/certificates", nil, nil); res.StatusCode != http.StatusSeeOther {
+		t.Errorf("GET /certificates without a session = %d, want a redirect to the login", res.StatusCode)
+	}
+}

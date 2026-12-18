@@ -1,14 +1,14 @@
 {{define "content"}}
 <h1 class="h4 mb-3">Enrollment keys</h1>
 <p class="text-secondary">A machine uses an enrollment key to enroll. The server keeps only the hash of a key, and shows the key once when you make it. A rule can match the name of a key. A machine that enrolled keeps its identity if you delete the key.</p>
-<div class="panel mb-4">
+<div class="card shadow-sm overflow-auto mb-4">
 {{if .Data}}
-  <table class="table align-middle">
+  <table class="table mb-0 align-middle">
     <thead><tr><th>Name</th><th>Expires</th><th>Made</th><th>Made by</th>{{if .Admin}}<th></th>{{end}}</tr></thead>
     <tbody>
     {{range .Data}}
       <tr>
-        <td class="mono">{{.GetName}}</td>
+        <td class="font-monospace small">{{.GetName}}</td>
         <td class="text-secondary">{{if .GetExpires}}{{when .GetExpires}}{{else}}never{{end}}</td>
         <td class="text-secondary">{{when .GetCreated}}</td>
         <td class="text-secondary">{{.GetCreatedBy}}</td>
@@ -18,12 +18,12 @@
     </tbody>
   </table>
 {{else}}
-  <p class="empty mb-0">No enrollment keys. Make one, and give it to the machines.</p>
+  <p class="text-secondary text-center py-5 px-3 mb-0">No enrollment keys. Make one, and give it to the machines.</p>
 {{end}}
 </div>
 {{if .Admin}}
 <h2 class="h6 text-secondary text-uppercase mb-2">Make a key</h2>
-<div class="panel p-3">
+<div class="card shadow-sm overflow-auto p-3">
   <form method="post" action="/keys" class="row g-3 align-items-end">
     <div class="col-sm-6 col-md-4">
       <label class="form-label" for="name">Name</label>

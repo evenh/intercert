@@ -1,8 +1,8 @@
 {{define "content"}}
 <h1 class="h4 mb-3">Enrollment key {{.Data.GetKey.GetName}}</h1>
 <div class="alert alert-warning">Copy the key now. The server keeps only its hash, so nobody can read the key again.</div>
-<div class="panel p-3 mb-3">
-  <div class="mono text-break">{{.Data.GetSecret}}</div>
+<div class="card shadow-sm overflow-auto p-3 mb-3">
+  <div class="font-monospace small text-break">{{.Data.GetSecret}}</div>
   <button type="button" class="btn btn-sm btn-outline-secondary mt-2" data-copy="{{.Data.GetSecret}}">Copy the key</button>
 </div>
 <p class="text-secondary">Give the key to the machines, for example in Ansible Vault. A machine enrolls with <code>intercert client enroll --enrollment-key-file &lt;file&gt;</code>.</p>

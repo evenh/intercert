@@ -1,32 +1,32 @@
 {{define "content"}}
 <div class="d-flex align-items-baseline justify-content-between mb-3">
   <h1 class="h4 mb-0">Machines <span class="text-secondary fw-normal">{{len .Data.Machines}}</span></h1>
-  <div class="text-secondary"><span class="dot dot-online"></span> {{.Data.Online}} online <span class="dot dot-offline ms-2"></span> {{.Data.Offline}} offline</div>
+  <div class="text-secondary"><span class="d-inline-block p-1 rounded-circle bg-success"></span> {{.Data.Online}} online <span class="d-inline-block p-1 rounded-circle bg-secondary-subtle ms-2"></span> {{.Data.Offline}} offline</div>
 </div>
 <form method="get" action="/machines" class="mb-3" role="search">
   <input type="search" name="q" value="{{.Data.Query}}" class="form-control" placeholder="Filter by hostname, machine ID, state, enrollment key or DNS name" aria-label="Filter">
 </form>
-<div class="panel">
+<div class="card shadow-sm overflow-auto">
 {{if .Data.Machines}}
-  <table class="table table-hover align-middle">
+  <table class="table mb-0 table-hover align-middle">
     <thead><tr>
-      <th><a href="{{sortURL "status" .Data.Sort .Data.Dir .Data.Query}}" class="sort">Status{{sortMark "status" .Data.Sort .Data.Dir}}</a></th>
-      <th><a href="{{sortURL "hostname" .Data.Sort .Data.Dir .Data.Query}}" class="sort">Hostname{{sortMark "hostname" .Data.Sort .Data.Dir}}</a></th>
-      <th><a href="{{sortURL "id" .Data.Sort .Data.Dir .Data.Query}}" class="sort">Machine ID{{sortMark "id" .Data.Sort .Data.Dir}}</a></th>
-      <th><a href="{{sortURL "state" .Data.Sort .Data.Dir .Data.Query}}" class="sort">State{{sortMark "state" .Data.Sort .Data.Dir}}</a></th>
-      <th><a href="{{sortURL "names" .Data.Sort .Data.Dir .Data.Query}}" class="sort">DNS names{{sortMark "names" .Data.Sort .Data.Dir}}</a></th>
-      <th><a href="{{sortURL "seen" .Data.Sort .Data.Dir .Data.Query}}" class="sort">Last seen{{sortMark "seen" .Data.Sort .Data.Dir}}</a></th>
-      <th><a href="{{sortURL "key" .Data.Sort .Data.Dir .Data.Query}}" class="sort">Enrollment key{{sortMark "key" .Data.Sort .Data.Dir}}</a></th>
+      <th><a href="{{sortURL "status" .Data.Sort .Data.Dir .Data.Query}}" class="text-reset text-decoration-none text-nowrap">Status{{sortMark "status" .Data.Sort .Data.Dir}}</a></th>
+      <th><a href="{{sortURL "hostname" .Data.Sort .Data.Dir .Data.Query}}" class="text-reset text-decoration-none text-nowrap">Hostname{{sortMark "hostname" .Data.Sort .Data.Dir}}</a></th>
+      <th><a href="{{sortURL "id" .Data.Sort .Data.Dir .Data.Query}}" class="text-reset text-decoration-none text-nowrap">Machine ID{{sortMark "id" .Data.Sort .Data.Dir}}</a></th>
+      <th><a href="{{sortURL "state" .Data.Sort .Data.Dir .Data.Query}}" class="text-reset text-decoration-none text-nowrap">State{{sortMark "state" .Data.Sort .Data.Dir}}</a></th>
+      <th><a href="{{sortURL "names" .Data.Sort .Data.Dir .Data.Query}}" class="text-reset text-decoration-none text-nowrap">DNS names{{sortMark "names" .Data.Sort .Data.Dir}}</a></th>
+      <th><a href="{{sortURL "seen" .Data.Sort .Data.Dir .Data.Query}}" class="text-reset text-decoration-none text-nowrap">Last seen{{sortMark "seen" .Data.Sort .Data.Dir}}</a></th>
+      <th><a href="{{sortURL "key" .Data.Sort .Data.Dir .Data.Query}}" class="text-reset text-decoration-none text-nowrap">Enrollment key{{sortMark "key" .Data.Sort .Data.Dir}}</a></th>
       {{if .Admin}}<th></th>{{end}}
     </tr></thead>
     <tbody>
     {{range .Data.Machines}}
-      <tr{{if not .GetOnline}} class="offline"{{end}}>
+      <tr{{if not .GetOnline}} class="table-light"{{end}}>
         <td class="text-nowrap">{{template "presence" .}} {{if .GetOnline}}<span class="text-success-emphasis">Online</span>{{else}}<span class="text-secondary">Offline</span>{{end}}</td>
-        <td><a href="/machines/{{.GetId}}" class="fw-medium">{{.GetHostname}}</a>{{if .GetSupersededBy}} <span class="badge state {{badge "pending"}}" title="A newer machine has the same hostname and enrollment key">replaced</span>{{end}}</td>
+        <td><a href="/machines/{{.GetId}}" class="fw-medium">{{.GetHostname}}</a>{{if .GetSupersededBy}} <span class="badge border fw-medium {{badge "pending"}}" title="A newer machine has the same hostname and enrollment key">replaced</span>{{end}}</td>
         <td>{{template "id" .GetId}}</td>
         <td>{{template "state" (machineState .)}}</td>
-        <td>{{with pendingNames .}}<span class="badge state {{badge "pending"}}">{{.}} pending</span>{{else}}<span class="text-secondary">{{len .GetNames}}</span>{{end}}</td>
+        <td>{{with pendingNames .}}<span class="badge border fw-medium {{badge "pending"}}">{{.}} pending</span>{{else}}<span class="text-secondary">{{len .GetNames}}</span>{{end}}</td>
         <td class="text-secondary">{{when .GetLastSeen}}</td>
         <td class="text-secondary">{{.GetEnrollmentKey}}</td>
         {{if $.Admin}}<td class="text-end text-nowrap">
@@ -34,8 +34,8 @@
           <form method="post" action="/machines/{{.GetId}}/approve" class="d-inline"><button class="btn btn-sm btn-primary">Approve</button></form>
           <form method="post" action="/machines/{{.GetId}}/deny" class="d-inline" data-confirm="Deny {{.GetHostname}}?"><button class="btn btn-sm btn-outline-danger">Deny</button></form>
           {{end}}
-          {{if and (not .GetOnline) (ne (machineState .) "revoked") (or .GetSupersededBy (eq (machineState .) "denied"))}}
-          <form method="post" action="/machines/{{.GetId}}/delete" class="d-inline" data-confirm="Delete {{.GetHostname}}? The server forgets the machine and its names. The machine can enroll again."><button class="btn btn-sm btn-outline-secondary">Delete</button></form>
+          {{if and (not .GetOnline) (or .GetSupersededBy (eq (machineState .) "denied") (eq (machineState .) "revoked"))}}
+          <form method="post" action="/machines/{{.GetId}}/delete" class="d-inline" data-confirm="Delete {{.GetHostname}}? The server forgets the machine and its names. The machine can enroll again.{{if eq (machineState .) "revoked"}} The machine is revoked now. After the delete, nothing stops it from enrolling again with the same key, and a rule can approve it.{{end}}"><button class="btn btn-sm btn-outline-secondary">Delete</button></form>
           {{end}}
         </td>{{end}}
       </tr>
@@ -43,9 +43,9 @@
     </tbody>
   </table>
 {{else if .Data.Query}}
-  <p class="empty mb-0">No machine matches “{{.Data.Query}}”.</p>
+  <p class="text-secondary text-center py-5 px-3 mb-0">No machine matches “{{.Data.Query}}”.</p>
 {{else}}
-  <p class="empty mb-0">No machines yet. To enroll a machine, run <code>intercert client enroll --host &lt;server&gt; --enrollment-key-file &lt;file&gt;</code> on it.</p>
+  <p class="text-secondary text-center py-5 px-3 mb-0">No machines yet. To enroll a machine, run <code>intercert client enroll --host &lt;server&gt; --enrollment-key-file &lt;file&gt;</code> on it.</p>
 {{end}}
 </div>
 {{end}}

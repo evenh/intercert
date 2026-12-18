@@ -1,7 +1,7 @@
 {{define "content"}}
 <h1 class="h4 mb-3">Settings</h1>
 <p class="text-secondary">All machines get these settings from the server. A machine reads them when it pings the server, so a change reaches each machine within 10 minutes.</p>
-<div class="panel p-3">
+<div class="card shadow-sm overflow-auto p-3">
   <form method="post" action="/settings" class="row g-3 align-items-end">
     <div class="col-sm-6 col-md-3">
       <label class="form-label" for="reconcile_minutes">Reconcile interval (minutes)</label>

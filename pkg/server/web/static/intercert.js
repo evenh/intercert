@@ -1,4 +1,5 @@
-// intercert.js adds two small functions to the web UI. Each page also works without it.
+// intercert.js adds three small functions to the web UI. Each page also works without it.
+// - A checkbox with data-autosubmit sends its form when it changes.
 // - A form with data-confirm opens a dialog with the message before it sends. The title and
 //   the confirm button take the text of the submit button.
 // - A button with data-copy copies its value to the clipboard.
@@ -28,5 +29,10 @@ document.addEventListener("click", (e) => {
   if (button) {
     navigator.clipboard.writeText(button.dataset.copy);
     button.title = "Copied";
+  }
+});
+document.addEventListener("change", (e) => {
+  if (e.target.matches("[data-autosubmit]")) {
+    e.target.form.requestSubmit();
   }
 });

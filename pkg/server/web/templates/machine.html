@@ -6,52 +6,67 @@
   {{if .Admin}}<div class="text-nowrap">
     {{if ne (machineState $m) "approved"}}<form method="post" action="/machines/{{$m.GetId}}/approve" class="d-inline"><button class="btn btn-sm btn-primary">Approve</button></form>{{end}}
     {{if eq (machineState $m) "pending"}}<form method="post" action="/machines/{{$m.GetId}}/deny" class="d-inline" data-confirm="Deny {{$m.GetHostname}}?"><button class="btn btn-sm btn-outline-danger">Deny</button></form>{{end}}
+    {{if eq (machineState $m) "approved"}}<form method="post" action="/machines/{{$m.GetId}}/reconcile" class="d-inline" data-confirm="Make {{$m.GetHostname}} ask for all of its certificates again now?"><button class="btn btn-sm btn-outline-primary">Reconcile</button></form>{{end}}
     {{if ne (machineState $m) "revoked"}}<form method="post" action="/machines/{{$m.GetId}}/revoke" class="d-inline" data-confirm="Revoke {{$m.GetHostname}}? It cannot use the server or enroll again with the same key."><button class="btn btn-sm btn-danger">Revoke</button></form>{{end}}
-    {{if ne (machineState $m) "revoked"}}<form method="post" action="/machines/{{$m.GetId}}/delete" class="d-inline" data-confirm="Delete {{$m.GetHostname}}? The server forgets the machine and its names, and the machine loses access at once. To get access again, the machine must enroll again."><button class="btn btn-sm btn-outline-danger">Delete</button></form>{{end}}
+    <form method="post" action="/machines/{{$m.GetId}}/delete" class="d-inline" data-confirm="Delete {{$m.GetHostname}}? The server forgets the machine and its names, and the machine loses access at once. To get access again, the machine must enroll again.{{if eq (machineState $m) "revoked"}} The machine is revoked now. After the delete, nothing stops it from enrolling again with the same key, and a rule can approve it.{{end}}"><button class="btn btn-sm btn-outline-danger">Delete</button></form>
   </div>{{end}}
 </div>
 {{with $m.GetSupersededBy}}<div class="alert alert-secondary py-2">A newer machine has the same hostname and the same enrollment key. <a href="/machines/{{.}}">Open the newer machine</a>. If this machine does not exist any more, delete it.</div>{{end}}
-<div class="panel p-3 mb-4">
-  <dl class="row fields mb-0">
-    <dt class="col-sm-3">Machine ID</dt><dd class="col-sm-9">{{template "id" $m.GetId}}</dd>
-    <dt class="col-sm-3">Enrollment key</dt><dd class="col-sm-9">{{or $m.GetEnrollmentKey "none"}}</dd>
-    <dt class="col-sm-3">Last address</dt><dd class="col-sm-9 mono">{{or $m.GetLastIp "unknown"}}</dd>
-    <dt class="col-sm-3">Last seen</dt><dd class="col-sm-9">{{if $m.GetOnline}}Online now{{else}}{{when $m.GetLastSeen}}{{end}}</dd>
-    <dt class="col-sm-3 mb-0">Enrolled</dt><dd class="col-sm-9 mb-0">{{when $m.GetCreated}}</dd>
+<div class="card shadow-sm overflow-auto p-3 mb-4">
+  <dl class="row mb-0">
+    <dt class="text-secondary fw-medium col-sm-3">Machine ID</dt><dd class="col-sm-9">{{template "id" $m.GetId}}</dd>
+    <dt class="text-secondary fw-medium col-sm-3">Enrollment key</dt><dd class="col-sm-9">{{or $m.GetEnrollmentKey "none"}}</dd>
+    <dt class="text-secondary fw-medium col-sm-3">Last address</dt><dd class="col-sm-9 font-monospace small">{{or $m.GetLastIp "unknown"}}</dd>
+    <dt class="text-secondary fw-medium col-sm-3">Last seen</dt><dd class="col-sm-9">{{if $m.GetOnline}}Online now{{else}}{{when $m.GetLastSeen}}{{end}}</dd>
+    <dt class="text-secondary fw-medium col-sm-3 mb-0">Enrolled</dt><dd class="col-sm-9 mb-0">{{when $m.GetCreated}}</dd>
   </dl>
 </div>
 <h2 class="h6 text-secondary text-uppercase mb-2">Certificates on the machine</h2>
-<div class="panel mb-4">
+<div class="card shadow-sm overflow-auto mb-4">
 {{if $m.GetCertificates}}
-  <table class="table align-middle">
-    <thead><tr><th>DNS name</th><th>State</th><th>Delivered serial</th><th>Served serial</th><th>Check address</th><th>Reported</th><th></th></tr></thead>
+  <table class="table mb-0 align-middle">
+    <thead><tr><th>DNS name</th><th>State</th><th title="The serial of the certificate that the client wrote to its outputs">On disk</th><th title="The serial of the certificate that the check address showed after the hooks ran">At check address</th><th title="The address that the client connects to with TLS after a delivery. Set with check in the client configuration.">Check address</th><th>Reported</th><th></th></tr></thead>
     <tbody>
     {{range $m.GetCertificates}}{{$current := .GetCurrent.GetSha256}}
       <tr>
-        <td class="mono">{{.GetDnsName}}</td>
+        <td class="font-monospace small">{{.GetDnsName}}</td>
         <td>{{template "state" (certState .)}}</td>
-        <td class="mono">{{with .GetDelivered}}<span title="{{.GetSha256}}">{{short .GetSerial}}</span>{{else}}<span class="text-secondary">none</span>{{end}}</td>
-        <td class="mono">{{with .GetServed}}<span title="{{.GetSha256}}"{{if ne .GetSha256 $current}} class="text-danger"{{end}}>{{short .GetSerial}}</span>{{else}}<span class="text-secondary">none</span>{{end}}</td>
-        <td class="mono">{{or .GetCheckAddress "none"}}{{with .GetCheckError}}<div class="small text-warning-emphasis text-break">{{.}}</div>{{end}}</td>
+        <td class="font-monospace small">{{with .GetDelivered}}<span title="{{.GetSha256}}">{{short .GetSerial}}</span>{{else}}<span class="text-secondary">none</span>{{end}}</td>
+        <td class="font-monospace small">{{with .GetServed}}<span title="{{.GetSha256}}"{{if ne .GetSha256 $current}} class="text-danger"{{end}}>{{short .GetSerial}}</span>{{else}}<span class="text-secondary">none</span>{{end}}</td>
+        <td class="font-monospace small">{{or .GetCheckAddress "none"}}{{with .GetCheckError}}<div class="small text-warning-emphasis text-break">{{.}}</div>{{end}}</td>
         <td class="text-secondary text-nowrap">{{when .GetReported}}</td>
-        <td class="text-end"><form method="post" action="/check" class="d-inline"><input type="hidden" name="dns_name" value="{{.GetDnsName}}"><input type="hidden" name="machine_id" value="{{$m.GetId}}"><button class="btn btn-sm btn-outline-secondary text-nowrap">Check now</button></form>{{if $.Admin}} <form method="post" action="/machines/{{$m.GetId}}/renew" class="d-inline" data-confirm="Renew {{.GetDnsName}} now? The ACME CA counts each renewal against its rate limits. The renewal can take some minutes."><input type="hidden" name="dns_name" value="{{.GetDnsName}}"><button class="btn btn-sm btn-outline-primary text-nowrap">Renew now</button></form>{{end}}</td>
+        <td class="text-end"><form method="post" action="/check" class="d-inline"><input type="hidden" name="dns_name" value="{{.GetDnsName}}"><input type="hidden" name="machine_id" value="{{$m.GetId}}"><button class="btn btn-sm btn-outline-secondary text-nowrap" title="Ask the machine to connect to its check address now and report what it shows">Check now</button></form>{{if $.Admin}} <form method="post" action="/machines/{{$m.GetId}}/renew" class="d-inline" data-confirm="Renew {{.GetDnsName}} now? The ACME CA counts each renewal against its rate limits. The renewal can take some minutes."><input type="hidden" name="dns_name" value="{{.GetDnsName}}"><button class="btn btn-sm btn-outline-primary text-nowrap">Renew now</button></form>{{end}}</td>
       </tr>
     {{end}}
     </tbody>
   </table>
 {{else}}
-  <p class="empty mb-0">The machine did not report a certificate. A client reports after each delivery.</p>
+  <p class="text-secondary text-center py-5 px-3 mb-0">The machine did not report a certificate. A client reports after each delivery.</p>
 {{end}}
 </div>
+<details class="text-secondary small mb-4">
+  <summary>What do the states mean?</summary>
+  <p class="mt-2 mb-1">After each delivery the client writes the certificate to its outputs, runs the hooks, and connects to its check address if it has one. It compares what it finds with the certificate that the server has now.</p>
+  <table class="table table-sm mb-2">
+    <tbody>
+      <tr><th class="fw-medium text-nowrap">current</th><td>The check address shows the certificate that the server has now. The web server uses the new certificate.</td></tr>
+      <tr><th class="fw-medium text-nowrap">delivered</th><td>The outputs have the current certificate. The name has no check address, so nobody knows if the web server uses it.</td></tr>
+      <tr><th class="fw-medium text-nowrap">outdated</th><td>The outputs or the check address have another certificate. Look at the serials. Check that the hook reloads the program.</td></tr>
+      <tr><th class="fw-medium text-nowrap">check failed</th><td>The client could not get a certificate from the check address. The error shows under the address.</td></tr>
+      <tr><th class="fw-medium text-nowrap">unknown</th><td>The server has no certificate for the name now.</td></tr>
+    </tbody>
+  </table>
+  <p class="mb-0"><strong class="fw-medium">Check now</strong> makes the machine check again at once. The <a href="/check">Check page</a> makes the server connect to a host. Use the machine if the server cannot reach the host.</p>
+</details>
 <h2 class="h6 text-secondary text-uppercase mb-2">DNS names for a decision</h2>
-<div class="panel">
+<div class="card shadow-sm overflow-auto">
 {{if $m.GetNames}}
-  <table class="table align-middle">
+  <table class="table mb-0 align-middle">
     <thead><tr><th>DNS name</th><th>State</th>{{if .Admin}}<th></th>{{end}}</tr></thead>
     <tbody>
     {{range $m.GetNames}}
       <tr>
-        <td class="mono">{{.GetDnsName}}</td>
+        <td class="font-monospace small">{{.GetDnsName}}</td>
         <td>{{template "state" (nameState .)}}{{if eq (nameState .) "allowed"}} <a href="/check?dns_name={{.GetDnsName}}" class="ms-2 small">Check</a>{{end}}</td>
         {{if $.Admin}}<td class="text-end text-nowrap">
           {{if ne (nameState .) "allowed"}}<form method="post" action="/machines/{{$m.GetId}}/names" class="d-inline"><input type="hidden" name="state" value="allowed"><input type="hidden" name="dns_name" value="{{.GetDnsName}}"><button class="btn btn-sm btn-outline-primary">Allow</button></form>{{end}}
@@ -62,7 +77,7 @@
     </tbody>
   </table>
 {{else}}
-  <p class="empty mb-0">No DNS names wait for a decision. The policy decides the other names of this machine.</p>
+  <p class="text-secondary text-center py-5 px-3 mb-0">No DNS names wait for a decision. The policy decides the other names of this machine.</p>
 {{end}}
 </div>
 {{end}}

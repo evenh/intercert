@@ -1,29 +1,31 @@
 {{define "content"}}
 <h1 class="h4 mb-3">Check a certificate</h1>
-{{with .Data.MachineID}}<p class="text-secondary">The machine <a href="/machines/{{.}}">{{or $.Data.Hostname (short .)}}</a> connects to the check address in its configuration and reports the certificate that it gets. intercert compares it with the certificate that it has now. <a href="/check">Check from the server</a></p>
-{{else}}<p class="text-secondary">The server connects to the host with TLS and compares the certificate that the host shows with the certificate that intercert has now. If the server cannot reach the host, check from the page of the machine.</p>{{end}}
-<form method="post" action="/check" class="panel p-3 mb-4 row g-2 align-items-end mx-0">
-  <div class="col-sm-7"><label for="dns_name" class="form-label">{{if .Data.MachineID}}DNS name{{else}}Host name{{end}}</label><input id="dns_name" name="dns_name" class="form-control form-control-sm mono" value="{{.Data.Name}}" placeholder="web1.example.com" required></div>
+{{with .Data.MachineID}}<p class="text-secondary">The machine <a href="/machines/{{.}}">{{or $.Data.Hostname (short .)}}</a> connects to the check address in its own configuration and reports the certificate that it gets. intercert compares it with the certificate that the server has now. The machine must be online. The answer takes up to 15 seconds. <a href="/check">Check from the server instead</a></p>
+{{else}}<p class="text-secondary">The server connects to the host with TLS and compares the certificate that the host shows with the certificate that the server has now. The server must be able to reach the host, and the name must have its own certificate. If the server cannot reach the host, use <strong class="fw-medium">Check now</strong> on the page of the machine.</p>{{end}}
+<div class="card shadow-sm p-3 mb-4">
+<form method="post" action="/check" class="row g-2 align-items-end">
+  <div class="col-sm-7"><label for="dns_name" class="form-label">{{if .Data.MachineID}}DNS name{{else}}Host name{{end}}</label><input id="dns_name" name="dns_name" class="form-control form-control-sm font-monospace small" value="{{.Data.Name}}" placeholder="web1.example.com" required></div>
   {{if .Data.MachineID}}<input type="hidden" name="machine_id" value="{{.Data.MachineID}}"><div class="col-sm-3"></div>
-  {{else}}<div class="col-sm-3"><label for="port" class="form-label">Port</label><input id="port" name="port" type="number" min="1" max="65535" class="form-control form-control-sm mono" value="{{.Data.Port}}"></div>{{end}}
+  {{else}}<div class="col-sm-3"><label for="port" class="form-label">Port</label><input id="port" name="port" type="number" min="1" max="65535" class="form-control form-control-sm font-monospace small" value="{{.Data.Port}}"></div>{{end}}
   <div class="col-sm-2"><button class="btn btn-sm btn-primary w-100">Check</button></div>
 </form>
+</div>
 {{with .Data.Error}}<div class="alert alert-danger py-2">{{.}}</div>{{end}}
 {{with .Data.Result}}
 {{if .GetMatch}}<div class="alert alert-success py-2">{{.GetAddress}} shows the certificate that intercert has now.</div>
-{{else if .GetError}}<div class="alert alert-warning py-2">The check did not get a certificate: <span class="mono">{{.GetError}}</span></div>
+{{else if .GetError}}<div class="alert alert-warning py-2">The check did not get a certificate: <span class="font-monospace small">{{.GetError}}</span></div>
 {{else}}<div class="alert alert-danger py-2">{{.GetAddress}} shows another certificate. If its serial is older, the machine did not install the renewal.</div>{{end}}
-<div class="panel">
-  <table class="table align-middle">
+<div class="card shadow-sm overflow-auto">
+  <table class="table mb-0 align-middle">
     {{$e := .GetExpected}}{{$p := .GetPresented}}
     <thead><tr><th></th><th>intercert</th>{{if $p}}<th>Host</th>{{end}}</tr></thead>
     <tbody>
-      <tr><td class="label">Serial</td><td class="mono text-break">{{$e.GetSerial}}</td>{{with $p}}<td class="mono text-break{{if ne .GetSerial $e.GetSerial}} text-danger{{end}}">{{.GetSerial}}</td>{{end}}</tr>
-      <tr><td class="label">SHA-256</td><td class="mono text-break">{{$e.GetSha256}}</td>{{with $p}}<td class="mono text-break{{if ne .GetSha256 $e.GetSha256}} text-danger{{end}}">{{.GetSha256}}</td>{{end}}</tr>
-      <tr><td class="label">Valid from</td><td>{{date $e.GetNotBefore}}</td>{{with $p}}<td>{{date .GetNotBefore}}</td>{{end}}</tr>
-      <tr><td class="label">Valid to</td><td>{{date $e.GetNotAfter}}</td>{{with $p}}<td{{if ne .GetNotAfter $e.GetNotAfter}} class="text-danger"{{end}}>{{date .GetNotAfter}}</td>{{end}}</tr>
-      <tr><td class="label">DNS names</td><td class="mono">{{join $e.GetDnsNames}}</td>{{with $p}}<td class="mono">{{join .GetDnsNames}}</td>{{end}}</tr>
-      <tr><td class="label">Issuer</td><td>{{$e.GetIssuer}}</td>{{with $p}}<td>{{.GetIssuer}}</td>{{end}}</tr>
+      <tr><td class="text-secondary text-nowrap">Serial</td><td class="font-monospace small text-break">{{$e.GetSerial}}</td>{{with $p}}<td class="font-monospace small text-break{{if ne .GetSerial $e.GetSerial}} text-danger{{end}}">{{.GetSerial}}</td>{{end}}</tr>
+      <tr><td class="text-secondary text-nowrap">SHA-256</td><td class="font-monospace small text-break">{{$e.GetSha256}}</td>{{with $p}}<td class="font-monospace small text-break{{if ne .GetSha256 $e.GetSha256}} text-danger{{end}}">{{.GetSha256}}</td>{{end}}</tr>
+      <tr><td class="text-secondary text-nowrap">Valid from</td><td>{{date $e.GetNotBefore}}</td>{{with $p}}<td>{{date .GetNotBefore}}</td>{{end}}</tr>
+      <tr><td class="text-secondary text-nowrap">Valid to</td><td>{{date $e.GetNotAfter}}</td>{{with $p}}<td{{if ne .GetNotAfter $e.GetNotAfter}} class="text-danger"{{end}}>{{date .GetNotAfter}}</td>{{end}}</tr>
+      <tr><td class="text-secondary text-nowrap">DNS names</td><td class="font-monospace small">{{join $e.GetDnsNames}}</td>{{with $p}}<td class="font-monospace small">{{join .GetDnsNames}}</td>{{end}}</tr>
+      <tr><td class="text-secondary text-nowrap">Issuer</td><td>{{$e.GetIssuer}}</td>{{with $p}}<td>{{.GetIssuer}}</td>{{end}}</tr>
     </tbody>
   </table>
 </div>

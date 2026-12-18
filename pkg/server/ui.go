@@ -198,6 +198,7 @@ func templateFuncs() template.FuncMap {
 		"sortMark":     sortMark,
 		"pendingNames": pendingCount,
 		"certState":    certState,
+		"holderState":  holderState,
 		// badge gives the Bootstrap classes for a state: green good, amber waiting, red bad.
 		// stateLabel is the text of a state in the UI. An approved machine works, so the UI says
 		// "ready".
@@ -249,10 +250,22 @@ func certState(s *api.CertificateStatus) string {
 	return stateOutdated
 }
 
+// holderState returns the state of a machine in the list of a certificate. A superseded
+// certificate has no current certificate to compare with, so its machines are outdated.
+func holderState(h *api.CertificateHolder) string {
+	switch {
+	case h.GetState() == api.HolderState_HOLDER_STATE_NOT_REPORTED:
+		return "not reported"
+	case h.GetStatus().GetCurrent() == nil:
+		return stateOutdated
+	}
+	return certState(h.GetStatus())
+}
+
 // parsePages returns one template for each page, with the layout.
 func parsePages() (map[string]*template.Template, error) {
 	pages := map[string]*template.Template{}
-	for _, name := range []string{"machines", "machine", "audit", "check", "error", "policy", "keys", "key_created", "insights", "settings"} {
+	for _, name := range []string{"machines", "machine", "audit", "check", "error", "policy", "keys", "key_created", "insights", "settings", "certificates"} {
 		t, err := template.New(name).Funcs(templateFuncs()).
 			ParseFS(webFiles, "web/templates/layout.html", "web/templates/"+name+".html")
 		if err != nil {
@@ -287,6 +300,7 @@ func (u *ui) register(mux *http.ServeMux) {
 	page("GET /machines", u.machines)
 	page("GET /machines/{id}", u.machine)
 	page("POST /machines/{id}/{action}", u.decide)
+	page("GET /certificates", u.certificates)
 	page("GET /audit", u.auditPage)
 	page("GET /check", u.check)
 	page("POST /check", u.check)
@@ -692,6 +706,8 @@ func (u *ui) decide(w http.ResponseWriter, r *http.Request, p principal) {
 			break
 		}
 		_, err = u.admin.DecideNames(ctx, &api.DecideNamesRequest{MachineId: id, State: state, DnsNames: names})
+	case "reconcile":
+		_, err = u.admin.ReconcileMachine(ctx, &api.ReconcileMachineRequest{MachineId: id})
 	case "renew":
 		names = []string{r.PostFormValue("dns_name")}
 		_, err = u.admin.RenewCertificate(ctx, &api.RenewCertificateRequest{DnsName: names[0]})
@@ -711,6 +727,21 @@ func (u *ui) decide(w http.ResponseWriter, r *http.Request, p principal) {
 		return
 	}
 	http.Redirect(w, r, "/machines/"+url.PathEscape(id), http.StatusSeeOther)
+}
+
+// certificates shows the certificate of each name, with the machines that have it. With
+// ?superseded=1 it also shows the older certificates in the history.
+func (u *ui) certificates(w http.ResponseWriter, r *http.Request, p principal) {
+	superseded := r.URL.Query().Get("superseded") == "1"
+	res, err := u.admin.ListCertificates(r.Context(), &api.ListCertificatesRequest{IncludeSuperseded: superseded})
+	if err != nil {
+		u.fail(w, r, p, err)
+		return
+	}
+	u.render(w, r, http.StatusOK, "certificates", u.page(p, "Certificates", "certificates", struct {
+		Entries    []*api.CertificateEntry
+		Superseded bool
+	}{res.GetCertificates(), superseded}))
 }
 
 func (u *ui) auditPage(w http.ResponseWriter, r *http.Request, p principal) {

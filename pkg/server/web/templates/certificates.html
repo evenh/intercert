@@ -1,0 +1,49 @@
+{{define "content"}}
+<div class="d-flex align-items-baseline justify-content-between mb-3">
+  <h1 class="h4 mb-0">Certificates</h1>
+  <form method="get" action="/certificates" class="form-check">
+    <input type="checkbox" class="form-check-input" id="superseded" name="superseded" value="1" data-autosubmit{{if .Data.Superseded}} checked{{end}}>
+    <label class="form-check-label" for="superseded">Show superseded certificates</label>
+    <noscript><button class="btn btn-sm btn-outline-secondary ms-2">Show</button></noscript>
+  </form>
+</div>
+<p class="text-secondary small">The server keeps only the newest certificate of each name. For a superseded certificate it keeps the data about it (serial, validity, who still has it), not the certificate or its private key. The data goes after the history retention of the server.</p>
+<div class="card shadow-sm overflow-auto">
+{{if .Data.Entries}}
+  <table class="table mb-0 align-middle">
+    <thead><tr><th>DNS name</th><th>Certificate</th><th>Valid until</th><th>Got</th><th>Machines</th></tr></thead>
+    <tbody>
+    {{range .Data.Entries}}
+      <tr{{if .GetSuperseded}} class="text-secondary"{{end}}>
+        <td class="font-monospace small text-break">{{.GetDnsName}}</td>
+        <td>
+        {{if .GetCertificate}}
+          <span class="font-monospace small" title="SHA-256 {{.GetCertificate.GetSha256}}">{{short .GetCertificate.GetSerial}}</span>
+          <span class="text-secondary">{{.GetCertificate.GetIssuer}}</span>
+          {{if .GetSuperseded}}<span class="badge border fw-medium bg-secondary-subtle text-secondary-emphasis border-secondary-subtle">superseded</span>{{end}}
+        {{else}}
+          <span class="badge border fw-medium {{badge "pending"}}">no certificate</span>
+        {{end}}
+        {{with .GetOrder}}<span class="badge border fw-medium {{badge "pending"}}" title="The server orders a certificate now">{{if .GetRenewal}}renewing{{else}}ordering{{end}} since {{when .GetStarted}}</span>{{end}}
+        {{with .GetPause}}<span class="badge border fw-medium {{badge "denied"}}" title="{{.GetReason}}">waits until {{when .GetUntil}}</span>{{end}}
+        {{with .GetLastFailure}}<div class="text-danger small text-break" title="{{.GetProblem}}">Last order failed {{when .GetTime}}: {{.GetError}}</div>{{end}}
+        </td>
+        <td class="text-nowrap">{{with .GetCertificate}}{{date .GetNotAfter}} <span class="text-secondary">({{expiresIn .GetNotAfter}})</span>{{end}}</td>
+        <td class="text-nowrap">{{if .GetObtained}}{{when .GetObtained}}{{else}}<span class="text-secondary">not known</span>{{end}}</td>
+        <td>
+        {{range .GetHolders}}
+          <div><a href="/machines/{{.GetMachineId}}">{{.GetHostname}}</a> <span class="badge border fw-medium {{badge (holderState .)}}">{{holderState .}}</span>
+          {{with .GetStatus}}{{if .GetCheckError}}<span class="text-secondary small" title="{{.GetCheckError}}">check: {{.GetCheckAddress}}</span>{{end}}{{end}}</div>
+        {{else}}
+          <span class="text-secondary">{{if .GetSuperseded}}no machine has it{{else}}no machine{{end}}</span>
+        {{end}}
+        </td>
+      </tr>
+    {{end}}
+    </tbody>
+  </table>
+{{else}}
+  <p class="text-secondary text-center py-5 px-3 mb-0">No certificates yet. A name shows here when an administrator allows it for a machine.</p>
+{{end}}
+</div>
+{{end}}
