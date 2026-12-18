@@ -317,7 +317,12 @@ func (s *PostgresStorage) keepLease(ctx context.Context, name string) {
 			case <-refreshCtx.Done():
 				return
 			case <-ticker.C:
-				if err := s.RenewLockLease(refreshCtx, name, s.lease); err != nil && refreshCtx.Err() == nil {
+				// A refresh that hangs, for example on a connection that the network dropped,
+				// must not stop the next one.
+				attemptCtx, cancel := context.WithTimeout(refreshCtx, s.lease/refreshesPerLease)
+				err := s.RenewLockLease(attemptCtx, name, s.lease)
+				cancel()
+				if err != nil && refreshCtx.Err() == nil {
 					s.logger.WarnContext(refreshCtx, "cannot refresh the lock lease", "lock", name, "error", err)
 				}
 			}

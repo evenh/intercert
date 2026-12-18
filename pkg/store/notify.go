@@ -35,6 +35,10 @@ const (
 // the network dropped without a close is found after this time. It is a variable for the tests.
 var pingInterval = 20 * time.Second //nolint:gochecknoglobals // Changed only by a test.
 
+// pingTimeout is the longest time of a ping. A ping that takes longer means that the connection
+// does not work. It is a variable for the tests.
+var pingTimeout = 10 * time.Second //nolint:gochecknoglobals // Changed only by a test.
+
 // Notify sends payload to all replicas on channel.
 func Notify(ctx context.Context, db *sql.DB, channel, payload string) error {
 	if _, err := db.ExecContext(ctx, "SELECT pg_notify($1, $2)", channel, payload); err != nil {
@@ -128,6 +132,8 @@ func receive(ctx context.Context, pg *pgx.Conn, since *time.Time, handle func(ch
 // ping makes sure that the connection works. It sets since to the database time, less a margin
 // for the notifications that are on their way.
 func ping(ctx context.Context, pg *pgx.Conn, since *time.Time) error {
+	ctx, cancel := context.WithTimeout(ctx, pingTimeout)
+	defer cancel()
 	var now time.Time
 	if err := pg.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&now); err != nil {
 		return fmt.Errorf("%w: ping: %w", driver.ErrBadConn, err)

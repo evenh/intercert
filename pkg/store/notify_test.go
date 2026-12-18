@@ -3,6 +3,10 @@ package store
 import (
 	"context"
 	"log/slog"
+	"net"
+	"strconv"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -120,4 +124,154 @@ func TestListenKeepsConnectionAfterPing(t *testing.T) { //nolint:paralleltest //
 		t.Error("the listener connected again after a ping")
 	default:
 	}
+}
+
+// blackholeProxy is a TCP proxy to Postgres. After blackhole, the connections that exist stay
+// open but pass no data in any direction, like a connection that the network dropped. New
+// connections work.
+type blackholeProxy struct {
+	addr  string
+	mu    sync.Mutex
+	conns []*proxyConn
+}
+
+type proxyConn struct {
+	dead atomic.Bool
+}
+
+func newBlackholeProxy(t *testing.T, target string) *blackholeProxy {
+	t.Helper()
+	ln, err := (&net.ListenConfig{}).Listen(t.Context(), "tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := &blackholeProxy{addr: ln.Addr().String()}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			client, acceptErr := ln.Accept()
+			if acceptErr != nil {
+				return
+			}
+			server, dialErr := (&net.Dialer{}).DialContext(t.Context(), "tcp", target)
+			if dialErr != nil {
+				_ = client.Close()
+				continue
+			}
+			c := &proxyConn{}
+			p.mu.Lock()
+			p.conns = append(p.conns, c)
+			p.mu.Unlock()
+			go c.pipe(server, client)
+			go c.pipe(client, server)
+			t.Cleanup(func() { _ = client.Close(); _ = server.Close() })
+		}
+	}()
+	return p
+}
+
+// pipe copies from src to dst. If the connection is dead, it reads and drops the data.
+func (c *proxyConn) pipe(dst, src net.Conn) {
+	buf := make([]byte, 32*1024)
+	for {
+		n, err := src.Read(buf)
+		if n > 0 && !c.dead.Load() {
+			if _, writeErr := dst.Write(buf[:n]); writeErr != nil {
+				return
+			}
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+func (p *blackholeProxy) blackhole() {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	for _, c := range p.conns {
+		c.dead.Store(true)
+	}
+}
+
+// TestListenHalfOpenConnection makes sure that Listen finds a connection that passes no data and
+// does not close, connects again, and calls gap with a time before the first lost notification.
+func TestListenHalfOpenConnection(t *testing.T) { //nolint:paralleltest // It changes pingInterval and pingTimeout.
+	url := testDatabaseURL(t)
+	direct, err := pgx.ParseConfig(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	proxy := newBlackholeProxy(t, net.JoinHostPort(direct.Host, strconv.Itoa(int(direct.Port))))
+	viaProxy := direct.Copy()
+	viaProxy.Host, viaProxy.Fallbacks = "127.0.0.1", nil
+	_, port, _ := net.SplitHostPort(proxy.addr)
+	portNumber, _ := strconv.Atoi(port)
+	viaProxy.Port = uint16(portNumber)
+	listenDB, err := openConfig(t.Context(), viaProxy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = listenDB.Close() })
+	sendDB, err := openConfig(t.Context(), direct)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = sendDB.Close() })
+
+	oldInterval, oldTimeout := pingInterval, pingTimeout
+	pingInterval, pingTimeout = 200*time.Millisecond, 500*time.Millisecond
+	received := make(chan string, 8)
+	gaps := make(chan time.Time, 8)
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		Listen(ctx, listenDB, slog.New(slog.DiscardHandler), func(_, payload string) { received <- payload },
+			func(_ context.Context, since time.Time) { gaps <- since })
+	}()
+	t.Cleanup(func() { stop(); <-done; pingInterval, pingTimeout = oldInterval, oldTimeout })
+
+	send := func(payload string) {
+		t.Helper()
+		if notifyErr := Notify(ctx, sendDB, ChannelRenewed, payload); notifyErr != nil {
+			t.Fatal(notifyErr)
+		}
+	}
+	waitFor := func(want string) {
+		t.Helper()
+		deadline := time.After(10 * time.Second)
+		for {
+			select {
+			case got := <-received:
+				if got == want {
+					return
+				}
+			case <-deadline:
+				t.Fatalf("no notification %q", want)
+			}
+		}
+	}
+	tag := randomHex(t, 4)
+	for got := false; !got; { // Send until the listener runs.
+		send("before-" + tag)
+		select {
+		case <-received:
+			got = true
+		case <-time.After(100 * time.Millisecond):
+		}
+	}
+	proxy.blackhole()
+	lost := time.Now()
+	send("lost-" + tag) // Goes to the dead connection.
+	select {
+	case since := <-gaps:
+		if since.After(lost) {
+			t.Errorf("gap since %v is after the first lost notification at %v", since, lost)
+		}
+	case <-time.After(10 * time.Second):
+		t.Fatal("the listener did not find the connection that passes no data")
+	}
+	send("after-" + tag)
+	waitFor("after-" + tag)
 }

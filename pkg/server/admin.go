@@ -383,7 +383,10 @@ func (s *AdminService) holdClaim(ctx context.Context, name string) func() {
 			case <-ctx.Done():
 				return
 			case <-time.After(renewHeartbeat):
-				if err := store.ExtendRenewal(ctx, s.db, name, renewLease); err != nil && ctx.Err() == nil {
+				attemptCtx, cancelAttempt := context.WithTimeout(ctx, renewHeartbeat)
+				err := store.ExtendRenewal(attemptCtx, s.db, name, renewLease)
+				cancelAttempt()
+				if err != nil && ctx.Err() == nil {
 					s.logger.WarnContext(ctx, "cannot extend the renewal claim", "dns_name", name, "error", err)
 				}
 			}
