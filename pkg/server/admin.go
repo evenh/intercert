@@ -413,6 +413,10 @@ func (s *AdminService) decideMachine(ctx context.Context, id string, state store
 	if err != nil {
 		return nil, s.unavailable(ctx, err)
 	}
+	if state == store.MachineApproved {
+		// An approved machine can now get the names that the policy allows.
+		s.reconcileNow(ctx, id)
+	}
 	return s.machine(ctx, id)
 }
 

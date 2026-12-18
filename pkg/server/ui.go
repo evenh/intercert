@@ -696,13 +696,20 @@ func (u *ui) decide(w http.ResponseWriter, r *http.Request, p principal) {
 	case actionDelete:
 		_, err = u.admin.DeleteMachine(ctx, &api.DeleteMachineRequest{MachineId: id})
 	case "names":
-		state := api.NameState_NAME_STATE_ALLOWED
-		if r.PostFormValue("state") == "denied" {
+		var state api.NameState
+		switch r.PostFormValue("state") {
+		case "allowed":
+			state = api.NameState_NAME_STATE_ALLOWED
+		case "denied":
 			state = api.NameState_NAME_STATE_DENIED
+		default:
+			err = status.Error(codes.InvalidArgument, "decide allowed or denied")
 		}
 		names = r.PostForm["dns_name"]
-		if len(names) == 0 {
+		if err == nil && len(names) == 0 {
 			err = status.Error(codes.InvalidArgument, "select a DNS name")
+		}
+		if err != nil {
 			break
 		}
 		_, err = u.admin.DecideNames(ctx, &api.DecideNamesRequest{MachineId: id, State: state, DnsNames: names})

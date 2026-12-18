@@ -120,30 +120,45 @@ func (s *AdminService) GetInsights(ctx context.Context, _ *api.GetInsightsReques
 // reached the CA, for example an error of the DNS provider, so it does not use a limit.
 func countsForCA(e store.ACMEEvent) bool { return e.Success || e.Problem != "" }
 
-// acmeLimits counts the events against the limits. The events must have the newest first.
-func acmeLimits(events []store.ACMEEvent, now time.Time) []*api.AcmeLimit {
-	var orders int
-	perDomain, perName, failed := map[string]int{}, map[string]int{}, map[string]int{}
+// limitCounts are the orders that the CA counted, by limit.
+type limitCounts struct {
+	orders                      int            // In ordersWindow.
+	perDomain, perName, failure map[string]int // Certificates in weekWindow, and failed orders in validationWindow.
+}
+
+// domainOf returns the registered domain of a name. For a name that has none, it returns the name.
+func domainOf(name string) string {
+	if d, err := publicsuffix.EffectiveTLDPlusOne(strings.TrimPrefix(name, "*.")); err == nil {
+		return d
+	}
+	return name
+}
+
+// countLimits counts the events against the limits. The events are the events of weekWindow.
+func countLimits(events []store.ACMEEvent, now time.Time) limitCounts {
+	c := limitCounts{perDomain: map[string]int{}, perName: map[string]int{}, failure: map[string]int{}}
 	for _, e := range events {
 		if !countsForCA(e) {
 			continue
 		}
 		age := now.Sub(e.Time)
 		if age <= ordersWindow {
-			orders++
+			c.orders++
 		}
 		name := strings.ToLower(e.DNSName)
 		if e.Success {
-			perName[name]++
-			domain, err := publicsuffix.EffectiveTLDPlusOne(strings.TrimPrefix(name, "*."))
-			if err != nil {
-				domain = name
-			}
-			perDomain[domain]++
+			c.perName[name]++
+			c.perDomain[domainOf(name)]++
 		} else if age <= validationWindow {
-			failed[name]++
+			c.failure[name]++
 		}
 	}
+	return c
+}
+
+// acmeLimits counts the events against the limits and returns them in the order of limitKeys.
+func acmeLimits(events []store.ACMEEvent, now time.Time) []*api.AcmeLimit {
+	c := countLimits(events, now)
 	limit := func(name string, used, most int, window time.Duration, counts map[string]int, what string) *api.AcmeLimit {
 		l := &api.AcmeLimit{Name: name, Used: int32(used), Limit: int32(most), WindowSeconds: int64(window.Seconds())} //nolint:gosec // Small counts.
 		if len(counts) > 0 {
@@ -152,10 +167,10 @@ func acmeLimits(events []store.ACMEEvent, now time.Time) []*api.AcmeLimit {
 		return l
 	}
 	return []*api.AcmeLimit{
-		limit("New orders for the account", orders, ordersLimit, ordersWindow, nil, ""),
-		limit("Certificates for a registered domain", maxValue(perDomain), domainLimit, weekWindow, perDomain, "domain"),
-		limit("Certificates for the same name", maxValue(perName), duplicateLimit, weekWindow, perName, "name"),
-		limit("Failed orders for a name", maxValue(failed), validationLimit, validationWindow, failed, "name"),
+		limit("New orders for the account", c.orders, ordersLimit, ordersWindow, nil, ""),
+		limit("Certificates for a registered domain", maxValue(c.perDomain), domainLimit, weekWindow, c.perDomain, "domain"),
+		limit("Certificates for the same name", maxValue(c.perName), duplicateLimit, weekWindow, c.perName, "name"),
+		limit("Failed orders for a name", maxValue(c.failure), validationLimit, validationWindow, c.failure, "name"),
 	}
 }
 
@@ -289,47 +304,19 @@ func acmeBlocked(ctx context.Context, db *sql.DB, dnsName string) (string, error
 // blockedBy returns the limit that the events have used up for the name, or an empty text.
 func blockedBy(events []store.ACMEEvent, dnsName string, now time.Time) string {
 	name := strings.ToLower(dnsName)
-	domain, err := publicsuffix.EffectiveTLDPlusOne(strings.TrimPrefix(name, "*."))
-	if err != nil {
-		domain = name
-	}
-	var orders, inDomain, sameName, failed int
-	for _, e := range events {
-		if !countsForCA(e) {
-			continue
-		}
-		age := now.Sub(e.Time)
-		eName := strings.ToLower(e.DNSName)
-		if age <= ordersWindow {
-			orders++
-		}
-		if e.Success {
-			sameName += btoi(eName == name)
-			if d, dErr := publicsuffix.EffectiveTLDPlusOne(strings.TrimPrefix(eName, "*.")); (dErr == nil && d == domain) || eName == name {
-				inDomain++
-			}
-		} else if age <= validationWindow && eName == name {
-			failed++
-		}
-	}
+	domain := domainOf(name)
+	c := countLimits(events, now)
 	switch {
-	case orders >= ordersLimit:
-		return fmt.Sprintf("the server made %d ACME orders in the last 3 hours, the limit of the CA", orders)
-	case inDomain >= domainLimit:
-		return fmt.Sprintf("the server got %d certificates for %s in the last 7 days, the limit of the CA", inDomain, domain)
-	case sameName >= duplicateLimit:
-		return fmt.Sprintf("the server got %d certificates for %s in the last 7 days, the limit of the CA", sameName, name)
-	case failed >= validationLimit:
-		return fmt.Sprintf("%d orders for %s failed in the last hour, the limit of the CA", failed, name)
+	case c.orders >= ordersLimit:
+		return fmt.Sprintf("the server made %d ACME orders in the last 3 hours, the limit of the CA", c.orders)
+	case c.perDomain[domain] >= domainLimit:
+		return fmt.Sprintf("the server got %d certificates for %s in the last 7 days, the limit of the CA", c.perDomain[domain], domain)
+	case c.perName[name] >= duplicateLimit:
+		return fmt.Sprintf("the server got %d certificates for %s in the last 7 days, the limit of the CA", c.perName[name], name)
+	case c.failure[name] >= validationLimit:
+		return fmt.Sprintf("%d orders for %s failed in the last hour, the limit of the CA", c.failure[name], name)
 	}
 	return ""
-}
-
-func btoi(b bool) int {
-	if b {
-		return 1
-	}
-	return 0
 }
 
 // pruneInterval is the time between two removals of old history.

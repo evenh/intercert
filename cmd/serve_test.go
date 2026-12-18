@@ -6,6 +6,8 @@ import (
 	"testing"
 
 	"github.com/spf13/viper"
+
+	"github.com/evenh/intercert/pkg/config"
 )
 
 // TestOIDCConfig makes sure that the keys of server.oidc come from the file and from the
@@ -29,5 +31,23 @@ func TestOIDCConfig(t *testing.T) {
 	viper.Set("server.oidc.unknown", "x")
 	if _, err = oidcConfig(); err == nil {
 		t.Error("oidcConfig with an unknown key gave no error")
+	}
+}
+
+// TestValidateServerConfig makes sure that the server does not start without a domain allowlist,
+// because an empty allowlist allows all names.
+func TestValidateServerConfig(t *testing.T) {
+	t.Parallel()
+	c := config.ServerConfig{
+		DatabaseURL: "postgres://db", EncryptionKeyFile: "key", Agree: true, Email: "ops@example.com",
+		Hostname: "intercert.example.com", Domains: []string{"example.com"},
+		IdentityLifetime: minIdentityLifetime, HistoryRetention: minHistoryRetention,
+	}
+	if err := validateServerConfig(&c); err != nil {
+		t.Fatalf("validateServerConfig(valid) = %v, want no error", err)
+	}
+	c.Domains = nil
+	if err := validateServerConfig(&c); err == nil || !strings.Contains(err.Error(), "--domains") {
+		t.Errorf("validateServerConfig(no domains) = %v, want an error about --domains", err)
 	}
 }

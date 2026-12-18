@@ -370,7 +370,9 @@ func (s *IssuerService) OnCertificateRenewal(
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-presence.C:
-			s.markSeen(ctx, m.ID)
+			if err := s.markSeen(ctx, m.ID); err != nil {
+				return err
+			}
 		case event, open := <-events:
 			if !open {
 				// The queue was full. The client connects again and then reconciles.
@@ -384,15 +386,23 @@ func (s *IssuerService) OnCertificateRenewal(
 }
 
 // markSeen records that the machine is connected. An open stream has no other call, so the
-// administrator would see the machine as offline. A failure only logs, and the next tick tries
-// again.
-func (s *IssuerService) markSeen(ctx context.Context, machineID string) {
+// administrator would see the machine as offline. A machine that an administrator deleted or
+// that is not approved any more gets an error, so that the stream ends. A database failure only
+// logs, and the next tick tries again.
+func (s *IssuerService) markSeen(ctx context.Context, machineID string) error {
 	if s.db == nil {
-		return
+		return nil
 	}
-	if _, err := store.SeenMachine(ctx, s.db, machineID, ""); err != nil {
+	m, err := store.SeenMachine(ctx, s.db, machineID, "")
+	switch {
+	case errors.Is(err, store.ErrMachineNotFound):
+		return status.Error(codes.PermissionDenied, "the machine is not known")
+	case err != nil:
 		s.logger.WarnContext(ctx, "cannot record that the machine is connected", "machine_id", machineID, "error", err)
+	case m.State != store.MachineApproved:
+		return status.Error(codes.PermissionDenied, "the machine is not approved")
 	}
+	return nil
 }
 
 // sendEvent sends event to the machine m if the machine is still approved and the policy

@@ -19,9 +19,6 @@ import (
 	"github.com/evenh/intercert/pkg/store"
 )
 
-// maxRules is the largest number of policy rules. The server reads all rules at each decision.
-const maxRules = 500
-
 // keyNamePattern is a valid name of an enrollment key. The policy rules and the audit use it.
 var keyNamePattern = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,63}$`)
 
@@ -142,13 +139,6 @@ func (s *AdminService) CreatePolicyRule(ctx context.Context, req *api.CreatePoli
 		return nil, err
 	}
 	err = store.InTx(ctx, s.db, func(tx *sql.Tx) error {
-		var n int
-		if countErr := tx.QueryRowContext(ctx, "SELECT count(*) FROM policy_rules").Scan(&n); countErr != nil {
-			return fmt.Errorf("count the policy rules: %w", countErr)
-		}
-		if n >= maxRules {
-			return errTooManyRules
-		}
 		id, addErr := store.AddPolicyRule(ctx, tx, rule)
 		if addErr != nil {
 			return addErr
@@ -156,8 +146,8 @@ func (s *AdminService) CreatePolicyRule(ctx context.Context, req *api.CreatePoli
 		rule.ID = id
 		return store.RecordAdminAction(ctx, tx, store.AdminAction{Actor: p.actor(), Action: "create_policy_rule", Detail: describeRule(rule)})
 	})
-	if errors.Is(err, errTooManyRules) {
-		return nil, status.Errorf(codes.ResourceExhausted, "the policy can have at most %d rules", maxRules)
+	if errors.Is(err, store.ErrTooManyRules) {
+		return nil, status.Errorf(codes.ResourceExhausted, "the policy can have at most %d rules", store.MaxPolicyRules)
 	}
 	if err != nil {
 		return nil, s.unavailable(ctx, err)
@@ -165,8 +155,6 @@ func (s *AdminService) CreatePolicyRule(ctx context.Context, req *api.CreatePoli
 	s.reconcileNow(ctx, "") // A name can be allowed now. The machines ask again.
 	return &api.CreatePolicyRuleResponse{Rule: toAPIRule(rule)}, nil
 }
-
-var errTooManyRules = errors.New("too many policy rules")
 
 // UpdatePolicyRule replaces the fields of a rule. The rule keeps its place in the order.
 func (s *AdminService) UpdatePolicyRule(ctx context.Context, req *api.UpdatePolicyRuleRequest) (*api.UpdatePolicyRuleResponse, error) {
@@ -227,8 +215,11 @@ func (s *AdminService) MovePolicyRule(ctx context.Context, req *api.MovePolicyRu
 	if req.GetUp() {
 		direction = "up"
 	}
+	var moved bool
 	err = store.InTx(ctx, s.db, func(tx *sql.Tx) error {
-		if moveErr := store.MovePolicyRule(ctx, tx, req.GetId(), req.GetUp()); moveErr != nil {
+		var moveErr error
+		moved, moveErr = store.MovePolicyRule(ctx, tx, req.GetId(), req.GetUp())
+		if moveErr != nil || !moved {
 			return moveErr
 		}
 		return store.RecordAdminAction(ctx, tx, store.AdminAction{Actor: p.actor(), Action: "move_policy_rule", Detail: fmt.Sprintf("rule %d %s", req.GetId(), direction)})
@@ -239,7 +230,9 @@ func (s *AdminService) MovePolicyRule(ctx context.Context, req *api.MovePolicyRu
 	if err != nil {
 		return nil, s.unavailable(ctx, err)
 	}
-	s.reconcileNow(ctx, "") // A name can be allowed now. The machines ask again.
+	if moved {
+		s.reconcileNow(ctx, "") // A name can be allowed now. The machines ask again.
+	}
 	return &api.MovePolicyRuleResponse{}, nil
 }
 

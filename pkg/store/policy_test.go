@@ -68,7 +68,7 @@ func TestPolicyRules(t *testing.T) {
 	ids := []int64{rules[0].ID, rules[1].ID, rules[2].ID}
 	move := func(id int64, up bool) {
 		t.Helper()
-		if err := InTx(ctx, db, func(tx *sql.Tx) error { return MovePolicyRule(ctx, tx, id, up) }); err != nil {
+		if err := InTx(ctx, db, func(tx *sql.Tx) error { _, moveErr := MovePolicyRule(ctx, tx, id, up); return moveErr }); err != nil {
 			t.Fatal(err)
 		}
 	}

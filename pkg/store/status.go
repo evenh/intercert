@@ -39,38 +39,35 @@ func ReportStatus(ctx context.Context, db *sql.DB, statuses []CertificateStatus)
 	})
 }
 
+// StatusMaxAge is the age after which ListAllStatus ignores a report. A client reports at each
+// reconcile, and a reconcile is at least once in 24 hours, so an older report is from a name
+// that the client dropped.
+const StatusMaxAge = 48 * time.Hour
+
 // ListStatus returns the statuses of the machine, sorted by DNS name.
 func ListStatus(ctx context.Context, db *sql.DB, machineID string) ([]CertificateStatus, error) {
-	rows, err := db.QueryContext(ctx, `
-		SELECT machine_id, dns_name, delivered, check_address, served, check_error, reported
-		FROM certificate_status WHERE machine_id = $1 ORDER BY dns_name`, machineID)
-	if err != nil {
-		return nil, fmt.Errorf("list the statuses of machine %s: %w", machineID, err)
-	}
-	defer func() { _ = rows.Close() }()
-	var statuses []CertificateStatus
-	for rows.Next() {
-		var s CertificateStatus
-		var delivered, served []byte
-		if err = rows.Scan(&s.MachineID, &s.DNSName, &delivered, &s.CheckAddress, &served, &s.CheckError, &s.Reported); err != nil {
-			return nil, fmt.Errorf("list the statuses of machine %s: %w", machineID, err)
-		}
-		s.Delivered, s.Served = delivered, served
-		statuses = append(statuses, s)
-	}
-	if err = rows.Err(); err != nil {
-		return nil, fmt.Errorf("list the statuses of machine %s: %w", machineID, err)
-	}
-	return statuses, nil
+	return queryStatuses(ctx, db, machineID, false)
 }
 
-// ListAllStatus returns the statuses of all machines.
+// ListAllStatus returns the current statuses of all approved machines. It leaves out a report
+// that is older than StatusMaxAge, and the reports of a machine that is not approved, so that a
+// dropped name or a revoked machine does not stay in the counts and in the alerts.
 func ListAllStatus(ctx context.Context, db *sql.DB) ([]CertificateStatus, error) {
+	return queryStatuses(ctx, db, "", true)
+}
+
+// queryStatuses reads the statuses of one machine, or of all machines if machineID is empty. With
+// current, it reads only the reports that ListAllStatus describes.
+func queryStatuses(ctx context.Context, db *sql.DB, machineID string, current bool) ([]CertificateStatus, error) {
 	rows, err := db.QueryContext(ctx, `
 		SELECT machine_id, dns_name, delivered, check_address, served, check_error, reported
-		FROM certificate_status ORDER BY machine_id, dns_name`)
+		FROM certificate_status
+		WHERE ($1 = '' OR machine_id = $1)
+		AND (NOT $2 OR (reported > now() - make_interval(secs => $3)
+			AND machine_id IN (SELECT id FROM machines WHERE state = 'approved')))
+		ORDER BY machine_id, dns_name`, machineID, current, StatusMaxAge.Seconds())
 	if err != nil {
-		return nil, fmt.Errorf("list all statuses: %w", err)
+		return nil, fmt.Errorf("list the statuses: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
 	var statuses []CertificateStatus
@@ -78,13 +75,13 @@ func ListAllStatus(ctx context.Context, db *sql.DB) ([]CertificateStatus, error)
 		var s CertificateStatus
 		var delivered, served []byte
 		if err = rows.Scan(&s.MachineID, &s.DNSName, &delivered, &s.CheckAddress, &served, &s.CheckError, &s.Reported); err != nil {
-			return nil, fmt.Errorf("list all statuses: %w", err)
+			return nil, fmt.Errorf("list the statuses: %w", err)
 		}
 		s.Delivered, s.Served = delivered, served
 		statuses = append(statuses, s)
 	}
 	if err = rows.Err(); err != nil {
-		return nil, fmt.Errorf("list all statuses: %w", err)
+		return nil, fmt.Errorf("list the statuses: %w", err)
 	}
 	return statuses, nil
 }

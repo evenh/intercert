@@ -21,7 +21,7 @@
         <td class="text-secondary">{{$r.GetComment}}</td>
         {{if $.Admin}}<td class="text-end text-nowrap">
           <form method="post" action="/policy/rules/{{$r.GetId}}/up" class="d-inline"><button class="btn btn-sm btn-outline-secondary" title="Move up" aria-label="Move rule {{inc $i}} up"{{if eq $i 0}} disabled{{end}}>&#9650;</button></form>
-          <form method="post" action="/policy/rules/{{$r.GetId}}/down" class="d-inline"><button class="btn btn-sm btn-outline-secondary" title="Move down" aria-label="Move rule {{inc $i}} down">&#9660;</button></form>
+          <form method="post" action="/policy/rules/{{$r.GetId}}/down" class="d-inline"><button class="btn btn-sm btn-outline-secondary" title="Move down" aria-label="Move rule {{inc $i}} down"{{if eq (inc $i) (len $.Data.Policy.GetRules)}} disabled{{end}}>&#9660;</button></form>
           <a href="/policy?edit={{$r.GetId}}#rule-form" class="btn btn-sm btn-outline-primary">Edit</a>
           <form method="post" action="/policy/rules/{{$r.GetId}}/delete" class="d-inline" data-confirm="Delete rule {{inc $i}}? Machines that this rule matched fall to the next rule or to the defaults."><button class="btn btn-sm btn-outline-danger">Delete</button></form>
         </td>{{end}}

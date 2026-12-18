@@ -295,6 +295,7 @@ func Prune(ctx context.Context, db *sql.DB, retention time.Duration) (int64, err
 		"DELETE FROM renew_claims WHERE claimed < now() - make_interval(secs => $1)",
 		"DELETE FROM acme_pauses WHERE until < now() - make_interval(secs => $1)",
 		"DELETE FROM acme_orders WHERE started < now() - make_interval(secs => $1)",
+		"DELETE FROM certificate_status WHERE reported < now() - make_interval(secs => $1)",
 		"DELETE FROM certificate_history WHERE obtained < now() - make_interval(secs => $1)",
 	} {
 		res, err := db.ExecContext(ctx, q, retention.Seconds())

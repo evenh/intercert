@@ -51,7 +51,7 @@ func scanMachine(row interface{ Scan(dest ...any) error }) (Machine, error) {
 
 // LookupMachine returns the machine with the ID id. If there is no such machine, the error
 // wraps ErrMachineNotFound.
-func LookupMachine(ctx context.Context, db *sql.DB, id string) (Machine, error) {
+func LookupMachine(ctx context.Context, db Querier, id string) (Machine, error) {
 	m, err := scanMachine(db.QueryRowContext(ctx, "SELECT "+machineColumns+" FROM machines WHERE id = $1", id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Machine{}, fmt.Errorf("look up machine %s: %w", id, ErrMachineNotFound)
@@ -76,7 +76,7 @@ func LockMachine(ctx context.Context, tx Querier, id string) (Machine, error) {
 }
 
 // CountMachines returns the number of machines in the state.
-func CountMachines(ctx context.Context, db *sql.DB, state MachineState) (int, error) {
+func CountMachines(ctx context.Context, db Querier, state MachineState) (int, error) {
 	var n int
 	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM machines WHERE state = $1", state).Scan(&n); err != nil {
 		return 0, fmt.Errorf("count the %s machines: %w", state, err)
@@ -106,7 +106,7 @@ func SeenMachine(ctx context.Context, db *sql.DB, id, ip string) (Machine, error
 // machine becomes approved if m.State is approved and m.Hostname is the stored hostname. Thus a
 // second enrollment cannot change a denied or revoked machine, and a machine cannot change the
 // hostname that the policy and the administrator see.
-func EnrollMachine(ctx context.Context, db *sql.DB, m Machine) (Machine, error) {
+func EnrollMachine(ctx context.Context, db Querier, m Machine) (Machine, error) {
 	stored, err := scanMachine(db.QueryRowContext(ctx, `
 		INSERT INTO machines (id, hostname, state, public_key, last_seen, last_ip, enrollment_key)
 		VALUES ($1, $2, $3, $4, now(), nullif($5, '')::inet, $6)
@@ -124,6 +124,39 @@ func EnrollMachine(ctx context.Context, db *sql.DB, m Machine) (Machine, error) 
 		return Machine{}, fmt.Errorf("enroll machine %s: %w", m.ID, err)
 	}
 	return stored, nil
+}
+
+// ErrTooManyPendingMachines is the error of EnrollPendingMachine when too many machines wait for
+// an administrator.
+var ErrTooManyPendingMachines = errors.New("too many machines wait for an administrator")
+
+// EnrollPendingMachine does the same as EnrollMachine for a machine that waits for an
+// administrator. If the machine is new and limit machines already wait, it returns
+// ErrTooManyPendingMachines. A lock makes the count and the insert one step, also for parallel
+// calls and for other replicas.
+func EnrollPendingMachine(ctx context.Context, db *sql.DB, m Machine, limit int) (Machine, error) {
+	var stored Machine
+	err := InTx(ctx, db, func(tx *sql.Tx) error {
+		var one int
+		if err := tx.QueryRowContext(ctx, "SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtext('intercert.pending_machines'))) AS l").Scan(&one); err != nil {
+			return fmt.Errorf("lock the pending machines: %w", err)
+		}
+		_, err := LookupMachine(ctx, tx, m.ID)
+		if errors.Is(err, ErrMachineNotFound) {
+			n, countErr := CountMachines(ctx, tx, MachinePending)
+			if countErr != nil {
+				return countErr
+			}
+			if n >= limit {
+				return ErrTooManyPendingMachines
+			}
+		} else if err != nil {
+			return err
+		}
+		stored, err = EnrollMachine(ctx, tx, m)
+		return err
+	})
+	return stored, err
 }
 
 // ListMachines returns all machines, the most recently seen first.

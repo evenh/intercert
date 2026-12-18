@@ -16,8 +16,12 @@ import (
 	"time"
 
 	"github.com/caddyserver/certmagic"
+	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	"github.com/evenh/intercert/pkg/config"
+	"github.com/evenh/intercert/pkg/store"
+	"github.com/evenh/intercert/pkg/store/storetest"
 )
 
 func TestCertificateMaintenanceReloadsRenewedCertificate(t *testing.T) {
@@ -138,5 +142,32 @@ func TestPEMEncodingRoundTrip(t *testing.T) {
 				t.Fatalf("client cannot load the encoded pair: %v", err)
 			}
 		})
+	}
+}
+
+// TestMarkSeenEndsTheStream makes sure that a machine that an administrator revoked or deleted
+// does not stay online through an open renewal stream.
+func TestMarkSeenEndsTheStream(t *testing.T) {
+	t.Parallel()
+	db := storetest.OpenDB(t)
+	ctx := t.Context()
+	s := &IssuerService{db: db, logger: slog.New(slog.DiscardHandler)}
+	if _, err := store.EnrollMachine(ctx, db, store.Machine{ID: "m1", Hostname: "web1", State: store.MachineApproved, PublicKey: []byte{1}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetMachineState(ctx, db, "m1", store.MachineApproved); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.markSeen(ctx, "m1"); err != nil {
+		t.Fatalf("markSeen(approved) = %v, want no error", err)
+	}
+	if err := store.SetMachineState(ctx, db, "m1", store.MachineRevoked); err != nil {
+		t.Fatal(err)
+	}
+	if got := status.Code(s.markSeen(ctx, "m1")); got != codes.PermissionDenied {
+		t.Errorf("markSeen(revoked) code = %v, want PermissionDenied", got)
+	}
+	if got := status.Code(s.markSeen(ctx, "none")); got != codes.PermissionDenied {
+		t.Errorf("markSeen(deleted) code = %v, want PermissionDenied", got)
 	}
 }

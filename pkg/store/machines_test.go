@@ -214,3 +214,61 @@ func TestRequestNameConcurrentLimit(t *testing.T) {
 		t.Errorf("%d names accepted, want exactly %d", got, limit)
 	}
 }
+
+// TestEnrollPendingMachine makes sure that the limit counts only new machines, also for parallel
+// calls.
+func TestEnrollPendingMachine(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	ctx := t.Context()
+	const limit = 3
+	var wg sync.WaitGroup
+	var refused atomic.Int32
+	for i := range 8 {
+		wg.Go(func() {
+			m := Machine{ID: fmt.Sprintf("m%d", i), Hostname: "h", State: MachinePending, PublicKey: []byte{byte(i)}}
+			if _, err := EnrollPendingMachine(ctx, db, m, limit); errors.Is(err, ErrTooManyPendingMachines) {
+				refused.Add(1)
+			} else if err != nil {
+				t.Error(err)
+			}
+		})
+	}
+	wg.Wait()
+	if n, err := CountMachines(ctx, db, MachinePending); err != nil || n != limit || refused.Load() != 8-limit {
+		t.Fatalf("pending = %d, refused = %d, error = %v, want %d pending and %d refused", n, refused.Load(), err, limit, 8-limit)
+	}
+	// A machine that is known stays allowed to enroll again.
+	if _, err := EnrollPendingMachine(ctx, db, Machine{ID: "m0", Hostname: "h", State: MachinePending, PublicKey: []byte{0}}, limit); err != nil &&
+		!errors.Is(err, ErrTooManyPendingMachines) {
+		t.Fatal(err)
+	}
+}
+
+// TestListAllStatus makes sure that a report of a machine that is not approved, and an old
+// report, are not in the list.
+func TestListAllStatus(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	ctx := t.Context()
+	for id, state := range map[string]MachineState{"ok": MachineApproved, "gone": MachineRevoked} {
+		if _, err := EnrollMachine(ctx, db, Machine{ID: id, Hostname: id, State: state, PublicKey: []byte(id)}); err != nil {
+			t.Fatal(err)
+		}
+		if err := SetMachineState(ctx, db, id, state); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, s := range []CertificateStatus{{MachineID: "ok", DNSName: "a.example.com"}, {MachineID: "ok", DNSName: "old.example.com"}, {MachineID: "gone", DNSName: "a.example.com"}} {
+		if err := ReportStatus(ctx, db, []CertificateStatus{s}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := db.ExecContext(ctx, "UPDATE certificate_status SET reported = now() - interval '3 days' WHERE dns_name = 'old.example.com'"); err != nil {
+		t.Fatal(err)
+	}
+	statuses, err := ListAllStatus(ctx, db)
+	if err != nil || len(statuses) != 1 || statuses[0].DNSName != "a.example.com" || statuses[0].MachineID != "ok" {
+		t.Fatalf("ListAllStatus = %v, %v, want only the new report of the approved machine", statuses, err)
+	}
+}

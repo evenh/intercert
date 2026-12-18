@@ -103,14 +103,19 @@ func (s *EnrollmentService) Enroll(ctx context.Context, req *api.EnrollRequest) 
 	if err != nil {
 		return nil, err
 	}
-	if state == store.MachinePending {
-		if err = s.roomForPending(ctx, id); err != nil {
-			return nil, err
-		}
-	}
-	m, err := store.EnrollMachine(ctx, s.db, store.Machine{
+	machine := store.Machine{
 		ID: id, Hostname: hostname, State: state, PublicKey: publicKey, LastIP: ip, EnrollmentKey: keyName,
-	})
+	}
+	var m store.Machine
+	if state == store.MachinePending {
+		m, err = store.EnrollPendingMachine(ctx, s.db, machine, s.maxPending)
+	} else {
+		m, err = store.EnrollMachine(ctx, s.db, machine)
+	}
+	if errors.Is(err, store.ErrTooManyPendingMachines) {
+		s.logger.WarnContext(ctx, "refused an enrollment, too many machines are pending", "machine_id", id, "ip", ip)
+		return nil, status.Error(codes.ResourceExhausted, "too many machines wait for an administrator")
+	}
 	if err != nil {
 		s.logger.ErrorContext(ctx, "cannot store the machine", "machine_id", id, "error", err)
 		return nil, status.Error(codes.Unavailable, "cannot store the machine")
@@ -225,29 +230,6 @@ func (s *EnrollmentService) sign(m store.Machine) ([]byte, error) {
 		return nil, status.Error(codes.Internal, "cannot sign the identity certificate")
 	}
 	return der, nil
-}
-
-// roomForPending returns an error if the machine id is new and the number of pending machines
-// is at the limit.
-func (s *EnrollmentService) roomForPending(ctx context.Context, id string) error {
-	_, err := store.LookupMachine(ctx, s.db, id)
-	if err == nil {
-		return nil
-	}
-	if !errors.Is(err, store.ErrMachineNotFound) {
-		s.logger.ErrorContext(ctx, "cannot look up the machine", "machine_id", id, "error", err)
-		return status.Error(codes.Unavailable, "cannot store the machine")
-	}
-	n, err := store.CountMachines(ctx, s.db, store.MachinePending)
-	if err != nil {
-		s.logger.ErrorContext(ctx, "cannot count the pending machines", "error", err)
-		return status.Error(codes.Unavailable, "cannot store the machine")
-	}
-	if n >= s.maxPending {
-		s.logger.WarnContext(ctx, "refused an enrollment, too many machines are pending", "machine_id", id, "ip", peerIP(ctx), "pending", n)
-		return status.Error(codes.ResourceExhausted, "too many machines wait for an administrator")
-	}
-	return nil
 }
 
 // enrollmentKey returns the name of the enrollment key in the metadata of ctx, or "" if the

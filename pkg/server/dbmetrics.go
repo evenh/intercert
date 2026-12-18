@@ -246,14 +246,17 @@ func (c *dbCollector) readStatuses(ctx context.Context, certs map[string]*x509.C
 	}
 	for _, s := range statuses {
 		api := toAPIStatus(s)
-		cert, ok := certs[strings.ToLower(s.DNSName)]
-		if !ok && c.certificate != nil {
+		name := strings.ToLower(s.DNSName)
+		cert, known := certs[name]
+		if !known && c.certificate != nil {
+			// A name that is not allowed is read once. A name without a certificate is remembered.
 			var certErr error
-			if cert, certErr = c.certificate(ctx, strings.ToLower(s.DNSName)); certErr == nil {
-				ok = true
+			if cert, certErr = c.certificate(ctx, name); certErr != nil {
+				cert = nil
 			}
+			certs[name] = cert
 		}
-		if ok {
+		if cert != nil {
 			api.Current = tlscheck.Info(cert)
 		}
 		m.statuses[strings.ReplaceAll(certState(api), " ", "_")]++

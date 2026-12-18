@@ -174,12 +174,15 @@ func oidcConfig() (config.OIDC, error) {
 	return c, nil
 }
 
-// validateServerConfig returns an error that tells the first missing or inconsistent setting.
+// validateServerConfig returns an error that tells the first missing or inconsistent value.
 // Each flag is also a key under "server" in the configuration file.
 func validateServerConfig(c *config.ServerConfig) error {
 	switch {
 	case c.DatabaseURL == "" || c.EncryptionKeyFile == "":
 		return errors.New("set --database-url and --encryption-key-file")
+	case len(c.Domains) == 0:
+		// An empty allowlist allows all names, so the server must not start without one.
+		return errors.New("set --domains, the domain allowlist")
 	case !c.Agree:
 		return errors.New("accept the ACME Terms of Service with --agree")
 	case c.Email == "":

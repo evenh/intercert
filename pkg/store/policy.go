@@ -134,10 +134,26 @@ func ListPolicyRules(ctx context.Context, db *sql.DB) ([]PolicyRule, error) {
 	return rules, nil
 }
 
-// AddPolicyRule adds r at the end of the rules and returns its ID.
+// MaxPolicyRules is the largest number of policy rules. The server reads all rules at each
+// decision.
+const MaxPolicyRules = 500
+
+// ErrTooManyRules is the error of AddPolicyRule when the policy has MaxPolicyRules rules.
+var ErrTooManyRules = errors.New("too many policy rules")
+
+// AddPolicyRule adds r at the end of the rules and returns its ID. If the policy has
+// MaxPolicyRules rules, it returns ErrTooManyRules. The count is after the lock, so parallel
+// calls on all replicas cannot pass the limit.
 func AddPolicyRule(ctx context.Context, db Querier, r PolicyRule) (int64, error) {
 	if err := lockRules(ctx, db); err != nil {
 		return 0, err
+	}
+	var n int
+	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM policy_rules").Scan(&n); err != nil {
+		return 0, fmt.Errorf("count the policy rules: %w", err)
+	}
+	if n >= MaxPolicyRules {
+		return 0, ErrTooManyRules
 	}
 	var id int64
 	err := db.QueryRowContext(ctx, `
@@ -182,11 +198,11 @@ func DeletePolicyRule(ctx context.Context, db Execer, id int64) error {
 }
 
 // MovePolicyRule moves the rule one place up (earlier) or down (later). At the end of the list,
-// it does nothing. If there is no such rule, the error wraps ErrRuleNotFound. The positions are
+// it does nothing and returns false. If there is no such rule, the error wraps ErrRuleNotFound. The positions are
 // unique, because AddPolicyRule gives the next number.
-func MovePolicyRule(ctx context.Context, tx *sql.Tx, id int64, up bool) error {
+func MovePolicyRule(ctx context.Context, tx *sql.Tx, id int64, up bool) (bool, error) {
 	if err := lockRules(ctx, tx); err != nil {
-		return err
+		return false, err
 	}
 	cmpOp, order := ">", "ASC"
 	if up {
@@ -195,26 +211,26 @@ func MovePolicyRule(ctx context.Context, tx *sql.Tx, id int64, up bool) error {
 	var position int
 	err := tx.QueryRowContext(ctx, "SELECT position FROM policy_rules WHERE id = $1 FOR UPDATE", id).Scan(&position)
 	if errors.Is(err, sql.ErrNoRows) {
-		return fmt.Errorf("move the policy rule %d: %w", id, ErrRuleNotFound)
+		return false, fmt.Errorf("move the policy rule %d: %w", id, ErrRuleNotFound)
 	}
 	if err != nil {
-		return fmt.Errorf("move the policy rule %d: %w", id, err)
+		return false, fmt.Errorf("move the policy rule %d: %w", id, err)
 	}
 	var otherID int64
 	var otherPosition int
 	err = tx.QueryRowContext(ctx, "SELECT id, position FROM policy_rules WHERE position "+cmpOp+
 		" $1 ORDER BY position "+order+" LIMIT 1 FOR UPDATE", position).Scan(&otherID, &otherPosition)
 	if errors.Is(err, sql.ErrNoRows) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return fmt.Errorf("move the policy rule %d: %w", id, err)
+		return false, fmt.Errorf("move the policy rule %d: %w", id, err)
 	}
 	if _, err = tx.ExecContext(ctx, "UPDATE policy_rules SET position = CASE id WHEN $1 THEN $2::integer ELSE $3::integer END WHERE id IN ($1, $4)",
 		id, otherPosition, position, otherID); err != nil {
-		return fmt.Errorf("move the policy rule %d: %w", id, err)
+		return false, fmt.Errorf("move the policy rule %d: %w", id, err)
 	}
-	return nil
+	return true, nil
 }
 
 // PolicyDefaults returns the actions for a machine with a key and without a key.

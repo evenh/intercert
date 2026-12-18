@@ -248,3 +248,11 @@ func TestPauseBeforeOrder(t *testing.T) {
 	}
 	assertAudit(t, db, map[string]int{"clear_acme_pause": 1})
 }
+
+// TestLimitKeys makes sure that each limit of acmeLimits has a label for the metrics.
+func TestLimitKeys(t *testing.T) {
+	t.Parallel()
+	if got := len(acmeLimits(nil, time.Now())); got != len(limitKeys) {
+		t.Errorf("acmeLimits has %d limits, limitKeys has %d", got, len(limitKeys))
+	}
+}
