@@ -207,14 +207,13 @@ func recordACMEEvent(ctx context.Context, db *sql.DB, logger *slog.Logger, event
 	if db == nil || (event != eventObtained && event != eventFailed) {
 		return
 	}
-	name, _ := data["identifier"].(string)
-	renewal, _ := data["renewal"].(bool)
+	name, renewal := orderEvent(data)
 	e := store.ACMEEvent{DNSName: name, Success: event == eventObtained, Renewal: renewal}
 	if err, ok := data["error"].(error); ok && err != nil {
 		e.Error = clip(err.Error())
 		e.Problem, e.RetryAfter = acmeProblem(err)
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second) //nolint:mnd // A short deadline for one write.
+	ctx, cancel := writeContext(ctx)
 	defer cancel()
 	pause, err := store.RecordACMEEvent(ctx, db, e)
 	if err != nil {

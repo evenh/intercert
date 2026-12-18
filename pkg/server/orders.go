@@ -22,16 +22,31 @@ const eventObtaining = "cert_obtaining"
 // takes minutes, and records the order that runs now for the Insights page and the Certificates
 // page. The result of the order ends the record (see store.RecordACMEEvent). A failed write only
 // goes to the log, so that it cannot stop an order.
-func trackOrder(ctx context.Context, db *sql.DB, logger *slog.Logger, event string, data map[string]any) {
+// orderEvent returns the name and the renewal flag from the data of a CertMagic event.
+func orderEvent(data map[string]any) (string, bool) {
 	name, _ := data["identifier"].(string)
 	renewal, _ := data["renewal"].(bool)
+	return name, renewal
+}
+
+// writeContext returns a context for a short database write that must finish also if the
+// request ends, for example the order that caused it.
+func writeContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), dbWriteTimeout)
+}
+
+// dbWriteTimeout is the longest time of one write for the history of the ACME orders.
+const dbWriteTimeout = 5 * time.Second
+
+func trackOrder(ctx context.Context, db *sql.DB, logger *slog.Logger, event string, data map[string]any) {
+	name, renewal := orderEvent(data)
 	switch event {
 	case eventObtaining:
 		logger.InfoContext(ctx, "started an ACME order", "dns_name", name, "renewal", renewal)
 		if db == nil {
 			return
 		}
-		writeCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second) //nolint:mnd // A short deadline for one write.
+		writeCtx, cancel := writeContext(ctx)
 		defer cancel()
 		if err := store.StartOrder(writeCtx, db, name, renewal); err != nil {
 			logger.WarnContext(ctx, "cannot record the ACME order", "dns_name", name, "error", err)
@@ -47,12 +62,11 @@ func trackOrder(ctx context.Context, db *sql.DB, logger *slog.Logger, event stri
 // recordCertificate adds the certificate that CertMagic saved to the certificate history. A failed
 // write only goes to the log.
 func recordCertificate(ctx context.Context, db *sql.DB, magic *certmagic.Config, logger *slog.Logger, data map[string]any) {
-	name, _ := data["identifier"].(string)
-	renewal, _ := data["renewal"].(bool)
+	name, renewal := orderEvent(data)
 	if db == nil || name == "" {
 		return
 	}
-	ctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 5*time.Second) //nolint:mnd // A short deadline for one read and one write.
+	ctx, cancel := writeContext(ctx)
 	defer cancel()
 	leaf, err := storedLeaf(ctx, magic, name)
 	if err != nil {

@@ -80,7 +80,7 @@ func (r *reconcileSchedule) kick() {
 // set uses the interval of the server. 0 means that the server did not tell, and the client keeps
 // its value. The client does not trust a value outside the limits of the server.
 func (r *reconcileSchedule) set(seconds int64) {
-	if r == nil || seconds == 0 {
+	if seconds == 0 {
 		return
 	}
 	// Clamp the seconds first, so that a large value does not overflow the duration.

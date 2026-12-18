@@ -21,7 +21,7 @@ type RuleSpec struct {
 // pattern, an address range or an action that is not valid. It does not make sure that the
 // enrollment keys exist.
 func ParseRule(spec RuleSpec) (Rule, error) {
-	a, err := ParseAction(spec.Action, "")
+	a, err := ParseAction(spec.Action)
 	if err != nil {
 		return Rule{}, err
 	}
@@ -42,15 +42,11 @@ func ParseRule(spec RuleSpec) (Rule, error) {
 	return rule, nil
 }
 
-// ParseAction returns s as an action, or def if s is empty. If def is empty, an empty s is an
-// error.
-func ParseAction(s string, def Action) (Action, error) {
+// ParseAction returns s as an action. An empty s is an error.
+func ParseAction(s string) (Action, error) {
 	switch a := Action(strings.ToLower(s)); a {
 	case "":
-		if def == "" {
-			return "", errors.New("the action is missing, use allow, manual or deny")
-		}
-		return def, nil
+		return "", errors.New("the action is missing, use allow, manual or deny")
 	case ActionAllow, ActionManual, ActionDeny:
 		return a, nil
 	default:

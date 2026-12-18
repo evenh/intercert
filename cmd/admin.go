@@ -505,20 +505,5 @@ func writeToken(path, login string, t *oauth2.Token) error {
 	if err != nil {
 		return err
 	}
-	if err = os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
-		return fmt.Errorf("create %s: %w", filepath.Dir(path), err)
-	}
-	tmp, err := os.CreateTemp(filepath.Dir(path), ".admin-token-*")
-	if err != nil {
-		return fmt.Errorf("cache the token: %w", err)
-	}
-	defer func() { _ = os.Remove(tmp.Name()) }()
-	_, err = tmp.Write(data)
-	if err = errors.Join(err, tmp.Close()); err != nil {
-		return fmt.Errorf("cache the token: %w", err)
-	}
-	if err = os.Rename(tmp.Name(), path); err != nil {
-		return fmt.Errorf("cache the token: %w", err)
-	}
-	return nil
+	return identity.WriteFileAtomic(path, data)
 }

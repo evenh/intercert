@@ -118,9 +118,6 @@ var serveCmd = &cobra.Command{
 			}
 			c.TrustedProxies = append(c.TrustedProxies, prefix.Masked())
 		}
-		if viper.IsSet("server.policy") {
-			logger.Warn("the server ignores server.policy. Manage the policy in the web UI or with `intercert admin`")
-		}
 		var err error
 		if c.OIDC, err = oidcConfig(); err != nil {
 			return err

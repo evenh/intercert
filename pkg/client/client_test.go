@@ -54,7 +54,7 @@ func TestPingHasDeadline(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
-		if err := pingServer(t.Context(), &shutdownTestClient{}, nil); !errors.Is(err, context.DeadlineExceeded) {
+		if err := pingServer(t.Context(), &shutdownTestClient{}, newReconcileSchedule()); !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("ping returned %v", err)
 		}
 		if elapsed := time.Since(start); elapsed != pingTimeout {

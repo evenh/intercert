@@ -206,12 +206,13 @@ func runClient(ctx context.Context, client api.CertificateIssuerServiceClient, d
 }
 
 func runPeriodically(ctx context.Context, interval time.Duration, run func()) {
-	ticks := time.Tick(interval)
-	for ctx.Err() == nil {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
 		select {
 		case <-ctx.Done():
 			return
-		case <-ticks:
+		case <-ticker.C:
 			run()
 		}
 	}

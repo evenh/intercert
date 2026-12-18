@@ -201,9 +201,6 @@ func (s *AdminService) DeleteMachine(ctx context.Context, req *api.DeleteMachine
 	if errors.Is(err, store.ErrMachineNotFound) {
 		return nil, status.Errorf(codes.NotFound, "no machine %s", id)
 	}
-	if st, ok := status.FromError(err); ok && st.Code() == codes.FailedPrecondition {
-		return nil, st.Err()
-	}
 	if err != nil {
 		return nil, s.unavailable(ctx, err)
 	}

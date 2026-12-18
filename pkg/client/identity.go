@@ -89,7 +89,7 @@ func newIdentityKey(dir string) ([]byte, error) {
 		return nil, err
 	}
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: der})
-	if err = writeFileAtomic(dir, identityKeyFile, keyPEM); err != nil {
+	if err = identity.WriteFileAtomic(filepath.Join(dir, identityKeyFile), keyPEM); err != nil {
 		return nil, err
 	}
 	return keyPEM, nil
@@ -106,7 +106,7 @@ func (m *machineIdentity) setCertificate(der []byte) error {
 		return errors.New("the identity certificate is not for the key of this machine")
 	}
 	certPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})
-	if err = writeFileAtomic(m.dir, identityCertFile, certPEM); err != nil {
+	if err = identity.WriteFileAtomic(filepath.Join(m.dir, identityCertFile), certPEM); err != nil {
 		return fmt.Errorf("write the identity certificate: %w", err)
 	}
 	m.cert.Store(&tls.Certificate{Certificate: [][]byte{der}, PrivateKey: m.key, Leaf: leaf})
@@ -133,23 +133,4 @@ func (m *machineIdentity) clientCertificate(*tls.CertificateRequestInfo) (*tls.C
 		return c, nil
 	}
 	return &tls.Certificate{}, nil
-}
-
-// writeFileAtomic writes data to dir/name with mode 0600 through a temporary file and a rename.
-func writeFileAtomic(dir, name string, data []byte) error {
-	file, err := os.CreateTemp(dir, ".intercert-*") // CreateTemp uses mode 0600.
-	if err != nil {
-		return err
-	}
-	_, writeErr := file.Write(data)
-	if writeErr == nil {
-		writeErr = file.Sync()
-	}
-	if err = errors.Join(writeErr, file.Close()); err == nil {
-		err = os.Rename(file.Name(), filepath.Join(dir, name))
-	}
-	if err != nil {
-		_ = os.Remove(file.Name())
-	}
-	return err
 }

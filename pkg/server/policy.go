@@ -113,22 +113,29 @@ func stricter(a, b config.Action) config.Action {
 	return a
 }
 
-// authorize returns the state of dnsName for the machine m that calls from ip. If the policy
-// gives "manual", the decision of an administrator applies. A name without a decision becomes
-// pending.
-func (p *policy) authorize(ctx context.Context, m store.Machine, dnsName, ip string) (store.NameState, error) {
-	dnsName = strings.ToLower(dnsName)
+// decideFor returns the action of the policy for dnsName and the machine m that calls from ip.
+func (p *policy) decideFor(ctx context.Context, m store.Machine, dnsName, ip string) (config.Action, error) {
 	addr, _ := netip.ParseAddr(ip)
 	cur, err := p.current(ctx)
 	if err != nil {
 		return "", err
 	}
-	switch cur.decide(subject{dnsName: dnsName, hostname: m.Hostname, ip: addr, key: m.EnrollmentKey}) {
-	case config.ActionAllow:
+	return cur.decide(subject{dnsName: dnsName, hostname: m.Hostname, ip: addr, key: m.EnrollmentKey}), nil
+}
+
+// authorize returns the state of dnsName for the machine m that calls from ip. If the policy
+// gives "manual", the decision of an administrator applies. A name without a decision becomes
+// pending.
+func (p *policy) authorize(ctx context.Context, m store.Machine, dnsName, ip string) (store.NameState, error) {
+	dnsName = strings.ToLower(dnsName)
+	action, err := p.decideFor(ctx, m, dnsName, ip)
+	switch {
+	case err != nil:
+		return "", err
+	case action == config.ActionAllow:
 		return store.NameAllowed, nil
-	case config.ActionDeny:
+	case action == config.ActionDeny:
 		return store.NameDenied, nil
-	case config.ActionManual:
 	}
 	return store.RequestName(ctx, p.db, m.ID, dnsName, maxPendingNames)
 }
@@ -137,17 +144,14 @@ func (p *policy) authorize(ctx context.Context, m store.Machine, dnsName, ip str
 // authorize, it records no pending name.
 func (p *policy) allowed(ctx context.Context, m store.Machine, dnsName, ip string) (bool, error) {
 	dnsName = strings.ToLower(dnsName)
-	addr, _ := netip.ParseAddr(ip)
-	cur, err := p.current(ctx)
-	if err != nil {
+	action, err := p.decideFor(ctx, m, dnsName, ip)
+	switch {
+	case err != nil:
 		return false, err
-	}
-	switch cur.decide(subject{dnsName: dnsName, hostname: m.Hostname, ip: addr, key: m.EnrollmentKey}) {
-	case config.ActionAllow:
+	case action == config.ActionAllow:
 		return true, nil
-	case config.ActionDeny:
+	case action == config.ActionDeny:
 		return false, nil
-	case config.ActionManual:
 	}
 	state, err := store.NameStateOf(ctx, p.db, m.ID, dnsName)
 	return state == store.NameAllowed, err
