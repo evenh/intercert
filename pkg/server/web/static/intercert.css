@@ -196,3 +196,13 @@ progress.limit-warn::-moz-progress-bar { background: #d97706; }
 progress.limit-danger::-moz-progress-bar { background: #dc2626; }
 span.limit-warn { color: #b45309; }
 span.limit-danger { color: #b91c1c; }
+
+/* Inputs are white on the grey page, so that they look like fields and not like disabled ones. */
+.form-control,
+.form-select {
+  background-color: #fff;
+}
+
+.form-control:disabled {
+  background-color: #f1f3f5;
+}
