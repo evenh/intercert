@@ -31,8 +31,9 @@ when it reads the certificate files, so the default mode `0600` of the output fi
 your server reads the files as another user, set `group` and `mode: "0640"`.
 
 The `.deb` and `.rpm` packages run the client as the user `intercert`. In this case, the web
-server needs read access to the files, and the hooks need a polkit rule. The hooks `nginx -t`,
-`apachectl configtest` and `haproxy -c` do not work for this user. See [systemd.md](systemd.md).
+server needs read access to the files. The package has a polkit rule for the reload hooks. The
+hooks `nginx -t`, `apachectl configtest` and `haproxy -c` do not work for this user. See
+[systemd.md](systemd.md).
 
 ## nginx
 

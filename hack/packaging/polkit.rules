@@ -1,0 +1,13 @@
+// The user intercert can reload the units of the common web servers, and nothing else. A hook
+// of the client, for example ["systemctl", "reload", "nginx"], needs this rule, because the
+// client does not run as root. To reload another unit, add it to the list or write another rule
+// in /etc/polkit-1/rules.d.
+polkit.addRule(function(action, subject) {
+    var units = ["nginx.service", "apache2.service", "httpd.service", "haproxy.service"];
+    if (subject.user == "intercert" &&
+        action.id == "org.freedesktop.systemd1.manage-units" &&
+        action.lookup("verb") == "reload" &&
+        units.indexOf(action.lookup("unit")) >= 0) {
+        return polkit.Result.YES;
+    }
+});

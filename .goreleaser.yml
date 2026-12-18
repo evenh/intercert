@@ -79,6 +79,8 @@ nfpms:
         dst: /usr/lib/sysusers.d/intercert.conf
       - src: hack/packaging/tmpfiles.conf
         dst: /usr/lib/tmpfiles.d/intercert.conf
+      - src: hack/packaging/polkit.rules
+        dst: /usr/share/polkit-1/rules.d/50-intercert.rules
       # The group of these two items is intercert, and postinstall.sh sets it.
       - src: hack/packaging/config.yaml
         dst: /etc/intercert/config.yaml

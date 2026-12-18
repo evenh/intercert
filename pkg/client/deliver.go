@@ -216,7 +216,7 @@ func (d *delivery) runHooks(ctx context.Context, cert *certificate, serial strin
 		log := d.log.With("dns_name", cert.name, "hook", i+1, "command", h.Command[0])
 		if runErr != nil {
 			d.metrics.hooks.WithLabelValues(cert.name, "error").Inc()
-			log.WarnContext(ctx, "the hook failed, the client will run it again on the next reconcile",
+			log.WarnContext(ctx, "the hook failed, the client will run it again",
 				"error", runErr, "output", string(out[:min(len(out), maxHookOutput)]))
 			return fmt.Errorf("hook %d of %s: %w", i+1, cert.name, runErr)
 		}

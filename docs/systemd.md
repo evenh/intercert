@@ -32,7 +32,8 @@ The package installs these files:
 | `/etc/intercert/config.yaml` | An example configuration. The group is `intercert` and the mode is `0640`. An upgrade does not change it. |
 | `/etc/ssl/intercert/` | The default directory for the certificates. The owner is `intercert`. |
 | `/var/lib/intercert/` | The directory of the identity of the machine. The owner is `intercert` and the mode is `0700`. |
-| `/usr/lib/sysusers.d/intercert.conf`, `/usr/lib/tmpfiles.d/intercert.conf` | They make the user and the directory. |
+| `/usr/lib/sysusers.d/intercert.conf`, `/usr/lib/tmpfiles.d/intercert.conf` | They make the user and the directories. |
+| `/usr/share/polkit-1/rules.d/50-intercert.rules` | The rule that lets the user reload web server units. |
 
 Use `apt` or `dnf`, not `rpm -i`. The release signs the files with cosign, and the rpm packages
 have no rpm signature, so `rpm -i` refuses them.
@@ -142,24 +143,15 @@ HAProxy reads one file, so use the `pem-bundle` output with `group: haproxy`.
 
 ### Let a hook reload the web server
 
-An unprivileged user cannot run `systemctl reload`. Add a polkit rule that lets the user
-`intercert` reload only the units that you name. Write this file for nginx:
+An unprivileged user cannot run `systemctl reload`. The package has a polkit rule that lets the
+user `intercert` reload `nginx.service`, `apache2.service`, `httpd.service` and
+`haproxy.service`. The rule gives no other access. It is in
+`/usr/share/polkit-1/rules.d/50-intercert.rules`. The machine must have polkit. Polkit reads a new
+rule file at once.
 
-```javascript
-// /etc/polkit-1/rules.d/50-intercert.rules
-polkit.addRule(function(action, subject) {
-    if (subject.user == "intercert" &&
-        action.id == "org.freedesktop.systemd1.manage-units" &&
-        action.lookup("verb") == "reload" &&
-        ["nginx.service"].indexOf(action.lookup("unit")) >= 0) {
-        return polkit.Result.YES;
-    }
-});
-```
-
-Put each unit that a hook reloads in the list, for example `apache2.service`, `httpd.service` or
-`haproxy.service`. The rule gives no other access. The machine must have polkit. Polkit reads the
-new file at once.
+For another unit, or if you did not install the package, write a rule in
+`/etc/polkit-1/rules.d`. The rule for the package is the example. Copy
+[the rule](../hack/packaging/polkit.rules) and change the list of units.
 
 The hooks `nginx -t`, `apachectl configtest` and `haproxy -c` in [webservers.md](webservers.md)
 need access to the configuration and to the log files of the web server. The user `intercert` has
@@ -207,6 +199,6 @@ remove both directories and delete the machine in the web UI.
 | The log shows `permission denied` for a certificate file | The client cannot write to the output directory. Make the directory with the owner `intercert` and add it to `ReadWritePaths`. |
 | A web server cannot read the key | The group of the key file is not the group of the web server. Set `group` and `mode: "0640"` on the output. |
 | The log says that the user of the client is not a member of the group | The configuration has a `group` that the service cannot use. Add `SupplementaryGroups` in a drop-in, and restart the service. The command `sudo -u intercert intercert client enroll` does not need the group. |
-| The hook fails with `Interactive authentication required` | The polkit rule does not match the unit or the verb. Compare the name of the unit in the rule and in the hook. |
+| The hook fails with `Interactive authentication required` | The polkit rule does not allow the unit. The package rule allows only the units in its list. Add your unit to the rule, and make sure that the hook uses the verb `reload`. |
 | The log shows that the storage directory has another owner | A run of `intercert client enroll` as root made the identity. Run `sudo chown -R intercert:intercert /var/lib/intercert`. |
 | A hook fails | The log has the first 1024 bytes of the output of the hook. The client tries again after 1 second, with a delay that doubles up to 1 hour, until the hook succeeds. |
