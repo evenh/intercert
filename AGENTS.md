@@ -21,20 +21,22 @@ TLS-ALPN-01 challenges.
 | `main.go`, `cmd/` | Cobra commands: `serve`, `client`, `client enroll`, `admin` (the admin API with a device login: machines, keys, policy, renew, audit), `version`. Viper reads the configuration from `--config` or `~/.intercert/config.yaml`. `client --service` runs under the Windows service control manager. |
 | `proto/api/v1alpha1/` | API definition, one file for each service: `issuer.proto`, `enrollment.proto`, `admin.proto`. `certificate.proto` has the messages that they share. Run `make proto` after a change (`buf` is necessary). |
 | `pkg/api/v1alpha1/` | Generated code. Do not edit it by hand. |
-| `pkg/server/` | Issuer service (CertMagic), policy (domain allowlist in the configuration, enrollment keys, rules and defaults in the database), enrollment service, distribution of renewal events, the audit, metrics and auth interceptors, the admin API (`admin.go`, `admin_policy.go` for keys and rules, `insights.go` for the Insights page and the record of ACME orders), the HTTP listener (`/healthz`, `/readyz`, `/metrics`), the PROXY v2 listener (`proxyproto.go`), the web UI (`ui.go`, `ui_policy.go`, templates and static files in `web/`), the server certificate sources. |
+| `pkg/server/` | Issuer service (CertMagic), policy (domain allowlist in the configuration, enrollment keys, rules and defaults in the database), enrollment service, distribution of renewal events, the audit, metrics (`metrics.go` for gRPC and the HTTP listener, `dbmetrics.go` for the metrics from the database) and auth interceptors, the admin API (`admin.go`, `admin_policy.go` for keys and rules, `insights.go` for the Insights page and the record of ACME orders), the HTTP listener (`/healthz`, `/readyz`, `/metrics`), the PROXY v2 listener (`proxyproto.go`), the web UI (`ui.go`, `ui_policy.go`, templates and static files in `web/`), the server certificate sources. |
 | `pkg/identity/` | Identity CA, `MachineID` (SHA-256 of the SPKI), enrollment keys and `TLSConfig`, which the server and the client share. |
 | `pkg/tlscheck/` | `Presented` (the certificate that a TLS host shows) and `Info`. The certificate check of the server and of the client use it. |
 | `pkg/store/storetest/` | `OpenDB(t)`: a migrated test database in its own schema, for tests outside `pkg/store`. |
 | `pkg/client/` | Client run loop, worker queue, renewal stream, reconcile, delivery to the outputs and the hooks. |
 | `pkg/client/output/` | Output types (`pem`, `pem-bundle`, `pkcs12`, `windows-store`). To add a type, add a file with its `Factory`, a line in `factories`, and a row in `TestOutputs`. |
-| `pkg/store/` | Postgres: `Open` (pgx, embedded migrations under an advisory lock), `PostgresStorage`, the CertMagic storage (AES-256-GCM values, lease locks, `LISTEN`/`NOTIFY` on unlock), and `Notify`/`Listen`, the fan-out of renewals and check requests to all replicas, and the certificate status of the machines. |
+| `pkg/store/` | Postgres: `Open` (pgx, embedded migrations under an advisory lock), `PostgresStorage`, the CertMagic storage (AES-256-GCM values, lease locks, a wake-up of the waiters on unlock), `Notify`/`Listen`, the fan-out of renewals, unlocks and check requests to all replicas, the certificate status of the machines, the policy (`policy.go`), the ACME events, pauses and orders of the machines (`acme.go`), the forced-renewal claims (`renew.go`) and `Prune`. |
 | `pkg/dnsprovider/` | DNS providers for libdns (DigitalOcean, Route 53, Google Cloud DNS). To add a provider, add a `case` in `New` and a constructor file. |
 | `pkg/doh/` | `Proxy`: a DNS server on the loopback address that sends each query to a DNS over HTTPS resolver. If `server.dns-over-https` is set, `serve` starts it, and the ACME client and the DNS-01 solver of CertMagic use it. Do not route Postgres or OIDC through it. |
 | `pkg/logging/` | `NewLogger(w, debug)` and the bridge from CertMagic (zap) to slog. |
 | `deploy/skiperator/`, `deploy/compose/` | Example deployments: Skiperator and Istio, and Docker Compose with Postgres. Do not make Skiperator or Kubernetes a requirement. |
 | `docs/configuration.md` | The configuration reference. Add each new key in the same commit. |
 | `docs/deployment.md` | What each platform must supply: Postgres, the ports, the load balancer, the PROXY header. |
-| `docs/ansible.md`, `docs/hooks/` | The Ansible role skeleton for the client, and hook examples. |
+| `docs/ansible.md`, `docs/hooks/` | The Ansible role skeleton for the client, and hook examples (IIS, HAProxy). |
+| `docs/webservers.md`, `docs/windows.md`, `docs/monitoring.md` | The client with nginx, Apache and HAProxy, the client as a Windows service, and the metrics and alerts. |
+| `deploy/prometheus/alerts.yaml` | Alert rules. Add a rule when you add a metric that an administrator must watch. |
 | `.github/workflows/ci.yml` | CI: vet, race tests, golangci-lint, buf lint, the Kubernetes check, cross-builds. |
 | `.goreleaser.yml`, `.github/workflows/release.yml` | Release on a `v*` tag: archives, images on ghcr.io for amd64 and arm64, cosign signatures and SBOMs. Run `goreleaser release --snapshot --clean --skip=sign,sbom,publish` to make sure that a change works. |
 
@@ -195,7 +197,19 @@ each DNS name.
   - The policy is in the database. A change of a rule or a key goes through `AdminService`, which
     checks the rule with `config.ParseRule` and makes sure that each key exists.
   - Each admin method calls `require` with its role first. A decision writes its audit entry in
-    the same transaction (`store.InTx`).
+    the same transaction (`store.InTx`). `RenewCertificate` is the exception. It writes its entry
+    after the renewal, also for a failed renewal, because the CA counted the order and the
+    renewal is too slow for a transaction.
+- Connections and metrics:
+  - `server.database-max-connections` limits the pool. No code may hold a connection while it waits
+    for another one or for a lock. `PostgresStorage.Lock` waits without a connection. The `Listen`
+    handler must give each `ChannelUnlock` message to `PostgresStorage.Unlocked`.
+  - A metric label must never be a serial number, a fingerprint, a machine ID or another value
+    with many members. Use a DNS name or a fixed state. `dbCollector` reads the database at most each
+    30 seconds.
+- Concurrency tests: `pkg/server/chaos_test.go` runs three replicas on one database with a fake CA.
+  Each change to the issuance path, to the storage locks or to a limit must pass it with
+  `-race`. When you find a concurrency bug, add a case there.
 - State that more than one replica uses must be in Postgres, not in memory. The limit of the forced
   renewal (`renew_claims`) and the count of ACME orders (`acme_events`, `acmeBlocked`) are examples.
   A failed order pauses its name (`acme_pauses`). `pauseBeforeOrder` stops each order of a paused name
@@ -231,6 +245,8 @@ examine this list again. Obey these rules until the issues are closed:
 | caddy#8427 | Shared storage can rotate a CA to a pair that does not match. | The server makes the identity CA once, under a storage lock. |
 | caddy#7897 | Renewal workers race with the cache at start. | `GetConfigForCert` reads `magic` after the server sets it. |
 | caddy#8431 | No certificate right after start. | `/readyz` gives 503 until the server has its certificate. |
+| certmagic `cert_obtaining` event | An error from `OnEvent` in this event stops an order (with `ErrNoRetry`, also the retries). | `pauseBeforeOrder` uses it to stop the orders of a paused name. If CertMagic changes the event, `TestFailedOrderStopsOtherReplicas` fails. |
+| certmagic `CacheManagedCertificate` | The certificate and its key are separate files in storage, so a load during a save on another replica can see a mismatch. | `loadManaged` tries again up to 5 times. |
 
 ## Later work: DNS-PERSIST-01
 

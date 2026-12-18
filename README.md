@@ -37,7 +37,9 @@ intercert gets certificates for machines that the ACME CA cannot reach.
 
 The server keeps all state in Postgres: the ACME account, the certificates, the private keys
 and the locks. Many replicas can use one database. Locks in the database make sure that only
-one replica gets or renews each certificate.
+one replica gets or renews each certificate. Each replica uses at most
+`--database-max-connections` connections (default 10). A burst of requests waits for a free
+connection. Postgres allows 100 connections by default, so the default value fits 9 replicas.
 
 The server encrypts each stored value with AES-256-GCM. Make a key file:
 
@@ -137,28 +139,17 @@ The server has an HTTP listener on `--http-addr` (default `:6301`):
 The listeners start at once. CertMagic gets the server certificate in the background. If this
 fails, CertMagic tries again with a backoff, and the server continues to run. Until the server
 has its certificate, TLS handshakes fail and `/readyz` gives 503.
-- `GET /metrics` gives the Prometheus metrics.
 
 At SIGTERM, `/readyz` gives 503 at once. After `--shutdown-delay` (default `5s`), the server
 stops the gRPC listener. The calls in progress then have 20 seconds to complete.
 
-| Metric | Description |
-|---|---|
-| `intercert_grpc_requests_total{method,code}` | gRPC calls. For `IssueCert`, `PermissionDenied` is a denied name and `FailedPrecondition` a pending name. |
-| `intercert_grpc_request_duration_seconds{method}` | Duration of the unary calls. |
-| `intercert_acme_events_total{event}` | CertMagic events, for example `cert_obtained` and `cert_failed`. |
-| `intercert_certificate_expiry_timestamp_seconds{name}` | End of validity of each certificate that the replica sent. |
-| `intercert_renewal_subscribers` | Open renewal streams on the replica. |
-| `intercert_machines{state}` | Machines by state, from the database. |
-| `intercert_policy_names{state}` | DNS names with a decision of an administrator, by state. |
-
-The metrics from the database are the same on all replicas. Use `max()`, not `sum()`, for them.
-
-The client serves `/metrics` if `--metrics-addr` is set, for example `127.0.0.1:6302`:
-`intercert_client_certificate_expiry_timestamp_seconds{name}`,
-`intercert_client_identity_expiry_timestamp_seconds`, `intercert_client_requests_total{code}`,
-`intercert_client_hook_runs_total{name,result}`, `intercert_client_renewal_stream_connected` and
-`intercert_client_last_success_timestamp_seconds`.
+`GET /metrics` gives the Prometheus metrics. The metrics tell the expiry and the renewal time of
+each certificate, the state of the machines and of the certificates on them, the use of the rate
+limits of the CA, and the names that wait after a failed order. No label has a serial number.
+[docs/monitoring.md](docs/monitoring.md) lists all metrics of the server and of the client. The file
+[deploy/prometheus/alerts.yaml](deploy/prometheus/alerts.yaml) has alert rules for the lifetime of the certificates and for
+the other faults, in the style of cert-manager. The client serves `/metrics` if you set
+`--metrics-addr`, for example `127.0.0.1:6302`.
 
 ### Audit log
 
@@ -180,6 +171,13 @@ Each event is a log line with these fields:
 | `duration` | The time of the call. |
 
 The events contain no keys, CSRs or certificates.
+
+### History
+
+The database keeps the audit of the administrators, the ACME events and the orders of the
+machines for 90 days. Set `server.history-retention` to change this. The least value is 7 days,
+because the Insights page counts the orders of 7 days. Each replica removes the older rows at
+start and then each hour.
 
 ## Enroll a machine
 
@@ -233,8 +231,9 @@ the same error. The log of the server tells why.
 The server also limits each machine:
 
 - At most 100 DNS names wait for an administrator. Then a new name gets `ResourceExhausted`.
-- At most 10 new certificates in one hour for each machine, for all replicas together. A name
-  that has a certificate in storage does not count.
+- At most 10 new names in one hour for each machine, for all replicas together. A name that has a
+  certificate in storage does not count. A machine that asks again for a name does not use the
+  limit again.
 - No new order if the orders of all replicas used up a rate limit of the CA (see "Insights").
   The server counts the orders in the database. The machine gets `ResourceExhausted` and asks
   again later.
@@ -324,63 +323,23 @@ to the replica that has the stream through Postgres `NOTIFY`. The machine answer
 than 15 seconds, or the check fails. The machine connects only to the `check` address in its
 own configuration, never to an address from the server.
 
+### Web servers
+
+[docs/webservers.md](docs/webservers.md) gives the configuration of the client for nginx, Apache and
+HAProxy on Linux. Each server loads the new certificate without a restart.
+
 ### Windows service
 
-The client can run as a Windows service. The service runs as LocalSystem, so give the
-configuration file with `--config`. The log goes to `client.log` in the storage directory.
-
-On Windows, the client sets a protected access list on the storage directory. Only SYSTEM, the
-Administrators and the owner of the directory get access. The owner must be SYSTEM, the
-Administrators or the user of the client. If another user owns the directory, the client does not
-start, because that user can change the access list. On other systems, the client does not start
-if another user owns the directory or can write in it. Outputs outside the storage directory
-keep the access list of their directory. Set it yourself, see [docs/ansible.md](docs/ansible.md).
+The client can run as a Windows service, as LocalSystem. [docs/windows.md](docs/windows.md) gives the
+steps: the directory and its access list, the configuration for IIS, the enrollment, `sc.exe`
+with the recovery actions, the log file and the update. In short:
 
 ```powershell
-sc.exe create intercert start= auto binPath= "C:\intercert\intercert.exe client --service --config C:\intercert\config.yaml --storage C:\intercert\data"
+sc.exe create intercert binPath= "C:\intercert\intercert.exe client --service --config C:\intercert\config.yaml" start= delayed-auto
 sc.exe start intercert
 ```
 
-On Linux, use a systemd unit. On macOS, use launchd.
-
-## Insights
-
-The Insights page of the web UI shows the number of DNS names under management, the number of
-certificates that expire in 7 and in 30 days, the certificates that expire first, and the failed
-orders of the last 7 days. It also shows the use of the rate limits of Let's Encrypt: new orders
-for the account, certificates for a registered domain, certificates for the same name, and
-failed orders for a name. The CA does not tell how much of a limit is left. The server counts its
-own orders in the database, so the numbers are an estimate. Orders of other ACME
-clients on the same account or domain are not in the count. The server uses the same count to
-refuse a new order or a forced renewal that would break a limit.
-
-### Failed orders
-
-A failed ACME order makes the server wait before it orders the same name again. The first wait is
-10 minutes, and each new failure doubles it, up to 32 hours. cert-manager does the same, with 1
-hour to 32 hours. If the CA gives a time, for example "retry after 2026-12-20 07:12:38 UTC" in a
-rate limit error, the wait lasts at least until then (not more than 8 days). A success ends the
-wait. All replicas share it, because it is in the database.
-
-- CertMagic asks the server before each new order and each renewal (the `cert_obtaining` event).
-  During a wait the server stops the order, so no order reaches the CA. This also holds for the
-  automatic renewals.
-- A machine that asks for a name that waits gets `ResourceExhausted` with the time. A forced
-  renewal gets the same error.
-- The Insights page shows each wait, with the number of failures and the last error. An
-  administrator can end a wait with "Try now" or with `intercert admin resume <DNS name>`. The
-  audit has an entry for this.
-- The count of the limits uses only the orders that the CA saw: a success, or a failure with an
-  ACME problem. A failure that never reached the CA, for example an error of the DNS provider,
-  does not use a limit. Old orders leave the count with time, so the count follows the limits of
-  the CA.
-
-## History
-
-The database keeps the audit of the administrators, the ACME events and the orders of the
-machines for 90 days. Set `server.history-retention` to change this. The least value is 7 days,
-because the Insights page counts the orders of 7 days. Each replica removes the older rows at
-start and then each hour.
+On Linux, use a systemd unit (see [docs/ansible.md](docs/ansible.md)). On macOS, use launchd.
 
 ## Policy
 
@@ -455,7 +414,7 @@ A machine can ask for a wildcard name, for example `*.example.com`. These limits
 An attacker can send a false hostname and a false source address. Only an enrollment
 key and the decision of an administrator are strong signals.
 
-### Administration
+## Administration
 
 Administration goes through the admin API on the gRPC port. Each call needs an OIDC access
 token with the scope `admin`. An ID token has no scope, so the server refuses it. The server
@@ -498,18 +457,64 @@ intercert admin revoke <machine ID>                       # revoke the machine
 intercert admin audit                                     # the newest decisions
 intercert admin check web.example.com [port]              # the server checks the host
 intercert admin check web.example.com --machine <ID>      # the machine checks its check address
-intercert admin renew web.example.com                       # renew the certificate now
+intercert admin renew web.example.com                     # renew the certificate now
+intercert admin resume web.example.com                    # end the wait after a failed order
+intercert admin keys                                      # the enrollment keys
+intercert admin key-create <name> [--expires 2027-06-30]  # make a key, shown once
+intercert admin key-delete <name>                         # delete a key
+intercert admin policy                                    # the rules and the two defaults
+intercert admin rule-add --action allow --key <name>      # add a rule at the end (see "Policy")
+intercert admin rule-move <rule ID> up                    # move a rule up or down
+intercert admin rule-delete <rule ID>                     # delete a rule
+intercert admin policy-defaults --with-key manual --without-key manual
 ```
 
-A decision applies to all replicas in not more than 30 seconds. Each decision goes to the
+A revoke or a deny of a machine applies on all replicas in not more than 30 seconds. A change of a
+rule, a key or a name applies at the next request. Each decision goes to the
 `admin_audit` table with the name and the subject of the user, in the same transaction.
+
+### Roles
+
+Each admin call needs a role. The `viewer` role can read. The `admin` role can read and change.
+A user with a role from `server.oidc.admin-roles` has the `admin` role, and a user with a role from
+`viewer-roles` has the `viewer` role.
+
+| Role | Calls |
+|---|---|
+| `viewer` | `ListMachines`, `GetMachine`, `ListAudit`, `GetPolicy`, `ListEnrollmentKeys`, `GetInsights`, `CheckCertificate` |
+| `admin` | All calls of `viewer`, and `ApproveMachine`, `DenyMachine`, `RevokeMachine`, `DecideNames`, `RenewCertificate`, `CreateEnrollmentKey`, `DeleteEnrollmentKey`, `CreatePolicyRule`, `UpdatePolicyRule`, `DeletePolicyRule`, `MovePolicyRule`, `SetPolicyDefaults`, `ClearAcmePause` |
+| any token | `WhoAmI` |
+
+### Audit of the administrators
+
+Each change goes to the `admin_audit` table in the same transaction. `intercert admin audit` and
+the Audit page of the web UI show it. An entry has the time, the actor, the action, the machine,
+the DNS names and a detail. The server removes entries after `server.history-retention`.
+
+| Action | Meaning |
+|---|---|
+| `approve_machine`, `deny_machine`, `revoke_machine` | An administrator decided a machine. |
+| `allow_names`, `deny_names` | An administrator decided DNS names of a machine. |
+| `create_enrollment_key`, `delete_enrollment_key` | A key. The detail has the name of the key, never the key. |
+| `create_policy_rule`, `update_policy_rule`, `delete_policy_rule`, `move_policy_rule` | A rule. The detail tells the rule. |
+| `set_policy_defaults` | The two defaults of the policy. |
+| `renew_certificate`, `renew_certificate_failed` | A forced renewal. The server writes it after the renewal, also for a failed one, because the CA counted the order. |
+| `clear_acme_pause` | An administrator ended the wait after a failed order. |
 
 ### Web UI
 
-The server serves a web UI on the HTTP listener if `server.oidc.public-url` is set. The UI has
-pages for the machines, each machine with its DNS names, the audit, and a certificate check.
-An admin can approve, deny and revoke machines, and allow or deny names. A viewer can only read
-and check.
+The server serves a web UI on the HTTP listener if `server.oidc.public-url` is set. These pages
+are in the UI:
+
+- **Machines** and the page of each machine, with its DNS names, its certificates and their states.
+  The state of a machine that an administrator approved is `ready` in the UI and in the CLI. The
+  API calls it `approved`.
+- **Policy** and **Keys**: the rules, the two defaults and the enrollment keys.
+- **Insights**: the certificates, the rate limits and the names that wait.
+- **Audit** and **Check**: the actions of the administrators, and the certificate check.
+
+An admin can decide machines and names, change the policy, make keys, renew a certificate and end
+a wait after a failed order. A viewer can only read and check.
 
 ```yaml
 server:
@@ -527,6 +532,44 @@ server:
   address is only for the log. If the proxy is not Envoy, remove this header from the requests.
 - The UI needs no JavaScript. A Content-Security-Policy allows scripts and styles only from
   the server. The CSS is a pinned copy of Bootstrap 5.3.9 with a small theme.
+
+### Insights
+
+The Insights page of the web UI shows the state of the certificates and of the ACME orders:
+
+- The number of DNS names under management, and the certificates that expire in 7 and in 30 days.
+- The certificates that expire first, and the failed orders of the last 7 days.
+- The use of the rate limits of Let's Encrypt: new orders for the account, certificates for a
+  registered domain, certificates for the same name, and failed orders for a name.
+- The names that wait after a failed order (see "Failed orders").
+
+The CA does not tell how much of a limit is left. The server counts its own orders in the
+database, so the numbers are an estimate. Orders of other ACME clients on the same account or
+domain are not in the count. The server uses the same count to refuse a new order or a forced
+renewal that would break a limit. The same numbers are in the metrics (see
+[docs/monitoring.md](docs/monitoring.md)).
+
+#### Failed orders
+
+A failed ACME order makes the server wait before it orders the same name again. The first wait
+is 10 minutes, and each new failure doubles it, up to 32 hours. cert-manager does the same, with
+1 hour to 32 hours. A success ends the wait. All replicas share it, because it is in the database.
+
+If the CA gives a time, the wait lasts at least until then, but not more than 8 days. An example
+is "retry after 2026-12-20 07:12:38 UTC" in a rate limit error.
+
+- CertMagic asks the server before each new order and each renewal (the `cert_obtaining` event).
+  During a wait the server stops the order, so no order reaches the CA. This also holds for the
+  automatic renewals.
+- A machine that asks for a name that waits gets `ResourceExhausted` with the time. A forced
+  renewal gets the same error.
+- The Insights page shows each wait, with the number of failures and the last error. An
+  administrator can end a wait with "Try now" or with `intercert admin resume <DNS name>`. The
+  audit has an entry for this.
+- The count of the limits uses only the orders that the CA saw: a success, or a failure with an
+  ACME problem. A failure that never reached the CA, for example an error of the DNS provider,
+  does not use a limit. Old orders leave the count with time, so the count follows the limits of
+  the CA.
 
 ### Force a renewal
 
@@ -577,6 +620,10 @@ INSERT INTO admin_audit (actor, action, machine_id) VALUES ('<your name> (SQL)',
 - [deploy/skiperator](deploy/skiperator) is an example for Kubernetes with
   [Skiperator](https://github.com/kartverket/skiperator) and Istio. Skiperator is not necessary.
 - [docs/ansible.md](docs/ansible.md) installs the client on Linux and Windows with Ansible.
+- [docs/webservers.md](docs/webservers.md) configures the client for nginx, Apache and HAProxy, with a
+  reload that keeps the connections.
+- [docs/windows.md](docs/windows.md) runs the client as a Windows service, with IIS as the example.
+- [docs/monitoring.md](docs/monitoring.md) lists the metrics, and [deploy/prometheus/alerts.yaml](deploy/prometheus/alerts.yaml) has the alert rules.
 - [docs/configuration.md](docs/configuration.md) gives all configuration keys.
 
 ### Deployment diagram
