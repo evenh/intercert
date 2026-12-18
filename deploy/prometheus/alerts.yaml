@@ -1,0 +1,130 @@
+# Alert rules for intercert, in the format of a Prometheus rule file. They follow the alerts of
+# cert-manager. docs/monitoring.md tells how to load them.
+#
+# The metrics from the database are the same on all replicas, so the rules use max() and not sum().
+# Each name that a rule gives in a label is a DNS name. No metric has a serial number as a label.
+groups:
+  - name: intercert-certificates
+    rules:
+      - alert: IntercertCertificateExpiresSoon
+        # intercert renews when a third of the lifetime is left. For a certificate of 90 days, this
+        # is 30 days before the expiry. 21 days means that the renewals failed for 9 days.
+        expr: max by (name) (intercert_certificate_expiry_timestamp_seconds) - time() < 21 * 86400
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: The certificate of {{ $labels.name }} expires in less than 21 days.
+          description: intercert did not renew the certificate. Look at the Insights page for a wait after a failed order.
+      - alert: IntercertCertificateExpiresVerySoon
+        expr: max by (name) (intercert_certificate_expiry_timestamp_seconds) - time() < 7 * 86400
+        for: 15m
+        labels: {severity: critical}
+        annotations:
+          summary: The certificate of {{ $labels.name }} expires in less than 7 days.
+      - alert: IntercertCertificateExpired
+        expr: max by (name) (intercert_certificate_expiry_timestamp_seconds) - time() < 0
+        labels: {severity: critical}
+        annotations:
+          summary: The certificate of {{ $labels.name }} has expired.
+      - alert: IntercertRenewalOverdue
+        # CertMagic starts to renew at the renewal time. A day later, the renewal is late.
+        expr: time() - max by (name) (intercert_certificate_renewal_timestamp_seconds) > 86400
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: The renewal of {{ $labels.name }} is more than 1 day late.
+      - alert: IntercertCertificateMissing
+        # A name that an administrator allowed has no certificate in storage. The first request of a
+        # machine for the name makes the certificate.
+        expr: max(intercert_certificates{state="missing"}) > 0
+        for: 1d
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} allowed DNS names have no certificate for more than 1 day."
+
+  - name: intercert-acme
+    rules:
+      - alert: IntercertOrdersPaused
+        expr: max(intercert_acme_paused_names) > 0
+        for: 30m
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} DNS names wait after a failed ACME order."
+          description: The Insights page shows the names, the errors and the end of each wait.
+      - alert: IntercertHittingRateLimits
+        expr: max by (limit) (intercert_acme_limit_used_ratio) > 0.8
+        for: 15m
+        labels: {severity: warning}
+        annotations:
+          summary: intercert used more than 80% of the rate limit {{ $labels.limit }} of the ACME CA.
+      - alert: IntercertACMEOrdersFailing
+        # The counter is for one replica, so the rule uses sum().
+        expr: sum(increase(intercert_acme_events_total{event="cert_failed"}[1h])) > 3
+        labels: {severity: warning}
+        annotations:
+          summary: More than 3 ACME orders failed in 1 hour.
+
+  - name: intercert-server
+    rules:
+      - alert: IntercertDown
+        # Change the job label to the label of your scrape job.
+        expr: absent(up{job="intercert"} == 1)
+        for: 10m
+        labels: {severity: critical}
+        annotations:
+          summary: No replica of the intercert server is up.
+      - alert: IntercertServerErrors
+        expr: |
+          sum(rate(intercert_grpc_requests_total{code=~"Internal|Unavailable|Unknown"}[5m]))
+            / sum(rate(intercert_grpc_requests_total[5m])) > 0.05
+        for: 10m
+        labels: {severity: warning}
+        annotations:
+          summary: More than 5% of the gRPC calls fail with a server error.
+      - alert: IntercertMachineCertificateOutdated
+        # The renewal did not get to the machine, or the hook did not reload the program.
+        expr: max(intercert_machine_certificates{state="outdated"}) > 0
+        for: 6h
+        labels: {severity: warning}
+        annotations:
+          summary: "{{ $value }} certificates on machines are not the current certificate."
+      - alert: IntercertDecisionsWaiting
+        expr: max(intercert_policy_names{state="pending"}) + max(intercert_machines{state="pending"}) > 0
+        for: 1d
+        labels: {severity: info}
+        annotations:
+          summary: Machines or DNS names wait for an administrator for more than 1 day.
+
+  - name: intercert-client
+    rules:
+      - alert: IntercertClientCertificateExpiresSoon
+        expr: min by (instance, name) (intercert_client_certificate_expiry_timestamp_seconds) - time() < 14 * 86400
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: "The certificate of {{ $labels.name }} on {{ $labels.instance }} expires in less than 14 days."
+      - alert: IntercertClientIdentityExpiresSoon
+        # The identity certificate is valid for 30 days. The client renews it before it expires.
+        expr: min by (instance) (intercert_client_identity_expiry_timestamp_seconds) - time() < 7 * 86400
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: The identity certificate of the client on {{ $labels.instance }} expires in less than 7 days.
+      - alert: IntercertClientStale
+        # The client asks for all its names each hour.
+        expr: time() - max by (instance) (intercert_client_last_success_timestamp_seconds) > 2 * 86400
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: The client on {{ $labels.instance }} got no certificate for more than 2 days.
+      - alert: IntercertClientStreamDown
+        expr: min by (instance) (intercert_client_renewal_stream_connected) == 0
+        for: 30m
+        labels: {severity: warning}
+        annotations:
+          summary: The client on {{ $labels.instance }} has no renewal stream. It still gets renewals each hour.
+      - alert: IntercertClientHookFailing
+        expr: sum by (instance, name) (increase(intercert_client_hook_runs_total{result!="ok"}[1h])) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: A hook of {{ $labels.name }} on {{ $labels.instance }} failed in the last hour.

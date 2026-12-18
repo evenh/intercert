@@ -64,6 +64,31 @@ func ListStatus(ctx context.Context, db *sql.DB, machineID string) ([]Certificat
 	return statuses, nil
 }
 
+// ListAllStatus returns the statuses of all machines.
+func ListAllStatus(ctx context.Context, db *sql.DB) ([]CertificateStatus, error) {
+	rows, err := db.QueryContext(ctx, `
+		SELECT machine_id, dns_name, delivered, check_address, served, check_error, reported
+		FROM certificate_status ORDER BY machine_id, dns_name`)
+	if err != nil {
+		return nil, fmt.Errorf("list all statuses: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var statuses []CertificateStatus
+	for rows.Next() {
+		var s CertificateStatus
+		var delivered, served []byte
+		if err = rows.Scan(&s.MachineID, &s.DNSName, &delivered, &s.CheckAddress, &served, &s.CheckError, &s.Reported); err != nil {
+			return nil, fmt.Errorf("list all statuses: %w", err)
+		}
+		s.Delivered, s.Served = delivered, served
+		statuses = append(statuses, s)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("list all statuses: %w", err)
+	}
+	return statuses, nil
+}
+
 // nullJSON returns nil for an empty value, so the column is NULL.
 func nullJSON(v json.RawMessage) any {
 	if len(v) == 0 {

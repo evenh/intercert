@@ -16,8 +16,6 @@ import (
 	"github.com/prometheus/client_golang/prometheus/promhttp"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/status"
-
-	"github.com/evenh/intercert/pkg/store"
 )
 
 const (
@@ -68,64 +66,6 @@ func (m *grpcMetrics) stream(srv any, ss grpc.ServerStream, info *grpc.StreamSer
 	err := handler(srv, ss)
 	m.requests.WithLabelValues(path.Base(info.FullMethod), status.Code(err).String()).Inc()
 	return err
-}
-
-// dbCollector reads the machines and the names from the database at each scrape. All replicas
-// give the same values, so dashboards must use max() and not sum().
-type dbCollector struct {
-	db       *sql.DB
-	machines *prometheus.Desc
-	names    *prometheus.Desc
-	logger   *slog.Logger
-}
-
-func newDBCollector(db *sql.DB, logger *slog.Logger) *dbCollector {
-	return &dbCollector{
-		db:       db,
-		machines: prometheus.NewDesc("intercert_machines", "Machines by state.", []string{"state"}, nil),
-		names: prometheus.NewDesc("intercert_policy_names",
-			"DNS names that wait for or have a decision of an administrator, by state.", []string{"state"}, nil),
-		logger: logger,
-	}
-}
-
-func (c *dbCollector) Describe(ch chan<- *prometheus.Desc) {
-	ch <- c.machines
-	ch <- c.names
-}
-
-func (c *dbCollector) Collect(ch chan<- prometheus.Metric) {
-	// The Collector interface has no ctx.
-	ctx, cancel := context.WithTimeout(context.Background(), collectTimeout)
-	defer cancel()
-	machines, err := store.ListMachines(ctx, c.db)
-	if err != nil {
-		c.logger.WarnContext(ctx, "cannot collect the machine metrics", "error", err)
-		return
-	}
-	names, err := store.ListNames(ctx, c.db)
-	if err != nil {
-		c.logger.WarnContext(ctx, "cannot collect the name metrics", "error", err)
-		return
-	}
-	count := func(desc *prometheus.Desc, states map[string]float64) {
-		for state, n := range states {
-			ch <- prometheus.MustNewConstMetric(desc, prometheus.GaugeValue, n, state)
-		}
-	}
-	byState := map[string]float64{
-		string(store.MachinePending): 0, string(store.MachineApproved): 0,
-		string(store.MachineDenied): 0, string(store.MachineRevoked): 0,
-	}
-	for _, m := range machines {
-		byState[string(m.State)]++
-	}
-	count(c.machines, byState)
-	byState = map[string]float64{string(store.NamePending): 0}
-	for _, n := range names {
-		byState[string(n.State)]++
-	}
-	count(c.names, byState)
 }
 
 // readiness decides the answer of /readyz.

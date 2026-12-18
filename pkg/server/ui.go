@@ -205,9 +205,9 @@ func templateFuncs() template.FuncMap {
 		},
 		"badge": func(state string) string {
 			switch state {
-			case "approved", "allowed", "allow", "current", "delivered":
+			case "approved", "allowed", "allow", stateCurrent, stateDelivered:
 				return "bg-success-subtle text-success-emphasis border-success-subtle"
-			case "pending", "manual", "check failed":
+			case "pending", "manual", stateCheckFailed:
 				return "bg-warning-subtle text-warning-emphasis border-warning-subtle"
 			case "denied", "deny", "revoked", stateOutdated:
 				return "bg-danger-subtle text-danger-emphasis border-danger-subtle"
@@ -217,7 +217,14 @@ func templateFuncs() template.FuncMap {
 	}
 }
 
-const stateOutdated = "outdated"
+// The states of a certificate on a machine.
+const (
+	stateCurrent     = "current"
+	stateDelivered   = "delivered"
+	stateOutdated    = "outdated"
+	stateCheckFailed = "check failed"
+	stateUnknown     = "unknown"
+)
 
 // certState returns the state of a certificate on a machine. The certificate that the check
 // address shows is the best evidence. Without a check, the delivered certificate is the evidence.
@@ -225,15 +232,15 @@ func certState(s *api.CertificateStatus) string {
 	current := s.GetCurrent().GetSha256()
 	switch {
 	case current == "":
-		return "unknown"
+		return stateUnknown
 	case s.GetServed() != nil && s.GetServed().GetSha256() == current:
-		return "current"
+		return stateCurrent
 	case s.GetServed() != nil:
 		return stateOutdated
 	case s.GetCheckError() != "":
-		return "check failed"
+		return stateCheckFailed
 	case s.GetDelivered().GetSha256() == current:
-		return "delivered"
+		return stateDelivered
 	}
 	return stateOutdated
 }

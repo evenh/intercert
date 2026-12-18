@@ -2,13 +2,19 @@ package server
 
 import (
 	"context"
+	"crypto/x509"
+	"fmt"
 	"io"
+	"io/fs"
 	"log/slog"
+	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/grpc"
@@ -30,7 +36,7 @@ func TestHTTPHandler(t *testing.T) {
 		t.Fatal(err)
 	}
 	reg := prometheus.NewRegistry()
-	reg.MustRegister(newDBCollector(db, slog.New(slog.DiscardHandler)))
+	reg.MustRegister(newDBCollector(db, nil, slog.New(slog.DiscardHandler)))
 	m := newGRPCMetrics(reg)
 	_, _ = m.unary(t.Context(), nil, &grpc.UnaryServerInfo{FullMethod: "/x.Service/IssueCert"},
 		func(context.Context, any) (any, error) { return nil, status.Error(codes.FailedPrecondition, "pending") })
@@ -73,4 +79,64 @@ func TestHTTPHandler(t *testing.T) {
 			t.Errorf("/metrics has no line %s", want)
 		}
 	}
+}
+
+// TestCertMetrics makes sure that the metrics tell the expiry of each allowed name, the state
+// of the certificates, the pauses and the use of the limits, and that no label has a serial.
+func TestCertMetrics(t *testing.T) {
+	t.Parallel()
+	db := storetest.OpenDB(t)
+	ctx := t.Context()
+	if _, err := store.EnrollMachine(ctx, db, store.Machine{ID: "m1", Hostname: "web1", State: store.MachineApproved, PublicKey: []byte{1}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DecideNames(ctx, db, "m1", store.NameAllowed, []string{"a.example.com", "b.example.com", "c.example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	now := time.Now()
+	certs := map[string]*x509.Certificate{
+		"a.example.com": {NotBefore: now.Add(-60 * 24 * time.Hour), NotAfter: now.Add(30 * 24 * time.Hour), SerialNumber: big.NewInt(42)},
+		"b.example.com": {NotBefore: now.Add(-100 * 24 * time.Hour), NotAfter: now.Add(-time.Hour), SerialNumber: big.NewInt(43)},
+	}
+	certificate := func(_ context.Context, name string) (*x509.Certificate, error) {
+		if c, ok := certs[name]; ok {
+			return c, nil
+		}
+		return nil, fs.ErrNotExist
+	}
+	if _, err := store.RecordACMEEvent(ctx, db, store.ACMEEvent{DNSName: "c.example.com", Error: "rate limited", Problem: "rateLimited"}); err != nil {
+		t.Fatal(err)
+	}
+	reg := prometheus.NewRegistry()
+	reg.MustRegister(newDBCollector(db, certificate, slog.New(slog.DiscardHandler)))
+	h := newHTTPHandler(reg, &readiness{db: db, hasCertificate: func() bool { return true }})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/metrics", nil))
+	body := rec.Body.String()
+	for _, want := range []string{
+		fmt.Sprintf(`intercert_certificate_expiry_timestamp_seconds{name="a.example.com"} %s`, promFloat(certs["a.example.com"].NotAfter.Unix())),
+		fmt.Sprintf(`intercert_certificate_renewal_timestamp_seconds{name="a.example.com"} %s`,
+			promFloat(certs["a.example.com"].NotAfter.Add(-certs["a.example.com"].NotAfter.Sub(certs["a.example.com"].NotBefore)/renewalRatio).Unix())),
+		`intercert_certificates{state="valid"} 1`,
+		`intercert_certificates{state="expired"} 1`,
+		`intercert_certificates{state="missing"} 1`,
+		`intercert_acme_paused_names 1`,
+		`intercert_acme_pause_until_timestamp_seconds{name="c.example.com"}`,
+		`intercert_acme_limit_used_ratio{limit="failed_validations"} 0.2`,
+		`intercert_machine_certificates{state="outdated"} 0`,
+	} {
+		if !strings.Contains(body, want) {
+			t.Errorf("/metrics has no line %s", want)
+		}
+	}
+	for _, serial := range []string{"serial", "fingerprint", "sha256"} {
+		if strings.Contains(body, serial) {
+			t.Errorf("/metrics has %q: a label with a serial number makes many series", serial)
+		}
+	}
+}
+
+// promFloat formats a number like the Prometheus text format: 1.7e+09 for large numbers.
+func promFloat(n int64) string {
+	return strconv.FormatFloat(float64(n), 'g', -1, 64)
 }

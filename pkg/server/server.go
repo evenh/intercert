@@ -137,7 +137,7 @@ func startHTTP(
 ) (*readiness, *grpcMetrics, error) {
 	reg := newRegistry()
 	reg.MustRegister(issuer.collectors()...)
-	reg.MustRegister(newDBCollector(db, logger.With("component", "metrics")))
+	reg.MustRegister(newDBCollector(db, issuer.storedCertificate, logger.With("component", "metrics")))
 	health := &readiness{db: db, hasCertificate: hasCertificate}
 	var lc net.ListenConfig
 	ln, err := lc.Listen(ctx, "tcp", config.HTTPAddr)
