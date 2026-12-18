@@ -29,6 +29,11 @@ const (
 	// renewTimeout is the longest time of a forced renewal. The DNS-01 challenge can wait for
 	// the DNS propagation.
 	renewTimeout = 10 * time.Minute
+	// renewLease is the time that a claim lasts without a heartbeat. If a replica stops during a
+	// renewal, another replica can claim the name after this time.
+	renewLease = time.Minute
+	// renewHeartbeat is the time between two extensions of the lease.
+	renewHeartbeat = renewLease / 3
 )
 
 // AdminService is the gRPC service for administrators. The authenticator puts the principal of
@@ -235,7 +240,7 @@ func (s *AdminService) RenewCertificate(ctx context.Context, req *api.RenewCerti
 	}
 	// The claim is in the database, so that all replicas share the limit, and only one replica
 	// renews a name at a time.
-	claimed, wait, err := store.ClaimRenewal(ctx, s.db, name, minRenewInterval)
+	claimed, wait, err := store.ClaimRenewal(ctx, s.db, name, minRenewInterval, renewLease)
 	if err != nil {
 		return nil, s.unavailable(ctx, err)
 	}
@@ -247,8 +252,10 @@ func (s *AdminService) RenewCertificate(ctx context.Context, req *api.RenewCerti
 	renewCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), renewTimeout)
 	defer cancel()
 	s.logger.InfoContext(ctx, "forced renewal", "dns_name", name, "actor", p.actor())
+	stopBeat := s.holdClaim(renewCtx, name)
 	action, detail := "renew_certificate", ""
 	err = s.renew(renewCtx, name)
+	stopBeat()
 	if err != nil {
 		action, detail = "renew_certificate_failed", clip(err.Error())
 		// A failed renewal does not start the wait, so that the administrator can try again.
@@ -257,6 +264,7 @@ func (s *AdminService) RenewCertificate(ctx context.Context, req *api.RenewCerti
 		}
 		s.logger.ErrorContext(ctx, "the forced renewal failed", "dns_name", name, "error", err)
 	} else {
+		s.finishClaim(ctx, name)
 		if cert, certErr := s.certificate(ctx, name); certErr == nil {
 			detail = "new serial " + tlscheck.Info(cert).GetSerial()
 		}
@@ -361,4 +369,34 @@ func nameState(s store.NameState) api.NameState {
 		return api.NameState_NAME_STATE_DENIED
 	}
 	return api.NameState_NAME_STATE_UNSPECIFIED
+}
+
+// holdClaim extends the lease of the claim of name until the returned function is called or ctx
+// ends. A failed extension only logs, because the renewal itself is still valid.
+func (s *AdminService) holdClaim(ctx context.Context, name string) func() {
+	ctx, cancel := context.WithCancel(ctx)
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(renewHeartbeat):
+				if err := store.ExtendRenewal(ctx, s.db, name, renewLease); err != nil && ctx.Err() == nil {
+					s.logger.WarnContext(ctx, "cannot extend the renewal claim", "dns_name", name, "error", err)
+				}
+			}
+		}
+	}()
+	return func() { cancel(); <-done }
+}
+
+// finishClaim ends the lease of the claim of name. A failure only logs. Then the claim looks like
+// one of a stopped replica, so the name can have the next forced renewal after the lease and not
+// after the interval. ponytail: the interval limit is lost only if the database fails at this point.
+func (s *AdminService) finishClaim(ctx context.Context, name string) {
+	if err := store.FinishRenewal(context.WithoutCancel(ctx), s.db, name); err != nil {
+		s.logger.ErrorContext(ctx, "cannot finish the renewal claim", "dns_name", name, "error", err)
+	}
 }
