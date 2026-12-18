@@ -57,8 +57,8 @@ func TestPrune(t *testing.T) {
 	ctx := t.Context()
 	for _, q := range []string{
 		"INSERT INTO admin_audit (at, actor, action, machine_id) VALUES (now() - interval '100 days', 'a', 'old', ''), (now(), 'a', 'new', '')",
-		"INSERT INTO acme_events (time, dns_name, success, renewal) VALUES (now() - interval '100 days', 'old', true, false), (now(), 'new', true, false)",
-		"INSERT INTO machine_orders (machine_id, dns_name, time) VALUES ('old', 'a', now() - interval '100 days'), ('new', 'b', now())",
+		"INSERT INTO acme_events (at, dns_name, success, renewal) VALUES (now() - interval '100 days', 'old', true, false), (now(), 'new', true, false)",
+		"INSERT INTO machine_orders (machine_id, dns_name, at) VALUES ('old', 'a', now() - interval '100 days'), ('new', 'b', now())",
 		"INSERT INTO renew_claims (dns_name, claimed) VALUES ('old', now() - interval '100 days'), ('new', now())",
 	} {
 		if _, err := db.ExecContext(ctx, q); err != nil {

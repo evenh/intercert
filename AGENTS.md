@@ -107,12 +107,15 @@ go test -race ./pkg/store/
   `0600`.
 - **Key types.** New certificate keys are ECDSA P-384 (CNSA 1.0). Encrypt values at rest with
   AES-256-GCM.
-- **Migrations.** Add a file `pkg/store/migrations/NNN_name.sql` with the next number. Do not
-  change a migration that is on `master`.
-  - A file runs in its own transaction with `lock_timeout = 3s`. A lock timeout is tried again.
-  - An old replica runs on the new schema during a rolling update. Add a column or a table
-    first and remove the old one in a later release. Add a constraint as `NOT VALID`, then
-    `VALIDATE CONSTRAINT`.
+- **Migrations.** The project has no release yet, so `pkg/store/migrations/001_schema.sql` is the
+  schema. Change it in place. Do not add a file to change a table. A developer makes the database
+  again after a change. From the first release, add a file `NNN_name.sql` with the next number
+  and do not change a file that is released.
+  - After the first release, a file runs in its own transaction with `lock_timeout = 3s`. A
+    lock timeout is tried again.
+  - After the first release, an old replica runs on the new schema during a rolling update. Add
+    a column or a table first and remove the old one in a later release. Add a constraint as
+    `NOT VALID`, then `VALIDATE CONSTRAINT`.
   - A statement that cannot run in a transaction, for example `CREATE INDEX CONCURRENTLY`, goes
     in its own file. The first line is `-- intercert:no-transaction`. The file has one statement
     that is safe to repeat (`IF NOT EXISTS`).

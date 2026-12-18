@@ -227,7 +227,7 @@ func ListCertificateHistory(ctx context.Context, db *sql.DB) ([]CertificateRecor
 // ListACMEEvents returns the events since the time, the newest first.
 func ListACMEEvents(ctx context.Context, db *sql.DB, since time.Time) ([]ACMEEvent, error) {
 	rows, err := db.QueryContext(ctx,
-		"SELECT time, dns_name, success, renewal, error, problem FROM acme_events WHERE time >= $1 ORDER BY time DESC", since)
+		"SELECT at, dns_name, success, renewal, error, problem FROM acme_events WHERE at >= $1 ORDER BY at DESC", since)
 	if err != nil {
 		return nil, fmt.Errorf("list ACME events: %w", err)
 	}
@@ -264,7 +264,7 @@ func AllowOrder(ctx context.Context, db *sql.DB, machineID, dnsName string, limi
 		var again bool
 		if err := tx.QueryRowContext(ctx, `
 			SELECT count(*), coalesce(bool_or(dns_name = $3), false) FROM machine_orders
-			WHERE machine_id = $1 AND time > now() - make_interval(secs => $2)`,
+			WHERE machine_id = $1 AND at > now() - make_interval(secs => $2)`,
 			machineID, window.Seconds(), dnsName).Scan(&n, &again); err != nil {
 			return fmt.Errorf("count the orders of machine %s: %w", machineID, err)
 		}
@@ -302,8 +302,8 @@ func Prune(ctx context.Context, db *sql.DB, retention time.Duration) (int64, err
 		}
 		for _, q := range []string{
 			"DELETE FROM admin_audit WHERE at < now() - make_interval(secs => $1)",
-			"DELETE FROM acme_events WHERE time < now() - make_interval(secs => $1)",
-			"DELETE FROM machine_orders WHERE time < now() - make_interval(secs => $1)",
+			"DELETE FROM acme_events WHERE at < now() - make_interval(secs => $1)",
+			"DELETE FROM machine_orders WHERE at < now() - make_interval(secs => $1)",
 			"DELETE FROM renew_claims WHERE claimed < now() - make_interval(secs => $1)",
 			"DELETE FROM acme_pauses WHERE until < now() - make_interval(secs => $1)",
 			"DELETE FROM acme_orders WHERE started < now() - make_interval(secs => $1)",

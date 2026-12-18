@@ -26,15 +26,26 @@ func TestSessionDefaults(t *testing.T) {
 	}
 }
 
-// TestMigrationsLeaveTheFinalIndexes makes sure that the files without a transaction ran.
-func TestMigrationsLeaveTheFinalIndexes(t *testing.T) {
+// TestMigrationWithoutTransaction makes sure that a file with the no-transaction marker can run a
+// statement that needs to be outside a transaction, and records its version.
+func TestMigrationWithoutTransaction(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
-	var have, old int
-	if err := db.QueryRowContext(t.Context(), `
-		SELECT count(*) FILTER (WHERE indexname = 'admin_audit_at_id'), count(*) FILTER (WHERE indexname = 'admin_audit_at')
-		FROM pg_indexes WHERE schemaname = current_schema()`).Scan(&have, &old); err != nil || have != 1 || old != 0 {
-		t.Fatalf("indexes of admin_audit: new %d, old %d, %v, want 1 and 0", have, old, err)
+	ctx := t.Context()
+	conn, err := db.Conn(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = conn.Close() }()
+	script := noTransaction + "\nCREATE INDEX CONCURRENTLY IF NOT EXISTS settings_updated ON settings (updated)"
+	if err = applyMigration(ctx, conn, "migrations/999_test.sql", 999, script); err != nil {
+		t.Fatal(err)
+	}
+	var indexes, versions int
+	if err = db.QueryRowContext(ctx, `
+		SELECT (SELECT count(*) FROM pg_indexes WHERE schemaname = current_schema() AND indexname = 'settings_updated'),
+			(SELECT count(*) FROM schema_version WHERE version = 999)`).Scan(&indexes, &versions); err != nil || indexes != 1 || versions != 1 {
+		t.Fatalf("index %d, version %d, %v, want 1 and 1", indexes, versions, err)
 	}
 }
 

@@ -105,8 +105,8 @@ func ListPolicyRules(ctx context.Context, db *sql.DB) ([]PolicyRule, error) {
 	rows, err := db.QueryContext(ctx, `
 		SELECT id, action,
 			array_to_string(names, E'\x1f'), array_to_string(hostnames, E'\x1f'),
-			array_to_string(cidrs, E'\x1f'), array_to_string(keys, E'\x1f'), comment
-		FROM policy_rules ORDER BY position, id`)
+			array_to_string(cidrs, E'\x1f'), array_to_string(keys, E'\x1f'), note
+		FROM policy_rules ORDER BY rank, id`)
 	if err != nil {
 		return nil, fmt.Errorf("list the policy rules: %w", err)
 	}
@@ -157,8 +157,8 @@ func AddPolicyRule(ctx context.Context, db Querier, r PolicyRule) (int64, error)
 	}
 	var id int64
 	err := db.QueryRowContext(ctx, `
-		INSERT INTO policy_rules (position, action, names, hostnames, cidrs, keys, comment)
-		VALUES ((SELECT coalesce(max(position), 0) + 1 FROM policy_rules), $1, $2, $3, $4, $5, $6)
+		INSERT INTO policy_rules (rank, action, names, hostnames, cidrs, keys, note)
+		VALUES ((SELECT coalesce(max(rank), 0) + 1 FROM policy_rules), $1, $2, $3, $4, $5, $6)
 		RETURNING id`,
 		string(r.Rule.Action), nonNil(r.Rule.Names), nonNil(r.Rule.Hostnames), cidrStrings(r.Rule.CIDRs),
 		nonNil(r.Rule.Keys), r.Comment).Scan(&id)
@@ -172,7 +172,7 @@ func AddPolicyRule(ctx context.Context, db Querier, r PolicyRule) (int64, error)
 // rule, the error wraps ErrRuleNotFound.
 func UpdatePolicyRule(ctx context.Context, db Execer, r PolicyRule) error {
 	res, err := db.ExecContext(ctx, `
-		UPDATE policy_rules SET action = $2, names = $3, hostnames = $4, cidrs = $5, keys = $6, comment = $7
+		UPDATE policy_rules SET action = $2, names = $3, hostnames = $4, cidrs = $5, keys = $6, note = $7
 		WHERE id = $1`,
 		r.ID, string(r.Rule.Action), nonNil(r.Rule.Names), nonNil(r.Rule.Hostnames), cidrStrings(r.Rule.CIDRs),
 		nonNil(r.Rule.Keys), r.Comment)
@@ -209,7 +209,7 @@ func MovePolicyRule(ctx context.Context, tx *sql.Tx, id int64, up bool) (bool, e
 		cmpOp, order = "<", "DESC"
 	}
 	var position int
-	err := tx.QueryRowContext(ctx, "SELECT position FROM policy_rules WHERE id = $1 FOR UPDATE", id).Scan(&position)
+	err := tx.QueryRowContext(ctx, "SELECT rank FROM policy_rules WHERE id = $1 FOR UPDATE", id).Scan(&position)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, fmt.Errorf("move the policy rule %d: %w", id, ErrRuleNotFound)
 	}
@@ -218,15 +218,15 @@ func MovePolicyRule(ctx context.Context, tx *sql.Tx, id int64, up bool) (bool, e
 	}
 	var otherID int64
 	var otherPosition int
-	err = tx.QueryRowContext(ctx, "SELECT id, position FROM policy_rules WHERE position "+cmpOp+
-		" $1 ORDER BY position "+order+" LIMIT 1 FOR UPDATE", position).Scan(&otherID, &otherPosition)
+	err = tx.QueryRowContext(ctx, "SELECT id, rank FROM policy_rules WHERE rank "+cmpOp+
+		" $1 ORDER BY rank "+order+" LIMIT 1 FOR UPDATE", position).Scan(&otherID, &otherPosition)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, fmt.Errorf("move the policy rule %d: %w", id, err)
 	}
-	if _, err = tx.ExecContext(ctx, "UPDATE policy_rules SET position = CASE id WHEN $1 THEN $2::integer ELSE $3::integer END WHERE id IN ($1, $4)",
+	if _, err = tx.ExecContext(ctx, "UPDATE policy_rules SET rank = CASE id WHEN $1 THEN $2::integer ELSE $3::integer END WHERE id IN ($1, $4)",
 		id, otherPosition, position, otherID); err != nil {
 		return false, fmt.Errorf("move the policy rule %d: %w", id, err)
 	}
