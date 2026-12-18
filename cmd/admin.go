@@ -135,7 +135,7 @@ var revokeCmd = &cobra.Command{
 
 var deleteCmd = &cobra.Command{
 	Use:   "delete <machine ID>",
-	Short: "Delete a machine that is not online. A revoked machine stays",
+	Short: "Delete a machine. It loses access at once. A revoked machine stays",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return withAdmin(cmd, func(ctx context.Context, c api.AdminServiceClient) error {

@@ -7,7 +7,7 @@
     {{if ne (machineState $m) "approved"}}<form method="post" action="/machines/{{$m.GetId}}/approve" class="d-inline"><button class="btn btn-sm btn-primary">Approve</button></form>{{end}}
     {{if eq (machineState $m) "pending"}}<form method="post" action="/machines/{{$m.GetId}}/deny" class="d-inline" data-confirm="Deny {{$m.GetHostname}}?"><button class="btn btn-sm btn-outline-danger">Deny</button></form>{{end}}
     {{if ne (machineState $m) "revoked"}}<form method="post" action="/machines/{{$m.GetId}}/revoke" class="d-inline" data-confirm="Revoke {{$m.GetHostname}}? It cannot use the server or enroll again with the same key."><button class="btn btn-sm btn-danger">Revoke</button></form>{{end}}
-    {{if and (ne (machineState $m) "revoked") (not $m.GetOnline)}}<form method="post" action="/machines/{{$m.GetId}}/delete" class="d-inline" data-confirm="Delete {{$m.GetHostname}}? The server forgets the machine and its names. The machine can enroll again."><button class="btn btn-sm btn-outline-danger">Delete</button></form>{{end}}
+    {{if ne (machineState $m) "revoked"}}<form method="post" action="/machines/{{$m.GetId}}/delete" class="d-inline" data-confirm="Delete {{$m.GetHostname}}? The server forgets the machine and its names, and the machine loses access at once. To get access again, the machine must enroll again."><button class="btn btn-sm btn-outline-danger">Delete</button></form>{{end}}
   </div>{{end}}
 </div>
 {{with $m.GetSupersededBy}}<div class="alert alert-secondary py-2">A newer machine has the same hostname and the same enrollment key. <a href="/machines/{{.}}">Open the newer machine</a>. If this machine does not exist any more, delete it.</div>{{end}}

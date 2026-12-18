@@ -174,9 +174,10 @@ func (s *AdminService) RevokeMachine(ctx context.Context, req *api.RevokeMachine
 	return &api.RevokeMachineResponse{Machine: m}, nil
 }
 
-// DeleteMachine removes a machine that is not online. A revoked machine stays, because its
-// record stops the machine from enrolling again with the same key. A machine that is deleted
-// can enroll again.
+// DeleteMachine removes a machine, also a machine that is online. The machine then has no record,
+// so each call of the machine fails, and its renewal stream ends. This is a revoke that also
+// removes the names and the certificate status. A revoked machine stays, because its record stops
+// the machine from enrolling again with the same key. A deleted machine can enroll again.
 func (s *AdminService) DeleteMachine(ctx context.Context, req *api.DeleteMachineRequest) (*api.DeleteMachineResponse, error) {
 	p, err := require(ctx, roleAdmin)
 	if err != nil {
@@ -189,8 +190,8 @@ func (s *AdminService) DeleteMachine(ctx context.Context, req *api.DeleteMachine
 		if lookupErr != nil {
 			return lookupErr
 		}
-		if refuse := machineDeletable(m); refuse != nil {
-			return refuse
+		if m.State == store.MachineRevoked {
+			return status.Error(codes.FailedPrecondition, "a revoked machine stays, so that it cannot enroll again with the same key")
 		}
 		if delErr := store.DeleteMachine(ctx, tx, id); delErr != nil {
 			return delErr
@@ -209,17 +210,6 @@ func (s *AdminService) DeleteMachine(ctx context.Context, req *api.DeleteMachine
 		return nil, s.unavailable(ctx, err)
 	}
 	return &api.DeleteMachineResponse{}, nil
-}
-
-// machineDeletable returns FailedPrecondition if m must stay.
-func machineDeletable(m store.Machine) error {
-	if m.State == store.MachineRevoked {
-		return status.Error(codes.FailedPrecondition, "a revoked machine stays, so that it cannot enroll again with the same key")
-	}
-	if !m.LastSeen.IsZero() && time.Since(m.LastSeen) <= onlineWindow {
-		return status.Error(codes.FailedPrecondition, "the machine is online")
-	}
-	return nil
 }
 
 // DecideNames records the decision for names of a machine.

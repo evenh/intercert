@@ -189,10 +189,6 @@ func TestUIActions(t *testing.T) {
 	if res, _ = u.request(http.MethodPost, "/machines/m1/delete", viewer, url.Values{}); res.StatusCode != http.StatusForbidden {
 		t.Errorf("delete as viewer = %d, want 403", res.StatusCode)
 	}
-	// m1 enrolled a moment ago, so it is online and the delete must fail.
-	if res, _ = u.request(http.MethodPost, "/machines/m1/delete", admin, url.Values{}); res.StatusCode == http.StatusSeeOther {
-		t.Errorf("delete of an online machine = %d, want an error page", res.StatusCode)
-	}
 	res, body = u.request(http.MethodGet, "/audit", viewer, nil)
 	if res.StatusCode != http.StatusOK || !strings.Contains(body, "approve_machine") ||
 		!strings.Contains(body, "deny_names") {
@@ -200,6 +196,18 @@ func TestUIActions(t *testing.T) {
 	}
 	if res, _ = u.request(http.MethodGet, "/machines/none", viewer, nil); res.StatusCode != http.StatusNotFound {
 		t.Errorf("/machines/none = %d, want 404", res.StatusCode)
+	}
+	// m1 enrolled a moment ago, so it is online. An admin can delete it all the same.
+	_, body = u.request(http.MethodGet, "/machines/m1", admin, nil)
+	if !strings.Contains(body, "/machines/m1/delete") {
+		t.Errorf("the page of an online machine has no delete form")
+	}
+	res, _ = u.request(http.MethodPost, "/machines/m1/delete", admin, url.Values{})
+	if res.StatusCode != http.StatusSeeOther || res.Header.Get("Location") != "/machines" {
+		t.Errorf("delete of an online machine = %d %s, want a redirect to /machines", res.StatusCode, res.Header.Get("Location"))
+	}
+	if res, _ = u.request(http.MethodGet, "/machines/m1", viewer, nil); res.StatusCode != http.StatusNotFound {
+		t.Errorf("/machines/m1 after the delete = %d, want 404", res.StatusCode)
 	}
 	res, body = u.request(http.MethodGet, "/check?dns_name=web1.example.com", viewer, nil)
 	if res.StatusCode != http.StatusOK || strings.Contains(body, "no certificate") {

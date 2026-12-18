@@ -229,8 +229,8 @@ func TestMarkSuperseded(t *testing.T) {
 	}
 }
 
-// TestDeleteMachine makes sure that only an admin deletes, that an online or a revoked machine
-// stays, that the audit has the delete, and that the names go with the machine.
+// TestDeleteMachine makes sure that only an admin deletes, that a revoked machine stays, that an
+// online machine goes, that the audit has the delete, and that the names go with the machine.
 func TestDeleteMachine(t *testing.T) {
 	t.Parallel()
 	ctx, db := t.Context(), storetest.OpenDB(t)
@@ -260,8 +260,8 @@ func TestDeleteMachine(t *testing.T) {
 	}{
 		{"viewer", viewer, "idle", codes.PermissionDenied},
 		{"unknown", admin, "none", codes.NotFound},
-		{"online", admin, "online", codes.FailedPrecondition},
 		{"revoked", admin, "revoked", codes.FailedPrecondition},
+		{"online", admin, "online", codes.OK},
 		{"idle", admin, "idle", codes.OK},
 		{"idle again", admin, "idle", codes.NotFound},
 	} {
@@ -270,15 +270,15 @@ func TestDeleteMachine(t *testing.T) {
 		}
 	}
 	machines, err := store.ListMachines(ctx, db)
-	if err != nil || len(machines) != 2 {
-		t.Fatalf("ListMachines = %v, %v, want 2 machines", machines, err)
+	if err != nil || len(machines) != 1 || machines[0].ID != "revoked" {
+		t.Fatalf("ListMachines = %v, %v, want only the revoked machine", machines, err)
 	}
 	if names, listErr := store.ListNames(ctx, db); listErr != nil || len(names) != 0 {
 		t.Errorf("ListNames = %v, %v, want no names", names, listErr)
 	}
 	actions, err := store.ListAdminActions(ctx, db, 10)
-	if err != nil || len(actions) == 0 || actions[0].Action != "delete_machine" || actions[0].MachineID != "idle" ||
-		actions[0].Detail != "hostname idle" {
-		t.Errorf("audit = %v, %v, want delete_machine of idle first", actions, err)
+	if err != nil || len(actions) != 2 || actions[0].Action != "delete_machine" || actions[0].MachineID != "idle" ||
+		actions[0].Detail != "hostname idle" || actions[1].MachineID != "online" {
+		t.Errorf("audit = %v, %v, want delete_machine of idle and of online", actions, err)
 	}
 }
