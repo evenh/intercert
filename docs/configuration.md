@@ -46,6 +46,7 @@ secret itself is never a key.
 | `server.identity-ca-cert-file` | `--identity-ca-cert-file` | | PEM file with the identity CA. Without it, the server makes a CA and keeps it in the database. |
 | `server.identity-ca-key-file` | `--identity-ca-key-file` | | PEM file with the key of the identity CA. |
 | `server.identity-lifetime` | `--identity-lifetime` | `720h` | Lifetime of an identity certificate, from `1h` to `8760h`. |
+| `server.database-max-connections` | `--database-max-connections` | `10` | The most connections of one replica to Postgres. Postgres allows 100 connections by default, so with the default value up to 9 replicas fit. A burst of requests waits for a free connection. |
 | `server.history-retention` | `--history-retention` | `2160h` | How long the database keeps the audit, the ACME events and the orders of the machines (90 days). Not less than `168h`. Each replica removes older rows each hour. |
 
 ### `server.oidc`

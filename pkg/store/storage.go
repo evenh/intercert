@@ -18,21 +18,17 @@ import (
 	"time"
 
 	"github.com/caddyserver/certmagic"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/stdlib"
 )
 
 const (
 	// leaseDuration is the time that a lock stays valid without a refresh.
 	leaseDuration = time.Minute
-	// unlockChannel is the Postgres notification channel for released locks. The payload is the
-	// lock name.
-	unlockChannel = "certmagic_unlock"
+	// ChannelUnlock is the Postgres notification channel for released locks. The payload is the
+	// lock name. The listener of each replica must call [PostgresStorage.Unlocked] for it.
+	ChannelUnlock = "certmagic_unlock"
 	// lockRetryInterval is the longest time that Lock waits for a notification before it tries
 	// again. A lease that expires sends no notification.
 	lockRetryInterval = 5 * time.Second
-	// unlistenTimeout is the time limit for UNLISTEN before Lock returns its connection to the pool.
-	unlistenTimeout = 5 * time.Second
 	// encryptionKeySize is the size of an AES-256 key in bytes.
 	encryptionKeySize = 32
 	// refreshesPerLease is the number of lease refreshes in each lease time.
@@ -58,6 +54,8 @@ type PostgresStorage struct {
 
 	mu     sync.Mutex
 	leases map[string]context.CancelFunc // lock name → stops the refresh goroutine
+	// waiters holds the Lock calls that wait for a lock name.
+	waiters map[string][]chan struct{}
 }
 
 // NewPostgresStorage returns a PostgresStorage for db. encryptionKey must be 32 bytes.
@@ -74,12 +72,13 @@ func NewPostgresStorage(db *sql.DB, encryptionKey []byte, logger *slog.Logger) (
 		return nil, err
 	}
 	return &PostgresStorage{
-		db:     db,
-		aead:   aead,
-		owner:  rand.Text(),
-		logger: logger,
-		lease:  leaseDuration,
-		leases: map[string]context.CancelFunc{},
+		db:      db,
+		aead:    aead,
+		owner:   rand.Text(),
+		logger:  logger,
+		lease:   leaseDuration,
+		leases:  map[string]context.CancelFunc{},
+		waiters: map[string][]chan struct{}{},
 	}, nil
 }
 
@@ -219,59 +218,57 @@ func (s *PostgresStorage) Stat(ctx context.Context, key string) (certmagic.KeyIn
 }
 
 // Lock gets the lock for name. It waits until the lock is free or ctx is canceled.
-// While it waits, it holds one database connection that listens for unlock notifications.
+// A waiting Lock holds no database connection. [PostgresStorage.Unlocked] wakes it when the
+// holder releases the lock, and it tries again after lockRetryInterval in all cases, because a
+// lease can expire without a notification.
 func (s *PostgresStorage) Lock(ctx context.Context, name string) error {
-	conn, connErr := s.db.Conn(ctx)
-	if connErr != nil {
-		return fmt.Errorf("lock %s: %w", name, connErr)
+	for {
+		// Subscribe before TryLock, so that an Unlock between the two is not lost.
+		wake, done := s.subscribe(name)
+		locked, err := s.TryLock(ctx, name)
+		if err != nil || locked {
+			done()
+			return err
+		}
+		select {
+		case <-wake:
+		case <-time.After(lockRetryInterval):
+		case <-ctx.Done():
+			done()
+			return ctx.Err()
+		}
+		done()
 	}
-	defer func() { _ = conn.Close() }()
-
-	return conn.Raw(func(driverConn any) error {
-		stdlibConn, ok := driverConn.(*stdlib.Conn)
-		if !ok {
-			return fmt.Errorf("lock %s: the database driver is not pgx", name)
-		}
-		pg := stdlibConn.Conn()
-		// Listen before TryLock, so that an Unlock between the two is not lost.
-		if _, err := pg.Exec(ctx, "LISTEN "+unlockChannel); err != nil {
-			return fmt.Errorf("lock %s: %w", name, err)
-		}
-		defer func() {
-			// The connection goes back to the pool. It must not keep the subscription.
-			unlistenCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), unlistenTimeout)
-			defer cancel()
-			_, _ = pg.Exec(unlistenCtx, "UNLISTEN *")
-		}()
-
-		for {
-			locked, err := s.TryLock(ctx, name)
-			if err != nil || locked {
-				return err
-			}
-			if err = waitForUnlock(ctx, pg, name); err != nil {
-				return err
-			}
-		}
-	})
 }
 
-// waitForUnlock returns when the lock name is released, after lockRetryInterval, or when ctx
-// is canceled. Only a canceled ctx or a connection error gives an error.
-func waitForUnlock(ctx context.Context, pg *pgx.Conn, name string) error {
-	waitCtx, cancel := context.WithTimeout(ctx, lockRetryInterval)
-	defer cancel()
-	for {
-		notification, err := pg.WaitForNotification(waitCtx)
-		switch {
-		case ctx.Err() != nil:
-			return ctx.Err()
-		case waitCtx.Err() != nil:
-			return nil // The time limit: try again, because a lease can expire without a notification.
-		case err != nil:
-			return fmt.Errorf("wait for the lock %s: %w", name, err)
-		case notification.Payload == name:
-			return nil
+// subscribe returns a channel that Unlocked closes for name, and a function that ends the
+// subscription.
+func (s *PostgresStorage) subscribe(name string) (<-chan struct{}, func()) {
+	wake := make(chan struct{})
+	s.mu.Lock()
+	s.waiters[name] = append(s.waiters[name], wake)
+	s.mu.Unlock()
+	return wake, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.waiters[name] = slices.DeleteFunc(s.waiters[name], func(c chan struct{}) bool { return c == wake })
+		if len(s.waiters[name]) == 0 {
+			delete(s.waiters, name)
+		}
+	}
+}
+
+// Unlocked wakes the Lock calls on this replica that wait for the lock name. The notification
+// listener of the replica calls it for each message on [ChannelUnlock]. Unlock calls it for the
+// locks of this replica.
+func (s *PostgresStorage) Unlocked(name string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, wake := range s.waiters[name] {
+		select {
+		case <-wake: // Closed already.
+		default:
+			close(wake)
 		}
 	}
 }
@@ -357,9 +354,10 @@ func (s *PostgresStorage) Unlock(ctx context.Context, name string) error {
 	// The notification wakes the Lock calls that wait for name, on all replicas.
 	_, err := s.db.ExecContext(ctx, `
 		WITH released AS (DELETE FROM certmagic_locks WHERE name = $1 AND owner = $2 RETURNING name)
-		SELECT pg_notify('`+unlockChannel+`', name) FROM released`, name, s.owner)
+		SELECT pg_notify('`+ChannelUnlock+`', name) FROM released`, name, s.owner)
 	if err != nil {
 		return fmt.Errorf("unlock %s: %w", name, err)
 	}
+	s.Unlocked(name)
 	return nil
 }

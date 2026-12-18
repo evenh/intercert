@@ -27,7 +27,11 @@ import (
 
 // shutdownTimeout is the longest time that GracefulStop can take. Renewal streams stay open
 // until the client disconnects, so GracefulStop alone does not return.
-const shutdownTimeout = 20 * time.Second
+const (
+	shutdownTimeout = 20 * time.Second
+	// minDatabaseConns is the least pool size: the notification listener holds one connection.
+	minDatabaseConns = 4
+)
 
 // Run serves the issuer API until ctx is canceled. Then it stops the server gracefully.
 func Run(ctx context.Context, config *config.ServerConfig, userAgent string, logger *slog.Logger) error {
@@ -40,6 +44,9 @@ func Run(ctx context.Context, config *config.ServerConfig, userAgent string, log
 		return err
 	}
 	defer func() { _ = db.Close() }()
+	// A cap makes a burst of requests wait for a connection. Without it, many replicas can use
+	// all the connections of Postgres. No code holds a connection while it waits for another.
+	db.SetMaxOpenConns(max(config.DatabaseMaxConns, minDatabaseConns))
 	storage, err := store.NewPostgresStorage(db, encryptionKey, logger.With("component", "store"))
 	if err != nil {
 		return err
@@ -62,7 +69,13 @@ func Run(ctx context.Context, config *config.ServerConfig, userAgent string, log
 	// Each replica listens for the renewals and check requests of all replicas and sends them to
 	// its own streams.
 	wg.Go(func() {
-		store.Listen(ctx, db, logger.With("component", "notifications"), issuerService.checks.handle)
+		store.Listen(ctx, db, logger.With("component", "notifications"), func(channel, payload string) {
+			if channel == store.ChannelUnlock {
+				storage.Unlocked(payload)
+				return
+			}
+			issuerService.checks.handle(channel, payload)
+		})
 	})
 	wg.Go(func() { pruneHistory(ctx, db, config.HistoryRetention, logger.With("component", "retention")) })
 	auth := newAuthenticator(func(ctx context.Context, id, ip string) (store.Machine, error) {

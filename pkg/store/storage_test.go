@@ -279,7 +279,15 @@ func TestStorageLocks(t *testing.T) {
 	}
 
 	// Lock waits for Unlock of the holder. The unlock notification wakes it before
-	// lockRetryInterval.
+	// lockRetryInterval. The listener of the replica gives the notification to the storage.
+	listenCtx, stopListening := context.WithCancel(ctx)
+	defer stopListening()
+	go Listen(listenCtx, db, slog.New(slog.DiscardHandler), func(channel, payload string) {
+		if channel == ChannelUnlock {
+			second.Unlocked(payload)
+		}
+	})
+	time.Sleep(200 * time.Millisecond) // The listener must run before the Unlock.
 	locked := make(chan error, 1)
 	go func() { locked <- second.Lock(ctx, "issue_cert_a") }()
 	select {

@@ -28,6 +28,8 @@ const (
 	// defaultHistoryRetention is 90 days. minHistoryRetention is the window of the ACME limits
 	// that the Insights page counts.
 	defaultHistoryRetention = 90 * 24 * time.Hour
+	// defaultDatabaseMaxConns suits up to 9 replicas on a Postgres with 100 connections.
+	defaultDatabaseMaxConns = 10
 	minHistoryRetention     = 7 * 24 * time.Hour
 	// minIdentityLifetime and maxIdentityLifetime limit the identity lifetime.
 	minIdentityLifetime = time.Hour
@@ -45,6 +47,7 @@ func init() {
 	flags.StringSliceP("domains", "d", nil, "Domain allowlist: the domains that the server issues certificates for, and the names under them")
 	flags.StringP("email", "e", "", "Contact email for the ACME account")
 	flags.String("database-url", "", "Postgres connection URL. The database keeps all server state")
+	flags.Int("database-max-connections", defaultDatabaseMaxConns, "The most connections of one replica to the database")
 	flags.String("encryption-key-file", "", "File with the base64-encoded 32-byte key that encrypts stored values (openssl rand -base64 32)")
 	flags.String("hostname", "", "DNS name of the server. Without --tls-cert-file, the server gets its own certificate for this name")
 	flags.String("tls-cert-file", "", "PEM file with the server certificate, for example from cert-manager")
@@ -67,7 +70,7 @@ func init() {
 	// The configuration file can also set each flag, under the "server" key.
 	bindPrefixedFlags(serveCmd, "server",
 		"port", "agree", "directory", "dns-provider", "domains", "email", "expiry",
-		"database-url", "encryption-key-file", "hostname", "tls-cert-file", "tls-key-file",
+		"database-url", "database-max-connections", "encryption-key-file", "hostname", "tls-cert-file", "tls-key-file",
 		"identity-ca-cert-file", "identity-ca-key-file", "identity-lifetime", "dns-propagation-delay",
 		"dns-over-https", "history-retention", "http-addr", "shutdown-delay", "trusted-proxies")
 }
@@ -90,6 +93,7 @@ var serveCmd = &cobra.Command{
 			Domains:           viper.GetStringSlice("server.domains"),
 			Email:             viper.GetString("server.email"),
 			DatabaseURL:       viper.GetString("server.database-url"),
+			DatabaseMaxConns:  viper.GetInt("server.database-max-connections"),
 			EncryptionKeyFile: viper.GetString("server.encryption-key-file"),
 			ExpiryCheckAt:     viper.GetDuration("server.expiry"),
 			HistoryRetention:  viper.GetDuration("server.history-retention"),

@@ -77,7 +77,7 @@ func listen(ctx context.Context, db *sql.DB, handle func(channel, payload string
 			return errors.New("the database driver is not pgx")
 		}
 		pg := stdlibConn.Conn()
-		for _, channel := range []string{ChannelRenewed, ChannelCheck, ChannelCheckDone} {
+		for _, channel := range []string{ChannelRenewed, ChannelCheck, ChannelCheckDone, ChannelUnlock} {
 			if _, execErr := pg.Exec(ctx, "LISTEN "+channel); execErr != nil {
 				return fmt.Errorf("%w: listen: %w", driver.ErrBadConn, execErr)
 			}
