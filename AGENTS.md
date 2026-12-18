@@ -109,6 +109,17 @@ go test -race ./pkg/store/
   AES-256-GCM.
 - **Migrations.** Add a file `pkg/store/migrations/NNN_name.sql` with the next number. Do not
   change a migration that is on `master`.
+  - A file runs in its own transaction with `lock_timeout = 3s`. A lock timeout is tried again.
+  - An old replica runs on the new schema during a rolling update. Add a column or a table
+    first and remove the old one in a later release. Add a constraint as `NOT VALID`, then
+    `VALIDATE CONSTRAINT`.
+  - A statement that cannot run in a transaction, for example `CREATE INDEX CONCURRENTLY`, goes
+    in its own file. The first line is `-- intercert:no-transaction`. The file has one statement
+    that is safe to repeat (`IF NOT EXISTS`).
+  - Use `BIGINT GENERATED ALWAYS AS IDENTITY` for a new key, `timestamptz` for a time, and
+    `text` with `CHECK` for an enumeration. Do not use a SQL keyword as a column name.
+  - Do not add an index on a column that a hot update changes (`last_seen`, `reported`). The
+    index stops HOT updates.
 - **No Kubernetes dependency.** Do not import `k8s.io/*` or `sigs.k8s.io/*`. Kubernetes
   support comes from general conventions only: configuration from the environment and
   files, `/healthz` and `/readyz`, a drain on SIGTERM, JSON logs and Prometheus metrics.
@@ -202,6 +213,9 @@ each DNS name.
     after the renewal, also for a failed renewal, because the CA counted the order and the
     renewal is too slow for a transaction.
 - Connections and metrics:
+  - `store.Open` sets `lock_timeout`, `statement_timeout`, `idle_in_transaction_session_timeout`
+    and `application_name` on each connection. A hot path must not write a row on each call.
+    `SeenMachine` writes at most each 10 seconds. `store.Prune` runs on one replica at a time.
   - `server.database-max-connections` limits the pool. No code may hold a connection while it waits
     for another one or for a lock. `PostgresStorage.Lock` waits without a connection. The `Listen`
     handler must give each `ChannelUnlock` message to `PostgresStorage.Unlocked`.

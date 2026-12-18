@@ -107,6 +107,14 @@ of them is for the notification listener. A burst of requests waits for a free c
 - The sum for all replicas must be less than `max_connections` of Postgres (default 100). A
   rolling update runs the old and the new replicas at the same time. Count `replicas + maxSurge`.
 - A replica that waits for the storage lock of a certificate does not hold a connection.
+- The pool keeps its idle connections for 5 minutes, so a burst does not open new connections.
+- Each connection has a lock timeout of 10 seconds and a limit of 60 seconds for a transaction that
+  is idle. A stuck transaction cannot hold a connection of the pool for a long time. In
+  `pg_stat_activity`, the connections have the `application_name` `intercert`.
+- Migrations run at the start of a replica, one file at a time. A migration waits 3 seconds for a
+  table lock and then tries again, up to 10 times. A long query on another replica cannot block
+  the tables for the new replica. During a rolling update, the old replicas run on the new schema.
+  A migration must work for the old version too (add before you remove).
 - Connect to Postgres directly, or through a pooler in session mode. The notification listener
   needs a session (`LISTEN`). In the transaction mode of PgBouncer, the notifications do not
   arrive. Then a lock waits up to 5 seconds, a renewal event comes only with the reconcile of

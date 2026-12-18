@@ -29,6 +29,8 @@ import (
 // until the client disconnects, so GracefulStop alone does not return.
 const (
 	shutdownTimeout = 20 * time.Second
+	// idleConnTimeout is the time after which the pool closes a connection that nobody uses.
+	idleConnTimeout = 5 * time.Minute
 	// minDatabaseConns is the least pool size: the notification listener holds one connection.
 	minDatabaseConns = 4
 )
@@ -46,7 +48,7 @@ func Run(ctx context.Context, cfg *config.ServerConfig, userAgent string, logger
 	defer func() { _ = db.Close() }()
 	// A cap makes a burst of requests wait for a connection. Without it, many replicas can use
 	// all the connections of Postgres. No code holds a connection while it waits for another.
-	db.SetMaxOpenConns(max(cfg.DatabaseMaxConns, minDatabaseConns))
+	configurePool(db, cfg.DatabaseMaxConns)
 	storage, err := store.NewPostgresStorage(db, encryptionKey, logger.With("component", "store"))
 	if err != nil {
 		return err
@@ -299,4 +301,14 @@ func serve(ctx context.Context, s *grpc.Server, ln net.Listener, timeout time.Du
 		return fmt.Errorf("serve: %w", err)
 	}
 	return nil
+}
+
+// configurePool sets the size of the connection pool. maxConns is the most connections.
+func configurePool(db *sql.DB, maxConns int) {
+	maxConns = max(maxConns, minDatabaseConns)
+	db.SetMaxOpenConns(maxConns)
+	// database/sql keeps only 2 idle connections by default. A burst would then open and close
+	// connections, and each new connection costs a TLS and a login round trip.
+	db.SetMaxIdleConns(maxConns)
+	db.SetConnMaxIdleTime(idleConnTimeout)
 }
