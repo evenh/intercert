@@ -127,18 +127,24 @@ groups:
         annotations:
           summary: The identity certificate of the client on {{ $labels.instance }} has less than 20% of its lifetime left.
       - alert: IntercertClientStale
-        # The client asks for all its names each hour.
-        expr: time() - max by (instance) (intercert_client_last_success_timestamp_seconds) > 2 * 86400
+        # The client asks for all its names at each reconcile (each hour by default). A machine
+        # that waits for approval has no identity yet, so the rule leaves it out.
+        expr: |
+          (time() - max by (instance) (intercert_client_last_success_timestamp_seconds) > 2 * 86400)
+            and on (instance) max by (instance) (intercert_client_identity_expiry_timestamp_seconds) > 0
         for: 1h
         labels: {severity: warning}
         annotations:
           summary: The client on {{ $labels.instance }} got no certificate for more than 2 days.
       - alert: IntercertClientStreamDown
-        expr: min by (instance) (intercert_client_renewal_stream_connected) == 0
+        # A machine that waits for approval has no identity and no stream, so the rule leaves it out.
+        expr: |
+          (min by (instance) (intercert_client_renewal_stream_connected) == 0)
+            and on (instance) max by (instance) (intercert_client_identity_expiry_timestamp_seconds) > 0
         for: 30m
         labels: {severity: warning}
         annotations:
-          summary: The client on {{ $labels.instance }} has no renewal stream. It still gets renewals each hour.
+          summary: The client on {{ $labels.instance }} has no renewal stream. It still gets renewals at each reconcile.
       - alert: IntercertClientHookFailing
         expr: sum by (instance, name) (increase(intercert_client_hook_runs_total{result!="ok"}[1h])) > 0
         labels: {severity: warning}

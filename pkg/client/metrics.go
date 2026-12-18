@@ -5,6 +5,7 @@ import (
 	"crypto/x509"
 	"errors"
 	"log/slog"
+	"math"
 	"net"
 	"net/http"
 	"time"
@@ -70,7 +71,7 @@ func identityGauges(id *machineIdentity) []prometheus.Collector {
 			if c := id.cert.Load(); c != nil && c.Leaf != nil {
 				return float64(t(c.Leaf).Unix())
 			}
-			return 0
+			return math.NaN() // No identity yet. An alert rule gives no result for NaN.
 		})
 	}
 	return []prometheus.Collector{

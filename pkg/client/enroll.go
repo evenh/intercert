@@ -32,26 +32,26 @@ const (
 
 // Enroll makes sure that the machine has a valid identity. If it has none, Enroll sends an
 // enrollment and waits until the server approves the machine. A second call does nothing.
-func Enroll(ctx context.Context, config *config.ClientConfig, userAgent string, logger *slog.Logger) error {
-	if config.Hostname == "" {
+func Enroll(ctx context.Context, cfg *config.ClientConfig, userAgent string, logger *slog.Logger) error {
+	if cfg.Hostname == "" {
 		return errors.New("the server hostname is empty")
 	}
-	if err := makeStorage(config.Storage); err != nil {
+	if err := makeStorage(cfg.Storage); err != nil {
 		return err
 	}
-	id, err := loadIdentity(config.IdentityDir())
+	id, err := loadIdentity(cfg.IdentityDir())
 	if err != nil {
 		return err
 	}
-	return ensureIdentity(ctx, config, id, userAgent, logger)
+	return ensureIdentity(ctx, cfg, id, userAgent, logger)
 }
 
-func ensureIdentity(ctx context.Context, config *config.ClientConfig, id *machineIdentity, userAgent string, logger *slog.Logger) error {
+func ensureIdentity(ctx context.Context, cfg *config.ClientConfig, id *machineIdentity, userAgent string, logger *slog.Logger) error {
 	if id.valid(time.Now()) {
 		logger.InfoContext(ctx, "the machine has a valid identity", id.attrs()...)
 		return nil
 	}
-	enrollmentKey, err := readEnrollmentKey(config.EnrollmentKeyFile)
+	enrollmentKey, err := readEnrollmentKey(cfg.EnrollmentKeyFile)
 	if err != nil {
 		return err
 	}
@@ -59,13 +59,13 @@ func ensureIdentity(ctx context.Context, config *config.ClientConfig, id *machin
 	if err != nil {
 		return fmt.Errorf("read the hostname: %w", err)
 	}
-	conn, err := dial(config, id, userAgent, logger)
+	conn, err := dial(cfg, id, userAgent, logger)
 	if err != nil {
 		return err
 	}
 	defer conn.Close()
 	return enroll(ctx, api.NewEnrollmentServiceClient(conn), id, enrollment{
-		hostname: hostname, key: enrollmentKey, dnsNames: config.Names(),
+		hostname: hostname, key: enrollmentKey, dnsNames: cfg.Names(),
 	}, logger)
 }
 

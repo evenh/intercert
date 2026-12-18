@@ -115,6 +115,14 @@ func TestHooks(t *testing.T) {
 	if len(runs()) != 6 {
 		t.Fatalf("hook runs = %v, want a second run for the new certificate", runs())
 	}
+	// A changed hook runs for the same certificate.
+	c.Certificates[0].Hooks = append(c.Certificates[0].Hooks, config.Hook{Command: []string{"sh", "-c", `echo second >> "$1"`, "hook", log}})
+	if err := newTestDelivery(t, c).deliver(t.Context(), "example.com", second); err != nil {
+		t.Fatal(err)
+	}
+	if all := runs(); len(all) != 10 || all[len(all)-1] != "second" {
+		t.Fatalf("hook runs = %v, want both hooks to run again after a change of the hooks", all)
+	}
 	if got := testutil.ToFloat64(d.metrics.hooks.WithLabelValues("example.com", "ok")); got != 2 {
 		t.Errorf("hook runs metric = %v, want 2", got)
 	}

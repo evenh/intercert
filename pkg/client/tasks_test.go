@@ -28,6 +28,7 @@ func TestWatchRenewalsReconnectsAfterEOF(t *testing.T) {
 			client,
 			jobs,
 			make(chan certReq, 4),
+			func() { reconcileCertificates(ctx, []string{"example.com"}, jobs) },
 			emptyDelivery().metrics.stream,
 			slog.New(slog.DiscardHandler),
 		)
@@ -133,5 +134,25 @@ func TestReconcileScheduleFollowsServer(t *testing.T) {
 		}
 		cancel()
 		<-done
+	})
+}
+
+// TestWatchRenewalsBacksOffWhenTheServerEndsTheStream makes sure that a server that accepts the
+// stream and then ends it at once does not get a reconnect each second.
+func TestWatchRenewalsBacksOffWhenTheServerEndsTheStream(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		client := &renewalTestClient{}
+		go watchRenewals(ctx, []string{"example.com"}, client, make(chan certReq, 100), make(chan certReq, 4), func() {},
+			emptyDelivery().metrics.stream, slog.New(slog.DiscardHandler))
+		time.Sleep(30 * time.Second)
+		synctest.Wait()
+		calls := client.calls.Load()
+		cancel()
+		synctest.Wait()
+		if calls > 8 {
+			t.Errorf("the client connected %d times in 30 seconds, want a growing delay", calls)
+		}
 	})
 }

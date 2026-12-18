@@ -39,19 +39,19 @@ const (
 )
 
 // Run connects to the server and keeps the certificates of config up to date until ctx is canceled.
-func Run(ctx context.Context, config *config.ClientConfig, userAgent string, logger *slog.Logger) error {
-	if err := validateConfig(config); err != nil {
+func Run(ctx context.Context, cfg *config.ClientConfig, userAgent string, logger *slog.Logger) error {
+	if err := validateConfig(cfg); err != nil {
 		return fmt.Errorf("invalid client configuration: %w", err)
 	}
 	reg := prometheus.NewRegistry()
-	d, err := newDelivery(config, newMetrics(reg), logger.With("subsystem", "delivery"))
+	d, err := newDelivery(cfg, newMetrics(reg), logger.With("subsystem", "delivery"))
 	if err != nil {
 		return fmt.Errorf("invalid client configuration: %w", err)
 	}
-	if err = makeStorage(config.Storage); err != nil {
+	if err = makeStorage(cfg.Storage); err != nil {
 		return err
 	}
-	id, err := loadIdentity(config.IdentityDir())
+	id, err := loadIdentity(cfg.IdentityDir())
 	if err != nil {
 		return err
 	}
@@ -60,23 +60,23 @@ func Run(ctx context.Context, config *config.ClientConfig, userAgent string, log
 	defer wg.Wait()
 	ctx, cancel := context.WithCancel(ctx) // Stops the metrics listener if Run returns early.
 	defer cancel()
-	if config.MetricsAddr != "" {
+	if cfg.MetricsAddr != "" {
 		var lc net.ListenConfig
-		ln, listenErr := lc.Listen(ctx, "tcp", config.MetricsAddr)
+		ln, listenErr := lc.Listen(ctx, "tcp", cfg.MetricsAddr)
 		if listenErr != nil {
-			return fmt.Errorf("listen on %s: %w", config.MetricsAddr, listenErr)
+			return fmt.Errorf("listen on %s: %w", cfg.MetricsAddr, listenErr)
 		}
 		wg.Go(func() { serveMetrics(ctx, ln, reg, logger.With("subsystem", "metrics")) })
 	}
-	if err = ensureIdentity(ctx, config, id, userAgent, logger); err != nil {
+	if err = ensureIdentity(ctx, cfg, id, userAgent, logger); err != nil {
 		if ctx.Err() != nil {
 			return nil
 		}
 		return err
 	}
-	addr := config.DialAddr()
+	addr := cfg.DialAddr()
 	logger.InfoContext(ctx, "connecting to the server", "address", addr, "machine_id", id.id)
-	conn, err := dial(config, id, userAgent, logger)
+	conn, err := dial(cfg, id, userAgent, logger)
 	if err != nil {
 		return err
 	}
@@ -99,7 +99,7 @@ func Run(ctx context.Context, config *config.ClientConfig, userAgent string, log
 			cancel() // The client cannot work without an identity. The service manager starts it again.
 		}
 	})
-	runClient(ctx, client, d, schedule, config.RetryPeriod, logger)
+	runClient(ctx, client, d, schedule, cfg.RetryPeriod, logger)
 	select {
 	case err = <-identityErr:
 		return err
@@ -111,7 +111,7 @@ func Run(ctx context.Context, config *config.ClientConfig, userAgent string, log
 // dial returns a connection to the server with mTLS and the identity of the machine. The client
 // trusts the CA certificates in ServerCAFile, or the system roots if ServerCAFile is empty. Each
 // TLS handshake logs the certificate of the server, so the log shows who controls the server.
-func dial(config *config.ClientConfig, id *machineIdentity, userAgent string, logger *slog.Logger) (*grpc.ClientConn, error) {
+func dial(ctx *config.ClientConfig, id *machineIdentity, userAgent string, logger *slog.Logger) (*grpc.ClientConn, error) {
 	tlsConfig := identity.TLSConfig()
 	tlsConfig.GetClientCertificate = id.clientCertificate
 	tlsConfig.VerifyConnection = func(cs tls.ConnectionState) error {
@@ -122,14 +122,14 @@ func dial(config *config.ClientConfig, id *machineIdentity, userAgent string, lo
 			"sha256", hex.EncodeToString(fingerprint[:]), "not_after", leaf.NotAfter)
 		return nil
 	}
-	if config.ServerCAFile != "" {
+	if ctx.ServerCAFile != "" {
 		var err error
-		if tlsConfig.RootCAs, err = identity.LoadRoots(config.ServerCAFile); err != nil {
+		if tlsConfig.RootCAs, err = identity.LoadRoots(ctx.ServerCAFile); err != nil {
 			return nil, err
 		}
 	}
-	addr := config.DialAddr()
-	conn, err := grpc.NewClient(config.DialTarget(),
+	addr := ctx.DialAddr()
+	conn, err := grpc.NewClient(ctx.DialTarget(),
 		grpc.WithConnectParams(grpc.ConnectParams{Backoff: backoff.DefaultConfig}),
 		grpc.WithKeepaliveParams(keepalive.ClientParameters{
 			Time:    identity.KeepaliveInterval,
@@ -172,7 +172,7 @@ func runClient(ctx context.Context, client api.CertificateIssuerServiceClient, d
 		runCertWorker(ctx, checks, client, d, r, logger.With("subsystem", "queue.check"))
 	})
 	workers.Go(func() {
-		watchRenewals(ctx, domains, client, jobs, checks, d.metrics.stream, logger.With("subsystem", "tasks.renewal"))
+		watchRenewals(ctx, domains, client, jobs, checks, schedule.sync, d.metrics.stream, logger.With("subsystem", "tasks.renewal"))
 	})
 	// The first reconcile starts at once, so that a slow stream does not delay it. The stream
 	// also reconciles after the server has the subscription, so that no renewal falls between.
@@ -189,6 +189,8 @@ func runClient(ctx context.Context, client api.CertificateIssuerServiceClient, d
 			case <-schedule.kicks:
 				logger.InfoContext(ctx, "reconcile now")
 				r.resetAll()
+				reconcileCertificates(ctx, domains, jobs)
+			case <-schedule.syncs:
 				reconcileCertificates(ctx, domains, jobs)
 			}
 		}

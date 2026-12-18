@@ -4,8 +4,10 @@ import (
 	"cmp"
 	"context"
 	"crypto"
+	"crypto/sha256"
 	"crypto/tls"
 	"crypto/x509"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -16,6 +18,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
@@ -46,8 +49,8 @@ type certificate struct {
 	hooks   []config.Hook
 	check   string // The host:port address of the check. Empty if none.
 
-	mu        sync.Mutex           // Two workers can get the same name at the same time.
-	delivered *api.CertificateInfo // The certificate that the outputs have. Nil before the first delivery.
+	mu        sync.Mutex                          // Two workers can get the same name at the same time.
+	delivered atomic.Pointer[api.CertificateInfo] // The certificate that the outputs have. Nil before the first delivery.
 }
 
 // delivery writes each certificate to its outputs and runs its hooks.
@@ -164,7 +167,7 @@ func (d *delivery) deliver(ctx context.Context, name string, response *api.Issue
 	if err = errors.Join(errs...); err != nil {
 		return fmt.Errorf("write the certificate for %s: %w", cert.name, err)
 	}
-	cert.delivered = tlscheck.Info(b.Leaf())
+	cert.delivered.Store(tlscheck.Info(b.Leaf()))
 	d.metrics.expiry.WithLabelValues(cert.name).Set(float64(b.Leaf().NotAfter.Unix()))
 	d.metrics.start.WithLabelValues(cert.name).Set(float64(b.Leaf().NotBefore.Unix()))
 	if err = d.runHooks(ctx, cert, serial, env); err != nil {
@@ -183,9 +186,7 @@ func (d *delivery) status(ctx context.Context, name string) *api.CertificateStat
 		st.CheckError = "the client has no configuration for " + name
 		return st
 	}
-	cert.mu.Lock()
-	st.Delivered = cert.delivered
-	cert.mu.Unlock()
+	st.Delivered = cert.delivered.Load()
 	if cert.check == "" {
 		return st
 	}
@@ -198,14 +199,16 @@ func (d *delivery) status(ctx context.Context, name string) *api.CertificateStat
 	return st
 }
 
-// settledStatus returns the status of name after a delivery. If the check address does not show
-// the delivered certificate yet, it checks again after each wait of d.settle, and it returns the
-// last result. Thus a web server that loads the certificate slowly does not show as outdated.
+// settledStatus returns the status of name after a delivery. If the check address shows another
+// certificate than the delivered certificate, it checks again after each wait of d.settle, and
+// it returns the last result. Thus a web server that loads the certificate slowly does not show
+// as outdated. A failed check does not wait, because a closed port does not become a
+// certificate in a few seconds. The next reconcile checks again.
 func (d *delivery) settledStatus(ctx context.Context, name string) *api.CertificateStatus {
 	st := d.status(ctx, name)
 	for _, wait := range d.settle {
-		if st.GetCheckAddress() == "" || st.GetDelivered() == nil ||
-			st.GetCheckError() == "" && st.GetServed().GetSha256() == st.GetDelivered().GetSha256() {
+		if st.GetCheckAddress() == "" || st.GetDelivered() == nil || st.GetCheckError() != "" ||
+			st.GetServed().GetSha256() == st.GetDelivered().GetSha256() {
 			break
 		}
 		if !waitForRetry(ctx, wait) {
@@ -227,7 +230,9 @@ func (d *delivery) runHooks(ctx context.Context, cert *certificate, serial strin
 		return err
 	}
 	marker := filepath.Join(d.hookDir, file)
-	if done, readErr := os.ReadFile(marker); readErr == nil && string(done) == serial {
+	// The marker has the serial and the hooks. A new or changed hook runs for the same serial.
+	want := serial + " " + hooksID(cert.hooks)
+	if done, readErr := os.ReadFile(marker); readErr == nil && string(done) == want {
 		return nil
 	}
 	for i, h := range cert.hooks {
@@ -253,10 +258,19 @@ func (d *delivery) runHooks(ctx context.Context, cert *certificate, serial strin
 	if err = os.MkdirAll(d.hookDir, 0o700); err != nil {
 		return fmt.Errorf("create the hook directory: %w", err)
 	}
-	if err = os.WriteFile(marker, []byte(serial), 0o600); err != nil {
+	if err = os.WriteFile(marker, []byte(want), 0o600); err != nil {
 		return fmt.Errorf("record the hooks of %s: %w", cert.name, err)
 	}
 	return nil
+}
+
+// hooksID returns a short ID of the commands and the time limits of the hooks.
+func hooksID(hooks []config.Hook) string {
+	h := sha256.New()
+	for _, hook := range hooks {
+		_, _ = fmt.Fprintf(h, "%q %s\n", hook.Command, hook.Timeout)
+	}
+	return hex.EncodeToString(h.Sum(nil)[:8])
 }
 
 // bundle returns the certificate in response if it is valid now and for name.

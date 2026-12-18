@@ -41,6 +41,14 @@ type retryState struct {
 	first     time.Time     // The first failure of the retry period.
 	delay     time.Duration // The delay before the next retry.
 	scheduled bool
+	timer     *time.Timer // The scheduled retry. Nil if none.
+}
+
+// stop cancels the scheduled retry.
+func (s *retryState) stop() {
+	if s.timer != nil {
+		s.timer.Stop()
+	}
 }
 
 func newRetries(period time.Duration, jobs chan<- certReq) *retries {
@@ -73,6 +81,9 @@ func (r *retries) skip(job certReq) bool {
 func (r *retries) resetAll() {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	for _, s := range r.names {
+		s.stop()
+	}
 	clear(r.names)
 }
 
@@ -80,6 +91,9 @@ func (r *retries) resetAll() {
 func (r *retries) reset(name string) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	if s := r.names[name]; s != nil {
+		s.stop()
+	}
 	delete(r.names, name)
 }
 
@@ -101,7 +115,8 @@ func (r *retries) schedule(ctx context.Context, job certReq) (time.Time, bool) {
 	s.delay = min(delay<<1, maxRetryDelay)
 	s.scheduled = true
 	retry := certReq{DNSName: job.DNSName, Renewal: job.Renewal, retry: true}
-	time.AfterFunc(delay, func() {
+	s.stop() // A renewal event can fail while an older retry waits. Keep only the new retry.
+	s.timer = time.AfterFunc(delay, func() {
 		select {
 		case r.jobs <- retry:
 		case <-ctx.Done():

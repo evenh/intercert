@@ -20,6 +20,10 @@ const (
 	// the same time after a restart of the server.
 	renewalReconnectFirst   = time.Second
 	renewalReconnectLongest = 30 * time.Second
+	// renewalStableAfter is the time that a stream must stay open before the next reconnect is
+	// fast again. A server that accepts a stream and then ends it must not get a reconnect each
+	// second from all machines.
+	renewalStableAfter = time.Minute
 )
 
 // jitter returns a random duration from d/2 to d.
@@ -46,11 +50,22 @@ type reconcileSchedule struct {
 	interval time.Duration
 	changed  chan struct{} // Has one value when the interval changed.
 	kicks    chan struct{} // Has one value when an operator asked for a reconcile now.
+	syncs    chan struct{} // Has one value when a new renewal stream asks for a reconcile.
 }
 
 func newReconcileSchedule() *reconcileSchedule {
 	return &reconcileSchedule{
 		interval: defaultReconcileInterval, changed: make(chan struct{}, 1), kicks: make(chan struct{}, 1),
+		syncs: make(chan struct{}, 1),
+	}
+}
+
+// sync asks for a reconcile after a new renewal stream. Many calls before the reconcile start
+// make one, so a slow queue cannot build up goroutines.
+func (r *reconcileSchedule) sync() {
+	select {
+	case r.syncs <- struct{}{}:
+	default:
 	}
 }
 
@@ -111,19 +126,21 @@ func watchRenewals(
 	domains []string,
 	client api.CertificateIssuerServiceClient,
 	jobs, checks chan<- certReq,
+	reconcile func(),
 	connected prometheus.Gauge,
 	log *slog.Logger,
 ) {
 	delay := renewalReconnectFirst
 	for ctx.Err() == nil {
-		subscribed, err := receiveRenewals(ctx, domains, client, jobs, checks, connected, log)
+		start := time.Now()
+		subscribed, err := receiveRenewals(ctx, domains, client, jobs, checks, reconcile, connected, log)
 		if ctx.Err() != nil {
 			return
 		}
 		if err != nil && !errors.Is(err, io.EOF) {
 			log.WarnContext(ctx, "the renewal stream stopped with an error", "error", err)
 		}
-		if subscribed {
+		if subscribed && time.Since(start) >= renewalStableAfter {
 			delay = renewalReconnectFirst // The stream worked, so the next try is fast.
 		}
 		if !waitForRetry(ctx, jitter(delay)) {
@@ -141,10 +158,10 @@ func receiveRenewals(
 	domains []string,
 	client api.CertificateIssuerServiceClient,
 	jobs, checks chan<- certReq,
+	reconcile func(),
 	connected prometheus.Gauge,
 	log *slog.Logger,
 ) (bool, error) {
-	parent := ctx // The reconcile of a new connection must not stop when this stream ends.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stream, err := client.OnCertificateRenewal(ctx, &api.OnCertificateRenewalRequest{DnsNames: domains})
@@ -157,7 +174,7 @@ func receiveRenewals(
 	if _, err = stream.Header(); err != nil {
 		return false, err
 	}
-	go reconcileCertificates(parent, domains, jobs)
+	reconcile()
 	log.InfoContext(ctx, "waiting for renewal events")
 	connected.Set(1)
 	defer connected.Set(0)

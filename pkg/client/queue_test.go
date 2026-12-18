@@ -201,3 +201,28 @@ func (f *failingIssuer) IssueCert(ctx context.Context, req *api.IssueCertRequest
 	}
 	return nil, errors.New("issuer unavailable")
 }
+
+// TestScheduleKeepsOneRetryForEachName makes sure that a new retry replaces the older timer of the
+// same name, so that the server does not get the same request twice.
+func TestScheduleKeepsOneRetryForEachName(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		jobs := make(chan certReq, 4)
+		r := newRetries(time.Hour, jobs)
+		job := certReq{DNSName: "example.com", Renewal: true}
+		r.schedule(t.Context(), job)
+		r.schedule(t.Context(), job)
+		time.Sleep(maxRetryDelay + time.Second)
+		synctest.Wait()
+		if len(jobs) != 1 {
+			t.Fatalf("%d retries are queued, want 1", len(jobs))
+		}
+		r.schedule(t.Context(), job)
+		r.reset("example.com")
+		time.Sleep(maxRetryDelay + time.Second)
+		synctest.Wait()
+		if len(jobs) != 1 {
+			t.Fatalf("%d retries are queued after a reset, want the 1 from before", len(jobs))
+		}
+	})
+}
