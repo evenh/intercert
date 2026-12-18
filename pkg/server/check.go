@@ -3,16 +3,13 @@ package server
 import (
 	"context"
 	"crypto/x509"
-	"encoding/pem"
 	"errors"
-	"fmt"
 	"io/fs"
 	"net"
 	"strconv"
 	"strings"
 	"time"
 
-	"github.com/caddyserver/certmagic"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -33,15 +30,7 @@ const (
 // name must be exact: the wildcard of a parent name does not match. If storage has no
 // certificate, the error is [fs.ErrNotExist].
 func (s *IssuerService) storedCertificate(ctx context.Context, dnsName string) (*x509.Certificate, error) {
-	data, err := s.magic.Storage.Load(ctx, certmagic.StorageKeys.SiteCert(s.magic.Issuers[0].IssuerKey(), dnsName))
-	if err != nil {
-		return nil, fmt.Errorf("load the certificate of %s: %w", dnsName, err)
-	}
-	block, _ := pem.Decode(data)
-	if block == nil {
-		return nil, fmt.Errorf("the certificate of %s is not PEM", dnsName)
-	}
-	return x509.ParseCertificate(block.Bytes)
+	return storedLeaf(ctx, s.magic, dnsName)
 }
 
 // CheckCertificate compares the certificate that a host shows with the certificate that

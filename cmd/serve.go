@@ -25,6 +25,10 @@ const (
 	// defaultIdentityLifetime is the default lifetime of an identity certificate.
 	defaultIdentityLifetime = 30 * 24 * time.Hour
 	defaultShutdownDelay    = 5 * time.Second
+	// defaultResolverPropagationDelay is the wait before the propagation check when the server
+	// uses a DNS over HTTPS resolver and the configuration has no delay. DNS providers publish a
+	// new record in about a minute: Route 53 says "usually within 60 seconds".
+	defaultResolverPropagationDelay = 60 * time.Second
 	// defaultHistoryRetention is 90 days. minHistoryRetention is the window of the ACME limits
 	// that the Insights page counts.
 	defaultHistoryRetention = 90 * 24 * time.Hour
@@ -136,6 +140,13 @@ var serveCmd = &cobra.Command{
 				return dohErr
 			}
 			c.DNSResolver = proxy.Addr
+			if c.DNSPropagationDelay == 0 {
+				// The resolver caches a "not found" answer for the SOA minimum time of the zone, so a
+				// check before the DNS provider has the record can fail for a long time.
+				c.DNSPropagationDelay = defaultResolverPropagationDelay
+				logger.Info("the server waits before it checks the DNS-01 record, because it uses a DNS over HTTPS resolver",
+					"dns_propagation_delay", c.DNSPropagationDelay.String())
+			}
 		}
 		return server.Run(ctx, &c, UserAgent(), logger)
 	},

@@ -99,6 +99,13 @@ func (s *AdminService) GetInsights(ctx context.Context, _ *api.GetInsightsReques
 	for _, p := range pauses {
 		res.Pauses = append(res.Pauses, &api.AcmePause{DnsName: p.DNSName, Until: p.Until.Unix(), Failures: int32(p.Failures), Reason: p.Reason}) //nolint:gosec // A small count.
 	}
+	orders, err := store.ListOrders(ctx, s.db)
+	if err != nil {
+		return nil, s.unavailable(ctx, err)
+	}
+	for _, o := range orders {
+		res.Orders = append(res.Orders, &api.AcmeOrder{DnsName: o.DNSName, Renewal: o.Renewal, Started: o.Started.Unix()})
+	}
 	for _, e := range events {
 		if !e.Success && len(res.GetFailures()) < insightsListLength {
 			res.Failures = append(res.Failures, &api.AcmeFailure{
@@ -231,7 +238,7 @@ func acmeProblem(err error) (string, time.Time) {
 // The error has ErrNoRetry, so that CertMagic does not try again at once. The next check of
 // the expiry tries again.
 func pauseBeforeOrder(ctx context.Context, db *sql.DB, logger *slog.Logger, event string, data map[string]any) error {
-	if db == nil || event != "cert_obtaining" {
+	if db == nil || event != eventObtaining {
 		return nil
 	}
 	name, _ := data["identifier"].(string)

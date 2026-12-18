@@ -58,7 +58,8 @@ func (s *renewalSubscriptions) subscribe(machineID string, names []string) (<-ch
 	for _, name := range names {
 		wanted[renewalName(name)] = struct{}{}
 	}
-	events := make(chan *api.OnCertificateRenewalResponse, len(wanted)+1)
+	// The queue holds two events for each name, so a reconcile and a renewal do not fill it.
+	events := make(chan *api.OnCertificateRenewalResponse, 2*len(wanted)+2) //nolint:mnd // Two events for each name.
 	s.mu.Lock()
 	if s.subscribers == nil {
 		s.subscribers = make(map[chan *api.OnCertificateRenewalResponse]subscriber)
@@ -116,11 +117,34 @@ func (s *renewalSubscriptions) deliver(dnsName string) {
 	defer s.mu.Unlock()
 	for events, sub := range s.subscribers {
 		if _, ok := sub.names[name]; ok {
-			select {
-			case events <- &api.OnCertificateRenewalResponse{DnsName: name}:
-			default:
-				// ponytail: drop the event for a slow client. The hourly reconcile of the client gets the certificate.
-			}
+			s.send(events, &api.OnCertificateRenewalResponse{DnsName: name})
+		}
+	}
+}
+
+// send gives event to a stream. The caller holds s.mu. If the queue of the stream is full, send
+// closes it and removes the stream. The handler then ends the call, the client connects again,
+// and its reconcile gets what the stream lost.
+func (s *renewalSubscriptions) send(events chan *api.OnCertificateRenewalResponse, event *api.OnCertificateRenewalResponse) {
+	select {
+	case events <- event:
+	default:
+		close(events)
+		delete(s.subscribers, events)
+	}
+}
+
+// deliverReconcile tells the streams of the machine to ask for all of their certificates again. An
+// empty machineID means all machines. The client gets a renewal event for each of its names.
+func (s *renewalSubscriptions) deliverReconcile(machineID string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for events, sub := range s.subscribers {
+		if machineID != "" && sub.machineID != machineID {
+			continue
+		}
+		for name := range sub.names {
+			s.send(events, &api.OnCertificateRenewalResponse{DnsName: name})
 		}
 	}
 }
@@ -165,10 +189,7 @@ func (s *renewalSubscriptions) deliverCheck(machineID, dnsName, checkID string) 
 	defer s.mu.Unlock()
 	for events, sub := range s.subscribers {
 		if sub.machineID == machineID {
-			select {
-			case events <- &api.OnCertificateRenewalResponse{DnsName: dnsName, CheckId: checkID}:
-			default: // The request times out, and the administrator can try again.
-			}
+			s.send(events, &api.OnCertificateRenewalResponse{DnsName: dnsName, CheckId: checkID})
 		}
 	}
 }

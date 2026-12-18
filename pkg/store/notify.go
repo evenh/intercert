@@ -21,6 +21,9 @@ const (
 	ChannelCheck = "intercert_check"
 	// ChannelCheckDone is for answers to check requests. The payload is the check ID.
 	ChannelCheckDone = "intercert_check_done"
+	// ChannelReconcile is for a request that a machine asks for its certificates again. The
+	// payload is JSON with the machine ID. An empty machine ID means all machines.
+	ChannelReconcile = "intercert_reconcile"
 )
 
 const (
@@ -93,7 +96,7 @@ func listen(ctx context.Context, db *sql.DB, since *time.Time, handle func(chann
 			return errors.New("the database driver is not pgx")
 		}
 		pg := stdlibConn.Conn()
-		for _, channel := range []string{ChannelRenewed, ChannelCheck, ChannelCheckDone, ChannelUnlock} {
+		for _, channel := range []string{ChannelRenewed, ChannelCheck, ChannelCheckDone, ChannelReconcile, ChannelUnlock} {
 			if _, execErr := pg.Exec(ctx, "LISTEN "+channel); execErr != nil {
 				return fmt.Errorf("%w: listen: %w", driver.ErrBadConn, execErr)
 			}

@@ -27,11 +27,17 @@ intercert gets certificates for machines that the ACME CA cannot reach.
    replicas. The clients then get the new certificate.
 7. Each hour, the client asks for all its names again. It writes an output only if the
    output does not have the certificate. Thus it also gets a certificate that it missed, for example an early
-   renewal that the CA asked for (ARI).
+   renewal that the CA asked for (ARI). The client also asks again after each new renewal
+   stream, and when an operator sends `SIGHUP` to the client (not on Windows).
 8. If a request fails, the client tries again with a delay that doubles from 1 second to 1
    hour. The log tells the time of the next attempt (`next_attempt`). After `--retry-period`
    (default 14 days), the retries stop and only the reconcile of step 7 continues. A
-   decision of the policy gets no retry.
+   decision of the policy gets no retry. An event from the server does not wait for a scheduled
+   retry. It runs at once. When an administrator allows a name, or changes the policy, the server
+   sends an event to the machines, so they do not wait for the reconcile.
+9. If a renewal stream has a full queue, the server closes it. The client connects again after
+   1 second at the first try, with a longer wait after each failure, up to 30 seconds. After each
+   connection, it asks for each certificate.
 
 ## Server configuration
 
@@ -66,7 +72,13 @@ If a firewall policy allows DNS over HTTPS only, set `--dns-over-https` to a res
 example `https://1.1.1.1/dns-query`. Then the DNS queries of CertMagic go to this resolver: the
 address of the ACME CA, the DNS-01 zone lookup and the propagation check. Postgres, the OIDC
 issuer and the API of the DNS provider use the system resolver. If the URL has a host name, the
-server finds its address with the system resolver.
+server finds its address with the system resolver. A resolver caches a "not found" answer for the
+SOA minimum time of the zone, and the server checks only this resolver. If the first check comes
+before the DNS provider has the record, a new order can fail for a long time. Thus the server
+waits 60 seconds before the check if `--dns-over-https` is set and `--dns-propagation-delay` is
+`0`. Route 53 says that a change usually reaches all name servers within 60 seconds. DigitalOcean
+and Google Cloud DNS give no figure, and 60 seconds is also the usual value of other ACME clients.
+If a new name still fails, set a longer `--dns-propagation-delay`.
 
 The server asks the ACME CA for the smallest chain: the leaf and the intermediate, without
 cross-signed roots. The clients of the machines must trust the root of the intermediate.
@@ -174,8 +186,8 @@ The events contain no keys, CSRs or certificates.
 
 ### History
 
-The database keeps the audit of the administrators, the ACME events and the orders of the
-machines for 90 days. Set `server.history-retention` to change this. The least value is 7 days,
+The database keeps the audit of the administrators, the ACME events, the orders of the
+machines and the data about the certificates that the server got for 90 days. Set `server.history-retention` to change this. The least value is 7 days,
 because the Insights page counts the orders of 7 days. Each replica removes the older rows at
 start and then each hour.
 
@@ -292,6 +304,21 @@ reconcile tries again. The client also runs the hooks again after a restart, unt
 once for the certificate. If an output fails, the hooks do not run. Hooks come only from the local
 configuration file, never from the server. [docs/hooks/bind-iis.ps1](docs/hooks/bind-iis.ps1)
 binds the certificate to an IIS site.
+
+### Certificate checks
+
+intercert has three ways to make sure that a machine uses the current certificate:
+
+| Check | Who connects | When | Where you see it |
+|---|---|---|---|
+| Delivery report | The client connects to its own `check` address. | After each delivery, and at each reconcile. | The state of the certificate on the page of the machine. |
+| **Check now** | The same client check, started by an administrator. | At once, through the renewal stream. | The page of the machine. |
+| Server check | The server connects to the host. | When an administrator asks. | The Check page and `intercert admin check`. |
+
+Use the delivery report for each day. It needs a `check` address in the configuration of the client.
+Use **Check now** to make sure of a fix. Use the server check only if the server can reach the host.
+Each check compares the certificate with the certificate that the server has now. See "Certificate
+status" for the states and "Certificate check" for the server check.
 
 ### Certificate status
 
@@ -459,10 +486,12 @@ intercert admin deny <machine ID> other.example.com       # deny only the name
 intercert admin deny <machine ID>                         # deny the machine
 intercert admin revoke <machine ID>                       # revoke the machine
 intercert admin delete <machine ID>                       # delete a machine, it loses access
+intercert admin certificates [--superseded]               # the certificates and the machines that have them
 intercert admin audit                                     # the newest decisions
 intercert admin check web.example.com [port]              # the server checks the host
 intercert admin check web.example.com --machine <ID>      # the machine checks its check address
-intercert admin renew web.example.com                     # renew the certificate now
+intercert admin renew web.example.com                     # renew the certificate now (escape hatch, one order for the CA)
+intercert admin reconcile <machine ID>                    # make a machine ask for its certificates now, no ACME order
 intercert admin resume web.example.com                    # end the wait after a failed order
 intercert admin keys                                      # the enrollment keys
 intercert admin key-create <name> [--expires 2027-06-30]  # make a key, shown once
@@ -485,8 +514,9 @@ To remove a machine, delete it in the web UI or with `intercert admin delete`. A
 removes the names of the machine and the status of its certificates. A deleted machine, also one
 that is online, loses access at once, as after a revoke: each call fails, and its renewal stream
 ends. The machine keeps its identity certificate, so it cannot get access again before an
-administrator removes the identity on the machine and the machine enrolls again. The server keeps a
-revoked machine, so that the machine cannot enroll again with the same key.
+administrator removes the identity on the machine and the machine enrolls again. A revoked machine
+stays until an administrator deletes it. Its record stops the machine from enrolling again with the
+same key. After the delete, nothing stops it, and a policy rule can approve it.
 
 A revoke or a deny of a machine applies on all replicas in not more than 30 seconds. A change of a
 rule, a key or a name applies at the next request. Each decision goes to the
@@ -515,7 +545,7 @@ A user with a role from `server.oidc.admin-roles` has the `admin` role, and a us
 
 | Role | Calls |
 |---|---|
-| `viewer` | `ListMachines`, `GetMachine`, `ListAudit`, `GetPolicy`, `ListEnrollmentKeys`, `GetInsights`, `CheckCertificate`, `GetSettings` |
+| `viewer` | `ListMachines`, `GetMachine`, `ListAudit`, `GetPolicy`, `ListEnrollmentKeys`, `GetInsights`, `ListCertificates`, `CheckCertificate`, `GetSettings` |
 | `admin` | All calls of `viewer`, and `ApproveMachine`, `DenyMachine`, `RevokeMachine`, `DeleteMachine`, `DecideNames`, `RenewCertificate`, `CreateEnrollmentKey`, `DeleteEnrollmentKey`, `CreatePolicyRule`, `UpdatePolicyRule`, `DeletePolicyRule`, `MovePolicyRule`, `SetPolicyDefaults`, `ClearAcmePause`, `UpdateSettings` |
 | any token | `WhoAmI` |
 
@@ -529,6 +559,7 @@ the DNS names and a detail. The server removes entries after `server.history-ret
 |---|---|
 | `approve_machine`, `deny_machine`, `revoke_machine` | An administrator decided a machine. |
 | `delete_machine` | An administrator deleted a machine. The detail has its hostname. |
+| `reconcile_machine` | An administrator made a machine ask for all of its certificates again. |
 | `allow_names`, `deny_names` | An administrator decided DNS names of a machine. |
 | `create_enrollment_key`, `delete_enrollment_key` | A key. The detail has the name of the key, never the key. |
 | `create_policy_rule`, `update_policy_rule`, `delete_policy_rule`, `move_policy_rule` | A rule. The detail tells the rule. |
@@ -546,7 +577,14 @@ are in the UI:
   The state of a machine that an administrator approved is `ready` in the UI and in the CLI. The
   API calls it `approved`.
 - **Policy** and **Keys**: the rules, the two defaults and the enrollment keys.
-- **Insights**: the certificates, the rate limits and the names that wait.
+- **Certificates**: the certificate of each name, with the machines that have it and the state on
+  each machine (current, outdated or not reported). It also shows an order that runs now, a
+  name that waits, and the error of the last order of the last 7 days if that order failed. The checkbox "Show superseded certificates" adds the older certificates. The
+  server keeps no older certificate and no private key. CertMagic replaces the certificate of a
+  name at each renewal. The server keeps the data about each certificate (serial, validity, time
+  of receipt, which machines still have it) in the history for `server.history-retention`
+  (90 days by default).
+- **Insights**: the certificates, the orders in progress, the rate limits and the names that wait.
 - **Settings**: the settings that all machines get from the server.
 - **Audit** and **Check**: the actions of the administrators, and the certificate check.
 
@@ -578,6 +616,9 @@ The Insights page of the web UI shows the state of the certificates and of the A
 - The certificates that expire first, and the failed orders of the last 7 days.
 - The use of the rate limits of Let's Encrypt: new orders for the account, certificates for a
   registered domain, certificates for the same name, and failed orders for a name.
+- The orders that run now. The server also logs the start and the end of each order
+  (`started an ACME order`, `the ACME order finished and the server has the certificate`, `the ACME order failed`).
+  An order for a new name can need minutes, because the server waits for the DNS-01 record.
 - The names that wait after a failed order (see "Failed orders").
 
 The CA does not tell how much of a limit is left. The server counts its own orders in the
@@ -626,7 +667,7 @@ old certificate wrong, for example a lost key. The admin role is necessary.
 ### Certificate check
 
 The Check page and `intercert admin check` make sure that a host shows the certificate that
-intercert has now. The server connects to the host with TLS (port 443 by default). Then it
+intercert has now. This is the server check. See "Certificate checks" for the other two checks. The server connects to the host with TLS (port 443 by default). Then it
 compares the leaf certificate of the host with the certificate in storage. The result shows the
 serial, the SHA-256 fingerprint and the validity of both certificates.
 

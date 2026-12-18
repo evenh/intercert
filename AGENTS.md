@@ -215,6 +215,17 @@ each DNS name.
   down. Do not use a notification as the only way to tell a replica or a client about a change.
   `Listen` pings its connection and calls `gap` after a new connection, so that the replica sends
   again what changed. The client asks for each certificate after each new renewal stream.
+- The server logs the start and the end of each ACME order (`trackOrder`) and keeps the orders that run
+  now in `acme_orders`. Certificates are in `certificate_history` as data only, never the certificate
+  or the key. Add each new history table to `store.Prune`.
+- Operations must reach the client at once, and a manual retry must be possible.
+  - An event from the server runs at once and does not wait for a scheduled retry.
+  - Do not drop an event without a sign. If a stream cannot take an event, end the stream
+    (`renewalSubscriptions.send`). The client then connects again and reconciles.
+  - A change that can allow a name must call `reconcileNow` (`DecideNames`, the policy methods).
+  - `ReconcileMachine` and `SIGHUP` on the client (`systemctl reload`) are the manual reconcile.
+    `RenewCertificate` is only the escape hatch for an ACME renewal on the server. Do not use
+    it to resend a certificate.
 - A claim in the database that a replica holds for a long time must have a lease that the
   holder extends (`renew_claims`, `certmagic_locks`). A claim without a lease stays after a crash.
 - Concurrency tests: `pkg/server/chaos_test.go` runs three replicas on one database with a fake CA.

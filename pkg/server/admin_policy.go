@@ -162,6 +162,7 @@ func (s *AdminService) CreatePolicyRule(ctx context.Context, req *api.CreatePoli
 	if err != nil {
 		return nil, s.unavailable(ctx, err)
 	}
+	s.reconcileNow(ctx, "") // A name can be allowed now. The machines ask again.
 	return &api.CreatePolicyRuleResponse{Rule: toAPIRule(rule)}, nil
 }
 
@@ -190,6 +191,7 @@ func (s *AdminService) UpdatePolicyRule(ctx context.Context, req *api.UpdatePoli
 	if err != nil {
 		return nil, s.unavailable(ctx, err)
 	}
+	s.reconcileNow(ctx, "") // A name can be allowed now. The machines ask again.
 	return &api.UpdatePolicyRuleResponse{Rule: toAPIRule(rule)}, nil
 }
 
@@ -211,6 +213,7 @@ func (s *AdminService) DeletePolicyRule(ctx context.Context, req *api.DeletePoli
 	if err != nil {
 		return nil, s.unavailable(ctx, err)
 	}
+	s.reconcileNow(ctx, "") // A name can be allowed now. The machines ask again.
 	return &api.DeletePolicyRuleResponse{}, nil
 }
 
@@ -236,6 +239,7 @@ func (s *AdminService) MovePolicyRule(ctx context.Context, req *api.MovePolicyRu
 	if err != nil {
 		return nil, s.unavailable(ctx, err)
 	}
+	s.reconcileNow(ctx, "") // A name can be allowed now. The machines ask again.
 	return &api.MovePolicyRuleResponse{}, nil
 }
 
@@ -265,6 +269,7 @@ func (s *AdminService) SetPolicyDefaults(ctx context.Context, req *api.SetPolicy
 	if err != nil {
 		return nil, s.unavailable(ctx, err)
 	}
+	s.reconcileNow(ctx, "") // A name can be allowed now. The machines ask again.
 	return &api.SetPolicyDefaultsResponse{}, nil
 }
 

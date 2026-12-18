@@ -229,7 +229,7 @@ func TestMarkSuperseded(t *testing.T) {
 	}
 }
 
-// TestDeleteMachine makes sure that only an admin deletes, that a revoked machine stays, that an
+// TestDeleteMachine makes sure that only an admin deletes, that a revoked machine goes too, that an
 // online machine goes, that the audit has the delete, and that the names go with the machine.
 func TestDeleteMachine(t *testing.T) {
 	t.Parallel()
@@ -260,7 +260,7 @@ func TestDeleteMachine(t *testing.T) {
 	}{
 		{"viewer", viewer, "idle", codes.PermissionDenied},
 		{"unknown", admin, "none", codes.NotFound},
-		{"revoked", admin, "revoked", codes.FailedPrecondition},
+		{"revoked", admin, "revoked", codes.OK},
 		{"online", admin, "online", codes.OK},
 		{"idle", admin, "idle", codes.OK},
 		{"idle again", admin, "idle", codes.NotFound},
@@ -270,15 +270,68 @@ func TestDeleteMachine(t *testing.T) {
 		}
 	}
 	machines, err := store.ListMachines(ctx, db)
-	if err != nil || len(machines) != 1 || machines[0].ID != "revoked" {
-		t.Fatalf("ListMachines = %v, %v, want only the revoked machine", machines, err)
+	if err != nil || len(machines) != 0 {
+		t.Fatalf("ListMachines = %v, %v, want no machines", machines, err)
 	}
 	if names, listErr := store.ListNames(ctx, db); listErr != nil || len(names) != 0 {
 		t.Errorf("ListNames = %v, %v, want no names", names, listErr)
 	}
 	actions, err := store.ListAdminActions(ctx, db, 10)
-	if err != nil || len(actions) != 2 || actions[0].Action != "delete_machine" || actions[0].MachineID != "idle" ||
-		actions[0].Detail != "hostname idle" || actions[1].MachineID != "online" {
-		t.Errorf("audit = %v, %v, want delete_machine of idle and of online", actions, err)
+	if err != nil || len(actions) != 3 || actions[0].Action != "delete_machine" || actions[0].MachineID != "idle" ||
+		actions[0].Detail != "hostname idle" || actions[1].MachineID != "online" || actions[2].MachineID != "revoked" {
+		t.Errorf("audit = %v, %v, want delete_machine of idle, online and revoked", actions, err)
+	}
+}
+
+// TestReconcileMachine makes sure that ReconcileMachine and an allowed name push events to the
+// stream of the machine at once, and that a denied name does not.
+func TestReconcileMachine(t *testing.T) {
+	t.Parallel()
+	ctx, db := t.Context(), storetest.OpenDB(t)
+	renewals := &renewalSubscriptions{}
+	s := NewAdminService(db, nil, &machineChecks{streams: renewals}, nil, slog.New(slog.DiscardHandler))
+	viewer, admin := withPrincipal(ctx, roleViewer), withPrincipal(ctx, roleAdmin)
+	for id, state := range map[string]store.MachineState{"ok": store.MachineApproved, "pending": store.MachinePending} {
+		if _, err := store.EnrollMachine(ctx, db, store.Machine{ID: id, Hostname: id, State: state, PublicKey: []byte(id)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	events, stop := renewals.subscribe("ok", []string{"a.example.com"})
+	defer stop()
+
+	for _, tt := range []struct {
+		name string
+		ctx  context.Context //nolint:containedctx // The test table holds the caller of each case.
+		id   string
+		want codes.Code
+	}{
+		{"viewer", viewer, "ok", codes.PermissionDenied},
+		{"unknown", admin, "none", codes.NotFound},
+		{"pending", admin, "pending", codes.FailedPrecondition},
+		{"approved", admin, "ok", codes.OK},
+	} {
+		if _, err := s.ReconcileMachine(tt.ctx, &api.ReconcileMachineRequest{MachineId: tt.id}); status.Code(err) != tt.want {
+			t.Errorf("%s: ReconcileMachine = %v, want %v", tt.name, err, tt.want)
+		}
+	}
+	if len(events) != 1 {
+		t.Fatalf("got %d events after a reconcile, want 1", len(events))
+	}
+	<-events
+	decide := func(state api.NameState) {
+		t.Helper()
+		if _, err := s.DecideNames(admin, &api.DecideNamesRequest{
+			MachineId: "ok", State: state, DnsNames: []string{"a.example.com"},
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	decide(api.NameState_NAME_STATE_DENIED)
+	if len(events) != 0 {
+		t.Fatal("a denied name sent an event")
+	}
+	decide(api.NameState_NAME_STATE_ALLOWED)
+	if len(events) != 1 {
+		t.Fatalf("got %d events after an allowed name, want 1", len(events))
 	}
 }

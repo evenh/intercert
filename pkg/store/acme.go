@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -51,6 +52,10 @@ func RecordACMEEvent(ctx context.Context, db *sql.DB, e ACMEEvent) (*ACMEPause, 
 			"INSERT INTO acme_events (dns_name, success, renewal, error, problem) VALUES ($1, $2, $3, $4, $5)",
 			name, e.Success, e.Renewal, e.Error, e.Problem); err != nil {
 			return fmt.Errorf("record the ACME event of %s: %w", name, err)
+		}
+		// The result ends the order, also a failed one.
+		if _, err := tx.ExecContext(ctx, "DELETE FROM acme_orders WHERE dns_name = $1", name); err != nil {
+			return fmt.Errorf("end the order of %s: %w", name, err)
 		}
 		if e.Success {
 			return ClearACMEPause(ctx, tx, name)
@@ -129,6 +134,96 @@ func ClearACMEPause(ctx context.Context, db Execer, dnsName string) error {
 	return nil
 }
 
+// MaxOrderAge is the longest time that an order can run. ListOrders ignores an older row, which
+// a replica that stopped during an order left.
+const MaxOrderAge = 15 * time.Minute
+
+// ACMEOrder is an ACME order that runs now.
+type ACMEOrder struct {
+	DNSName string
+	Renewal bool
+	Started time.Time
+}
+
+// StartOrder records that an ACME order for dnsName runs now.
+func StartOrder(ctx context.Context, db Execer, dnsName string, renewal bool) error {
+	if _, err := db.ExecContext(ctx, `
+		INSERT INTO acme_orders (dns_name, renewal) VALUES ($1, $2)
+		ON CONFLICT (dns_name) DO UPDATE SET renewal = $2, started = now()`,
+		strings.ToLower(dnsName), renewal); err != nil {
+		return fmt.Errorf("record the order of %s: %w", dnsName, err)
+	}
+	return nil
+}
+
+// ListOrders returns the orders that run now, the oldest first.
+func ListOrders(ctx context.Context, db *sql.DB) ([]ACMEOrder, error) {
+	rows, err := db.QueryContext(ctx,
+		"SELECT dns_name, renewal, started FROM acme_orders WHERE started > now() - make_interval(secs => $1) ORDER BY started, dns_name",
+		MaxOrderAge.Seconds())
+	if err != nil {
+		return nil, fmt.Errorf("list the orders: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var orders []ACMEOrder
+	for rows.Next() {
+		var o ACMEOrder
+		if err = rows.Scan(&o.DNSName, &o.Renewal, &o.Started); err != nil {
+			return nil, fmt.Errorf("list the orders: %w", err)
+		}
+		orders = append(orders, o)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("list the orders: %w", err)
+	}
+	return orders, nil
+}
+
+// CertificateRecord is a certificate that the server got.
+type CertificateRecord struct {
+	DNSName  string
+	SHA256   string
+	Info     json.RawMessage // The CertificateInfo of the API, as protojson.
+	Renewal  bool
+	Obtained time.Time
+}
+
+// RecordCertificate stores a certificate that the server got. A certificate that is in the
+// history already does not change it.
+func RecordCertificate(ctx context.Context, db Execer, c CertificateRecord) error {
+	if _, err := db.ExecContext(ctx, `
+		INSERT INTO certificate_history (dns_name, sha256, info, renewal) VALUES ($1, $2, $3, $4)
+		ON CONFLICT (dns_name, sha256) DO NOTHING`,
+		strings.ToLower(c.DNSName), c.SHA256, []byte(c.Info), c.Renewal); err != nil {
+		return fmt.Errorf("record a certificate of %s: %w", c.DNSName, err)
+	}
+	return nil
+}
+
+// ListCertificateHistory returns the certificates in the history, the newest first.
+func ListCertificateHistory(ctx context.Context, db *sql.DB) ([]CertificateRecord, error) {
+	rows, err := db.QueryContext(ctx,
+		"SELECT dns_name, sha256, info, renewal, obtained FROM certificate_history ORDER BY obtained DESC, id DESC")
+	if err != nil {
+		return nil, fmt.Errorf("list the certificate history: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var records []CertificateRecord
+	for rows.Next() {
+		var c CertificateRecord
+		var info []byte
+		if err = rows.Scan(&c.DNSName, &c.SHA256, &info, &c.Renewal, &c.Obtained); err != nil {
+			return nil, fmt.Errorf("list the certificate history: %w", err)
+		}
+		c.Info = info
+		records = append(records, c)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("list the certificate history: %w", err)
+	}
+	return records, nil
+}
+
 // ListACMEEvents returns the events since the time, the newest first.
 func ListACMEEvents(ctx context.Context, db *sql.DB, since time.Time) ([]ACMEEvent, error) {
 	rows, err := db.QueryContext(ctx,
@@ -190,7 +285,7 @@ func AllowOrder(ctx context.Context, db *sql.DB, machineID, dnsName string, limi
 }
 
 // Prune removes the history that is older than the retention: the audit of the administrators,
-// the ACME events and the orders of the machines. It returns the number of rows that it removed.
+// the ACME events, the orders of the machines and the certificate history. It returns the number of rows that it removed.
 func Prune(ctx context.Context, db *sql.DB, retention time.Duration) (int64, error) {
 	var total int64
 	for _, q := range []string{
@@ -199,6 +294,8 @@ func Prune(ctx context.Context, db *sql.DB, retention time.Duration) (int64, err
 		"DELETE FROM machine_orders WHERE time < now() - make_interval(secs => $1)",
 		"DELETE FROM renew_claims WHERE claimed < now() - make_interval(secs => $1)",
 		"DELETE FROM acme_pauses WHERE until < now() - make_interval(secs => $1)",
+		"DELETE FROM acme_orders WHERE started < now() - make_interval(secs => $1)",
+		"DELETE FROM certificate_history WHERE obtained < now() - make_interval(secs => $1)",
 	} {
 		res, err := db.ExecContext(ctx, q, retention.Seconds())
 		if err != nil {

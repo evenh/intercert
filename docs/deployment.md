@@ -48,7 +48,7 @@ The machines authenticate with client certificates, so TLS must end in the serve
   ping after one minute without traffic. Set the idle timeout of the load balancer to more than
   one minute. If the load balancer closes a stream, the client connects again. After each new
   connection, the client asks for each certificate, so it gets at once what it did not get while
-  the stream was closed. The reconcile of the client (each hour by default, see "Settings" in the README) is the second protection.
+  the stream was closed. The reconcile of the client (each hour by default, see "Settings" in the README) is the second protection. The server closes a stream that has a full queue, so that the client also reconciles then. The client connects again with a wait that has jitter (1 to 30 seconds), so that the machines do not all come back at the same time after a restart of the server. To make one machine reconcile now, use `intercert admin reconcile`.
 - No sticky sessions are necessary. A renewal event gets to the stream on each replica.
 
 ### The address of the machine

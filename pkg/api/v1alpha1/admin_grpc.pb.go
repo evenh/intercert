@@ -30,7 +30,9 @@ const (
 	AdminService_ListAudit_FullMethodName           = "/api.v1alpha1.AdminService/ListAudit"
 	AdminService_CheckCertificate_FullMethodName    = "/api.v1alpha1.AdminService/CheckCertificate"
 	AdminService_RenewCertificate_FullMethodName    = "/api.v1alpha1.AdminService/RenewCertificate"
+	AdminService_ReconcileMachine_FullMethodName    = "/api.v1alpha1.AdminService/ReconcileMachine"
 	AdminService_GetInsights_FullMethodName         = "/api.v1alpha1.AdminService/GetInsights"
+	AdminService_ListCertificates_FullMethodName    = "/api.v1alpha1.AdminService/ListCertificates"
 	AdminService_ClearAcmePause_FullMethodName      = "/api.v1alpha1.AdminService/ClearAcmePause"
 	AdminService_ListEnrollmentKeys_FullMethodName  = "/api.v1alpha1.AdminService/ListEnrollmentKeys"
 	AdminService_CreateEnrollmentKey_FullMethodName = "/api.v1alpha1.AdminService/CreateEnrollmentKey"
@@ -65,7 +67,9 @@ type AdminServiceClient interface {
 	ListAudit(ctx context.Context, in *ListAuditRequest, opts ...grpc.CallOption) (*ListAuditResponse, error)
 	CheckCertificate(ctx context.Context, in *CheckCertificateRequest, opts ...grpc.CallOption) (*CheckCertificateResponse, error)
 	RenewCertificate(ctx context.Context, in *RenewCertificateRequest, opts ...grpc.CallOption) (*RenewCertificateResponse, error)
+	ReconcileMachine(ctx context.Context, in *ReconcileMachineRequest, opts ...grpc.CallOption) (*ReconcileMachineResponse, error)
 	GetInsights(ctx context.Context, in *GetInsightsRequest, opts ...grpc.CallOption) (*GetInsightsResponse, error)
+	ListCertificates(ctx context.Context, in *ListCertificatesRequest, opts ...grpc.CallOption) (*ListCertificatesResponse, error)
 	ClearAcmePause(ctx context.Context, in *ClearAcmePauseRequest, opts ...grpc.CallOption) (*ClearAcmePauseResponse, error)
 	ListEnrollmentKeys(ctx context.Context, in *ListEnrollmentKeysRequest, opts ...grpc.CallOption) (*ListEnrollmentKeysResponse, error)
 	CreateEnrollmentKey(ctx context.Context, in *CreateEnrollmentKeyRequest, opts ...grpc.CallOption) (*CreateEnrollmentKeyResponse, error)
@@ -198,10 +202,30 @@ func (c *adminServiceClient) RenewCertificate(ctx context.Context, in *RenewCert
 	return out, nil
 }
 
+func (c *adminServiceClient) ReconcileMachine(ctx context.Context, in *ReconcileMachineRequest, opts ...grpc.CallOption) (*ReconcileMachineResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ReconcileMachineResponse)
+	err := c.cc.Invoke(ctx, AdminService_ReconcileMachine_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 func (c *adminServiceClient) GetInsights(ctx context.Context, in *GetInsightsRequest, opts ...grpc.CallOption) (*GetInsightsResponse, error) {
 	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
 	out := new(GetInsightsResponse)
 	err := c.cc.Invoke(ctx, AdminService_GetInsights_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) ListCertificates(ctx context.Context, in *ListCertificatesRequest, opts ...grpc.CallOption) (*ListCertificatesResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(ListCertificatesResponse)
+	err := c.cc.Invoke(ctx, AdminService_ListCertificates_FullMethodName, in, out, cOpts...)
 	if err != nil {
 		return nil, err
 	}
@@ -348,7 +372,9 @@ type AdminServiceServer interface {
 	ListAudit(context.Context, *ListAuditRequest) (*ListAuditResponse, error)
 	CheckCertificate(context.Context, *CheckCertificateRequest) (*CheckCertificateResponse, error)
 	RenewCertificate(context.Context, *RenewCertificateRequest) (*RenewCertificateResponse, error)
+	ReconcileMachine(context.Context, *ReconcileMachineRequest) (*ReconcileMachineResponse, error)
 	GetInsights(context.Context, *GetInsightsRequest) (*GetInsightsResponse, error)
+	ListCertificates(context.Context, *ListCertificatesRequest) (*ListCertificatesResponse, error)
 	ClearAcmePause(context.Context, *ClearAcmePauseRequest) (*ClearAcmePauseResponse, error)
 	ListEnrollmentKeys(context.Context, *ListEnrollmentKeysRequest) (*ListEnrollmentKeysResponse, error)
 	CreateEnrollmentKey(context.Context, *CreateEnrollmentKeyRequest) (*CreateEnrollmentKeyResponse, error)
@@ -404,8 +430,14 @@ func (UnimplementedAdminServiceServer) CheckCertificate(context.Context, *CheckC
 func (UnimplementedAdminServiceServer) RenewCertificate(context.Context, *RenewCertificateRequest) (*RenewCertificateResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method RenewCertificate not implemented")
 }
+func (UnimplementedAdminServiceServer) ReconcileMachine(context.Context, *ReconcileMachineRequest) (*ReconcileMachineResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ReconcileMachine not implemented")
+}
 func (UnimplementedAdminServiceServer) GetInsights(context.Context, *GetInsightsRequest) (*GetInsightsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method GetInsights not implemented")
+}
+func (UnimplementedAdminServiceServer) ListCertificates(context.Context, *ListCertificatesRequest) (*ListCertificatesResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListCertificates not implemented")
 }
 func (UnimplementedAdminServiceServer) ClearAcmePause(context.Context, *ClearAcmePauseRequest) (*ClearAcmePauseResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ClearAcmePause not implemented")
@@ -662,6 +694,24 @@ func _AdminService_RenewCertificate_Handler(srv interface{}, ctx context.Context
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AdminService_ReconcileMachine_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ReconcileMachineRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).ReconcileMachine(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_ReconcileMachine_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).ReconcileMachine(ctx, req.(*ReconcileMachineRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 func _AdminService_GetInsights_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
 	in := new(GetInsightsRequest)
 	if err := dec(in); err != nil {
@@ -676,6 +726,24 @@ func _AdminService_GetInsights_Handler(srv interface{}, ctx context.Context, dec
 	}
 	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
 		return srv.(AdminServiceServer).GetInsights(ctx, req.(*GetInsightsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_ListCertificates_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(ListCertificatesRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).ListCertificates(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_ListCertificates_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).ListCertificates(ctx, req.(*ListCertificatesRequest))
 	}
 	return interceptor(ctx, in, info, handler)
 }
@@ -948,8 +1016,16 @@ var AdminService_ServiceDesc = grpc.ServiceDesc{
 			Handler:    _AdminService_RenewCertificate_Handler,
 		},
 		{
+			MethodName: "ReconcileMachine",
+			Handler:    _AdminService_ReconcileMachine_Handler,
+		},
+		{
 			MethodName: "GetInsights",
 			Handler:    _AdminService_GetInsights_Handler,
+		},
+		{
+			MethodName: "ListCertificates",
+			Handler:    _AdminService_ListCertificates_Handler,
 		},
 		{
 			MethodName: "ClearAcmePause",

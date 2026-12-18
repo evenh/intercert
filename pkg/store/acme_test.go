@@ -131,3 +131,51 @@ func TestACMEPauses(t *testing.T) {
 		t.Errorf("pause after a clear = %+v, want none", p)
 	}
 }
+
+// TestOrdersAndCertificateHistory makes sure that an order shows until its result, that an old
+// row of a stopped replica does not show, that the history ignores a repeat, and that Prune
+// removes old rows.
+func TestOrdersAndCertificateHistory(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	ctx := t.Context()
+	if err := StartOrder(ctx, db, "A.example.com", false); err != nil {
+		t.Fatal(err)
+	}
+	if err := StartOrder(ctx, db, "old.example.com", true); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := db.ExecContext(ctx, "UPDATE acme_orders SET started = now() - interval '1 hour' WHERE dns_name = 'old.example.com'"); err != nil {
+		t.Fatal(err)
+	}
+	orders, err := ListOrders(ctx, db)
+	if err != nil || len(orders) != 1 || orders[0].DNSName != "a.example.com" {
+		t.Fatalf("ListOrders = %v, %v, want only a.example.com", orders, err)
+	}
+	if _, err = RecordACMEEvent(ctx, db, ACMEEvent{DNSName: "a.example.com", Error: "dns"}); err != nil {
+		t.Fatal(err)
+	}
+	if orders, err = ListOrders(ctx, db); err != nil || len(orders) != 0 {
+		t.Fatalf("ListOrders after the result = %v, %v, want none", orders, err)
+	}
+
+	c := CertificateRecord{DNSName: "a.example.com", SHA256: "AA", Info: []byte(`{"serial":"1"}`)}
+	for range 2 {
+		if err = RecordCertificate(ctx, db, c); err != nil {
+			t.Fatal(err)
+		}
+	}
+	history, err := ListCertificateHistory(ctx, db)
+	if err != nil || len(history) != 1 || history[0].SHA256 != "AA" {
+		t.Fatalf("history = %v, %v, want one certificate", history, err)
+	}
+	if _, err = db.ExecContext(ctx, "UPDATE certificate_history SET obtained = now() - interval '2 days'"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = Prune(ctx, db, 24*time.Hour); err != nil {
+		t.Fatal(err)
+	}
+	if history, err = ListCertificateHistory(ctx, db); err != nil || len(history) != 0 {
+		t.Fatalf("history after Prune = %v, %v, want none", history, err)
+	}
+}

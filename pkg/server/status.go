@@ -82,6 +82,22 @@ func (c *machineChecks) done(id string) {
 	}
 }
 
+// reconcile tells the streams of the machine on all replicas to ask for their certificates again.
+// An empty machineID means all machines.
+func (c *machineChecks) reconcile(ctx context.Context, machineID string) error {
+	if c.notify == nil {
+		c.streams.deliverReconcile(machineID)
+		return nil
+	}
+	payload, _ := json.Marshal(reconcileRequest{MachineID: machineID})
+	return c.notify(ctx, store.ChannelReconcile, string(payload))
+}
+
+// reconcileRequest asks the machine to get its certificates again.
+type reconcileRequest struct {
+	MachineID string `json:"machine_id"`
+}
+
 // handle takes the notifications of all replicas.
 func (c *machineChecks) handle(channel, payload string) {
 	switch channel {
@@ -94,6 +110,11 @@ func (c *machineChecks) handle(channel, payload string) {
 		}
 	case store.ChannelCheckDone:
 		c.done(payload)
+	case store.ChannelReconcile:
+		var req reconcileRequest
+		if json.Unmarshal([]byte(payload), &req) == nil {
+			c.streams.deliverReconcile(req.MachineID)
+		}
 	}
 }
 

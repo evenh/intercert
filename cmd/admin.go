@@ -39,7 +39,8 @@ func init() {
 		"OAuth scopes. For Entra ID, add the scope of the API, for example api://<client ID>/admin")
 	bindPrefixedFlags(adminCmd, "admin", "server", "server-ca-file", "issuer", "client-id", "scopes")
 	checkCmd.Flags().String("machine", "", "ID of the machine that checks the address in its configuration. Without it, the server checks")
-	adminCmd.AddCommand(machinesCmd, approveCmd, denyCmd, revokeCmd, deleteCmd, whoamiCmd, auditCmd, checkCmd, renewCmd)
+	certificatesCmd.Flags().Bool("superseded", false, "Also show the certificates that a newer certificate replaced")
+	adminCmd.AddCommand(machinesCmd, approveCmd, denyCmd, revokeCmd, deleteCmd, reconcileCmd, certificatesCmd, whoamiCmd, auditCmd, checkCmd, renewCmd)
 }
 
 var adminCmd = &cobra.Command{
@@ -135,7 +136,7 @@ var revokeCmd = &cobra.Command{
 
 var deleteCmd = &cobra.Command{
 	Use:   "delete <machine ID>",
-	Short: "Delete a machine. It loses access at once. A revoked machine stays",
+	Short: "Delete a machine. It loses access at once. A revoked machine can then enroll again",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		return withAdmin(cmd, func(ctx context.Context, c api.AdminServiceClient) error {
@@ -146,6 +147,68 @@ var deleteCmd = &cobra.Command{
 			return err
 		})
 	},
+}
+
+var reconcileCmd = &cobra.Command{
+	Use:   "reconcile <machine ID>",
+	Short: "Make a machine ask for all of its certificates again now. No new ACME order starts",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return withAdmin(cmd, func(ctx context.Context, c api.AdminServiceClient) error {
+			if _, err := c.ReconcileMachine(ctx, &api.ReconcileMachineRequest{MachineId: args[0]}); err != nil {
+				return err
+			}
+			_, err := fmt.Fprintf(cmd.OutOrStdout(), "told %s to reconcile\n", args[0])
+			return err
+		})
+	},
+}
+
+var certificatesCmd = &cobra.Command{
+	Use:   "certificates",
+	Short: "Show the certificates and the machines that have them",
+	Args:  cobra.NoArgs,
+	RunE: func(cmd *cobra.Command, _ []string) error {
+		superseded, _ := cmd.Flags().GetBool("superseded")
+		return withAdmin(cmd, func(ctx context.Context, c api.AdminServiceClient) error {
+			res, err := c.ListCertificates(ctx, &api.ListCertificatesRequest{IncludeSuperseded: superseded})
+			if err != nil {
+				return err
+			}
+			return printCertificates(cmd.OutOrStdout(), res.GetCertificates())
+		})
+	},
+}
+
+func printCertificates(out io.Writer, entries []*api.CertificateEntry) error {
+	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0) //nolint:mnd // Column padding.
+	_, _ = fmt.Fprintln(w, "DNS NAME\tSERIAL\tVALID UNTIL\tSTATUS\tMACHINES")
+	for _, e := range entries {
+		serial, until := "-", "-"
+		if cert := e.GetCertificate(); cert != nil {
+			serial, until = cert.GetSerial(), time.Unix(cert.GetNotAfter(), 0).Format(time.RFC3339)
+		}
+		state := "current"
+		switch {
+		case e.GetSuperseded():
+			state = "superseded"
+		case e.GetOrder() != nil:
+			state = "ordering since " + time.Unix(e.GetOrder().GetStarted(), 0).Format(time.RFC3339)
+		case e.GetPause() != nil:
+			state = "waits until " + time.Unix(e.GetPause().GetUntil(), 0).Format(time.RFC3339)
+		case e.GetCertificate() == nil:
+			state = "no certificate"
+		}
+		if f := e.GetLastFailure(); f != nil {
+			state += ", last order failed: " + f.GetError()
+		}
+		var holders []string
+		for _, h := range e.GetHolders() {
+			holders = append(holders, h.GetHostname()+"="+strings.ToLower(strings.TrimPrefix(h.GetState().String(), "HOLDER_STATE_")))
+		}
+		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", e.GetDnsName(), serial, until, state, strings.Join(holders, " "))
+	}
+	return w.Flush()
 }
 
 var whoamiCmd = &cobra.Command{

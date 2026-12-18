@@ -30,7 +30,7 @@ secret itself is never a key.
 | `server.email` | `-e`, `--email` | | Contact email for the ACME account. Required. |
 | `server.directory` | `-D`, `--directory` | Let's Encrypt staging | URL of the ACME directory. For real certificates, use `https://acme-v02.api.letsencrypt.org/directory`. |
 | `server.dns-provider` | `-P`, `--dns-provider` | | DNS provider for DNS-01 challenges: `digitalocean`, `route53` or `clouddns` (Google Cloud DNS). The credentials come from the environment (see below). |
-| `server.dns-propagation-delay` | `--dns-propagation-delay` | `0` | Time to wait after the server writes a DNS-01 record and before it checks propagation. |
+| `server.dns-propagation-delay` | `--dns-propagation-delay` | `0` | Time to wait after the server writes a DNS-01 record and before it checks propagation. `0` means no wait, but `60s` if `server.dns-over-https` is set. A DNS over HTTPS resolver caches a "not found" answer for the SOA minimum time of the zone, so a check before the DNS provider has the record can fail for a long time. |
 | `server.dns-over-https` | `--dns-over-https` | | URL of a DNS over HTTPS resolver (RFC 8484), for example `https://1.1.1.1/dns-query`. The DNS queries of CertMagic go to it: the address of the ACME CA, the DNS-01 zone lookup and the propagation check. Postgres, the OIDC issuer and the API of the DNS provider use the system resolver. With a host name in the URL, the system resolver finds the address of the resolver. Without the key, CertMagic uses the system resolver and queries the authoritative nameservers on port 53. |
 | `server.domains` | `-d`, `--domains` | | Domain allowlist: the domains that the server issues certificates for. Each name under a domain is also in the allowlist. |
 | `server.expiry` | `-x`, `--expiry` | `30m` | Interval between two checks for certificates to renew. |
@@ -47,7 +47,7 @@ secret itself is never a key.
 | `server.identity-ca-key-file` | `--identity-ca-key-file` | | PEM file with the key of the identity CA. |
 | `server.identity-lifetime` | `--identity-lifetime` | `720h` | Lifetime of an identity certificate, from `1h` to `8760h`. |
 | `server.database-max-connections` | `--database-max-connections` | `10` | The most connections of one replica to Postgres. Postgres allows 100 connections by default, so with the default value up to 9 replicas fit. A burst of requests waits for a free connection. |
-| `server.history-retention` | `--history-retention` | `2160h` | How long the database keeps the audit, the ACME events and the orders of the machines (90 days). Not less than `168h`. Each replica removes older rows each hour. |
+| `server.history-retention` | `--history-retention` | `2160h` | How long the database keeps the audit, the ACME events, the orders of the machines and the data about old certificates (90 days). Not less than `168h`. Each replica removes older rows each hour. |
 
 ### `server.oidc`
 

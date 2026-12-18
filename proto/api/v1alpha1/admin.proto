@@ -166,6 +166,12 @@ message CheckCertificateResponse {
     bool match = 5;
 }
 
+message ReconcileMachineRequest {
+    string machine_id = 1;
+}
+
+message ReconcileMachineResponse {}
+
 message RenewCertificateRequest {
     // The DNS name of a certificate that intercert has in storage. A wildcard name is valid.
     string dns_name = 1;
@@ -382,6 +388,71 @@ message GetInsightsResponse {
     repeated AcmeFailure failures = 8;
     // The DNS names that wait for a new order, the one that ends first at the top.
     repeated AcmePause pauses = 9;
+    // The orders that run now, the oldest first.
+    repeated AcmeOrder orders = 10;
+}
+
+// An ACME order that runs now.
+message AcmeOrder {
+    string dns_name = 1;
+    // True if the order renews a certificate that the server has.
+    bool renewal = 2;
+    // The start of the order, in Unix seconds.
+    int64 started = 3;
+}
+
+message ListCertificatesRequest {
+    // Also return the certificates that a newer certificate replaced. The server keeps only the
+    // data about them, for server.history-retention. It keeps no certificate and no private key.
+    bool include_superseded = 1;
+}
+
+message ListCertificatesResponse {
+    // The certificates of each DNS name, the name first, the newest first within a name.
+    repeated CertificateEntry certificates = 1;
+}
+
+// The state of a certificate on a machine.
+enum HolderState {
+    HOLDER_STATE_UNSPECIFIED = 0;
+    // The machine has this certificate.
+    HOLDER_STATE_CURRENT = 1;
+    // The machine has another certificate of the name.
+    HOLDER_STATE_OUTDATED = 2;
+    // The machine has not reported a certificate for the name.
+    HOLDER_STATE_NOT_REPORTED = 3;
+}
+
+// A machine that has, or should have, a certificate.
+message CertificateHolder {
+    string machine_id = 1;
+    string hostname = 2;
+    HolderState state = 3;
+    // The last report of the machine for the name. Not set if it has none. Its current field has
+    // the certificate that intercert has now.
+    CertificateStatus status = 4;
+}
+
+// A certificate of a DNS name, with the machines that have it.
+message CertificateEntry {
+    string dns_name = 1;
+    // Not set if the server has no certificate for the name yet.
+    CertificateInfo certificate = 2;
+    // True if a newer certificate replaced this one.
+    bool superseded = 3;
+    // The time that the server got the certificate, in Unix seconds. 0 if the history does not
+    // have it, for example for a certificate from before the history, or after its removal.
+    int64 obtained = 4;
+    // For a current certificate: the machines that have an allowed name. For a superseded
+    // certificate: the machines that still have it.
+    repeated CertificateHolder holders = 5;
+    // Set if the server orders a certificate for the name now.
+    AcmeOrder order = 6;
+    // Set if the server waits before it orders a certificate for the name.
+    AcmePause pause = 7;
+    // The newest ACME order of the last 7 days for the name, if it failed. Not set if the newest
+    // order succeeded or if there was none. The pause can be over while this stays set.
+    AcmeFailure last_failure = 8;
 }
 
 // AdminService manages machines and DNS names. Each call needs an OIDC access token in the
@@ -400,7 +471,9 @@ service AdminService {
     rpc ListAudit (ListAuditRequest) returns (ListAuditResponse) {}
     rpc CheckCertificate (CheckCertificateRequest) returns (CheckCertificateResponse) {}
     rpc RenewCertificate (RenewCertificateRequest) returns (RenewCertificateResponse) {}
+    rpc ReconcileMachine (ReconcileMachineRequest) returns (ReconcileMachineResponse) {}
     rpc GetInsights (GetInsightsRequest) returns (GetInsightsResponse) {}
+    rpc ListCertificates (ListCertificatesRequest) returns (ListCertificatesResponse) {}
     rpc ClearAcmePause (ClearAcmePauseRequest) returns (ClearAcmePauseResponse) {}
     rpc ListEnrollmentKeys (ListEnrollmentKeysRequest) returns (ListEnrollmentKeysResponse) {}
     rpc CreateEnrollmentKey (CreateEnrollmentKeyRequest) returns (CreateEnrollmentKeyResponse) {}

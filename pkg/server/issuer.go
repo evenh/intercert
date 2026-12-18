@@ -117,7 +117,11 @@ func NewIssuerService(
 			if pauseErr := pauseBeforeOrder(ctx, db, issuerLogger, event, data); pauseErr != nil {
 				return pauseErr
 			}
+			trackOrder(ctx, db, issuerLogger, event, data)
 			recordACMEEvent(ctx, db, issuerLogger, event, data)
+			if event == eventObtained {
+				recordCertificate(ctx, db, magic, issuerLogger, data)
+			}
 			return renewals.publish(ctx, event, data)
 		},
 	})
@@ -367,7 +371,11 @@ func (s *IssuerService) OnCertificateRenewal(
 			return ctx.Err()
 		case <-presence.C:
 			s.markSeen(ctx, m.ID)
-		case event := <-events:
+		case event, open := <-events:
+			if !open {
+				// The queue was full. The client connects again and then reconciles.
+				return status.Error(codes.Unavailable, "the client is too slow, connect again")
+			}
 			if err := s.sendEvent(ctx, res, m, event); err != nil {
 				return err
 			}
@@ -409,11 +417,18 @@ func (s *IssuerService) sendEvent(
 	}
 	name := event.GetDnsName()
 	// The policy applies at each event, so a change of the policy applies at once.
-	if state, err := s.policy.authorize(ctx, m, name, peerIP(ctx)); err != nil || state != store.NameAllowed {
-		s.logger.InfoContext(ctx, "did not send a renewal event for a name that is not allowed", "dns_name", name, "machine_id", m.ID, "error", err)
+	allowed, err := s.policy.allowed(ctx, m, name, peerIP(ctx))
+	if err != nil {
+		// End the stream, so that the client connects again and reconciles. A dropped event
+		// would wait for the next reconcile.
+		s.logger.WarnContext(ctx, "cannot authorize a renewal event, closed the stream", "dns_name", name, "machine_id", m.ID, "error", err)
+		return status.Error(codes.Unavailable, "cannot authorize the DNS name")
+	}
+	if !allowed {
+		s.logger.InfoContext(ctx, "did not send a renewal event for a name that is not allowed", "dns_name", name, "machine_id", m.ID)
 		return nil
 	}
-	if err := res.Send(event); err != nil {
+	if err = res.Send(event); err != nil {
 		return err
 	}
 	s.logger.InfoContext(ctx, "sent a renewal event to the client", "dns_name", name)

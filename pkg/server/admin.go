@@ -176,8 +176,9 @@ func (s *AdminService) RevokeMachine(ctx context.Context, req *api.RevokeMachine
 
 // DeleteMachine removes a machine, also a machine that is online. The machine then has no record,
 // so each call of the machine fails, and its renewal stream ends. This is a revoke that also
-// removes the names and the certificate status. A revoked machine stays, because its record stops
-// the machine from enrolling again with the same key. A deleted machine can enroll again.
+// removes the names and the certificate status. A deleted machine can enroll again, also a revoked
+// one: the delete removes the record that stopped the machine from enrolling again with the same
+// key. An administrator can also approve a revoked machine, so a delete gives no more power.
 func (s *AdminService) DeleteMachine(ctx context.Context, req *api.DeleteMachineRequest) (*api.DeleteMachineResponse, error) {
 	p, err := require(ctx, roleAdmin)
 	if err != nil {
@@ -189,9 +190,6 @@ func (s *AdminService) DeleteMachine(ctx context.Context, req *api.DeleteMachine
 		m, lookupErr := store.LockMachine(ctx, tx, id)
 		if lookupErr != nil {
 			return lookupErr
-		}
-		if m.State == store.MachineRevoked {
-			return status.Error(codes.FailedPrecondition, "a revoked machine stays, so that it cannot enroll again with the same key")
 		}
 		if delErr := store.DeleteMachine(ctx, tx, id); delErr != nil {
 			return delErr
@@ -246,11 +244,60 @@ func (s *AdminService) DecideNames(ctx context.Context, req *api.DecideNamesRequ
 	if err != nil {
 		return nil, s.unavailable(ctx, err)
 	}
+	if state == store.NameAllowed {
+		s.reconcileNow(ctx, id) // The client waits for the decision, so it gets its certificate now.
+	}
 	m, err := s.machine(ctx, id)
 	if err != nil {
 		return nil, err
 	}
 	return &api.DecideNamesResponse{Machine: m}, nil
+}
+
+// reconcileNow tells the machine to ask for its certificates again, or all machines if machineID
+// is empty. A failure only logs. The machine then reconciles at its next interval, or when an
+// administrator calls ReconcileMachine.
+func (s *AdminService) reconcileNow(ctx context.Context, machineID string) {
+	if s.checks == nil {
+		return
+	}
+	if err := s.checks.reconcile(context.WithoutCancel(ctx), machineID); err != nil {
+		s.logger.WarnContext(ctx, "cannot tell the machines to reconcile", "machine_id", machineID, "error", err)
+	}
+}
+
+// ReconcileMachine makes a machine ask for all of its certificates again now. The server sends
+// the certificates that it has and orders no new certificate, so a CA limit does not apply. It is
+// the manual retry for a machine that missed a change. A machine that is offline reconciles when
+// it connects again.
+func (s *AdminService) ReconcileMachine(ctx context.Context, req *api.ReconcileMachineRequest) (*api.ReconcileMachineResponse, error) {
+	p, err := require(ctx, roleAdmin)
+	if err != nil {
+		return nil, err
+	}
+	id := req.GetMachineId()
+	m, err := store.LookupMachine(ctx, s.db, id)
+	if errors.Is(err, store.ErrMachineNotFound) {
+		return nil, status.Errorf(codes.NotFound, "no machine %s", id)
+	}
+	if err != nil {
+		return nil, s.unavailable(ctx, err)
+	}
+	if m.State != store.MachineApproved {
+		return nil, status.Errorf(codes.FailedPrecondition, "machine %s is %s, not approved", m.Hostname, m.State)
+	}
+	if s.checks == nil {
+		return nil, status.Error(codes.Unimplemented, "the server cannot send requests to machines")
+	}
+	if err = s.checks.reconcile(ctx, id); err != nil {
+		return nil, s.unavailable(ctx, err)
+	}
+	if auditErr := store.RecordAdminAction(context.WithoutCancel(ctx), s.db, store.AdminAction{
+		Actor: p.actor(), Action: "reconcile_machine", MachineID: id,
+	}); auditErr != nil {
+		s.logger.ErrorContext(ctx, "cannot write the audit entry", "machine_id", id, "error", auditErr)
+	}
+	return &api.ReconcileMachineResponse{}, nil
 }
 
 // ListAudit returns the newest actions of administrators.

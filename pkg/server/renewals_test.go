@@ -235,3 +235,45 @@ func TestDeliverChanged(t *testing.T) {
 	default:
 	}
 }
+
+// TestFullQueueClosesTheStream makes sure that a stream with a full queue ends, so that the
+// client connects again and reconciles, and that an event is never dropped without a sign.
+func TestFullQueueClosesTheStream(t *testing.T) {
+	t.Parallel()
+	s := &renewalSubscriptions{}
+	events, stop := s.subscribe("m1", []string{"example.com"})
+	defer stop()
+	for range cap(events) {
+		s.deliver("example.com")
+	}
+	s.deliver("example.com") // The queue is full now.
+	if s.count() != 0 {
+		t.Fatal("the stream with a full queue is still subscribed")
+	}
+	n := 0
+	for range events { // The channel is closed, so the range ends.
+		n++
+	}
+	if n != cap(events) {
+		t.Fatalf("got %d events before the close, want %d", n, cap(events))
+	}
+}
+
+// TestReconcileReachesTheMachine makes sure that a reconcile gives each name of the machine an
+// event, and that an empty machine ID means all machines.
+func TestReconcileReachesTheMachine(t *testing.T) {
+	t.Parallel()
+	s := &renewalSubscriptions{}
+	one, stopOne := s.subscribe("m1", []string{"a.example.com", "b.example.com"})
+	defer stopOne()
+	two, stopTwo := s.subscribe("m2", []string{"c.example.com"})
+	defer stopTwo()
+	s.deliverReconcile("m1")
+	if len(one) != 2 || len(two) != 0 {
+		t.Fatalf("got %d and %d events, want 2 and 0", len(one), len(two))
+	}
+	s.deliverReconcile("")
+	if len(one) != 4 || len(two) != 1 {
+		t.Fatalf("got %d and %d events after a reconcile of all, want 4 and 1", len(one), len(two))
+	}
+}
