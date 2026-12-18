@@ -1,0 +1,24 @@
+# The configuration of the intercert client. docs/configuration.md gives all keys.
+# After you change this file, run `systemctl restart intercert`.
+# The service runs as the user intercert. docs/systemd.md tells how the web server reads the
+# files and how the hook reloads the web server.
+client:
+  host: intercert.example.com
+  # The directory of the identity of the machine. The unit makes it.
+  storage: /var/lib/intercert
+  # The client reads this file only to enroll. Write the key without a line break at the end.
+  enrollment-key-file: /etc/intercert/enroll.key
+  metrics-addr: 127.0.0.1:6302
+  certificates:
+    - name: www.example.com
+      outputs:
+        - type: pem
+          cert: /etc/ssl/intercert/www.example.com.crt
+          key: /etc/ssl/intercert/www.example.com.key
+          mode: "0640"
+          # Set the group of the web server, and add it to SupplementaryGroups of the unit. The
+          # client does not start if the group does not exist, so the package leaves it off.
+          # group: www-data
+      hooks:
+        - command: ["systemctl", "reload", "nginx"]
+      check: 127.0.0.1:443

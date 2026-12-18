@@ -35,7 +35,8 @@ TLS-ALPN-01 challenges.
 | `docs/configuration.md` | The configuration reference. Add each new key in the same commit. |
 | `docs/deployment.md` | What each platform must supply: Postgres, the ports, the load balancer, the PROXY header. |
 | `docs/ansible.md`, `docs/hooks/` | The Ansible role skeleton for the client, and hook examples (IIS, HAProxy). |
-| `docs/webservers.md`, `docs/windows.md`, `docs/monitoring.md` | The client with nginx, Apache and HAProxy, the client as a Windows service, and the metrics and alerts. |
+| `docs/webservers.md`, `docs/windows.md`, `docs/systemd.md`, `docs/monitoring.md` | The client with nginx, Apache and HAProxy, the client as a Windows service, the client from a package with systemd, and the metrics and alerts. |
+| `packaging/` | The systemd unit, the example configuration and the scripts of the `.deb` and `.rpm` packages of the client (`nfpms` in `.goreleaser.yml`, amd64 only, from the build `intercert-linux-amd64`). The unit runs the client as the user `intercert`, not as root. The unit name and the paths must match `docs/ansible.md` and `docs/systemd.md`. The server has no package. |
 | `deploy/prometheus/alerts.yaml` | Alert rules. Add a rule when you add a metric that an administrator must watch. |
 | `.github/workflows/ci.yml` | CI: vet, race tests, golangci-lint, buf lint, the Kubernetes check, cross-builds. |
 | `.goreleaser.yml`, `.github/workflows/release.yml` | Release on a `v*` tag: archives, images on ghcr.io for amd64 and arm64, cosign signatures and SBOMs. Run `goreleaser release --snapshot --clean --skip=sign,sbom,publish` to make sure that a change works. |

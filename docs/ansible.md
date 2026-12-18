@@ -48,6 +48,9 @@ client:
 
 ## Linux
 
+The release also has a `.deb` package and an `.rpm` package with the same unit. To use them, see
+[systemd.md](systemd.md). The tasks below install the binary from the archive.
+
 ```yaml
 # tasks/linux.yml
 - name: Set the paths

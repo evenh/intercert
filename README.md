@@ -340,7 +340,8 @@ sc.exe create intercert binPath= "C:\intercert\intercert.exe client --service --
 sc.exe start intercert
 ```
 
-On Linux, use a systemd unit (see [docs/ansible.md](docs/ansible.md)). On macOS, use launchd.
+On Linux, use the `.deb` or `.rpm` package and its systemd unit (see [docs/systemd.md](docs/systemd.md)),
+or install with Ansible (see [docs/ansible.md](docs/ansible.md)). On macOS, use launchd.
 
 ## Policy
 
@@ -653,6 +654,7 @@ INSERT INTO admin_audit (actor, action, machine_id) VALUES ('<your name> (SQL)',
 - [docs/webservers.md](docs/webservers.md) configures the client for nginx, Apache and HAProxy, with a
   reload that keeps the connections.
 - [docs/windows.md](docs/windows.md) runs the client as a Windows service, with IIS as the example.
+- [docs/systemd.md](docs/systemd.md) installs the client from a `.deb` or `.rpm` package and runs it with systemd.
 - [docs/monitoring.md](docs/monitoring.md) lists the metrics, and [deploy/prometheus/alerts.yaml](deploy/prometheus/alerts.yaml) has the alert rules.
 - [docs/configuration.md](docs/configuration.md) gives all configuration keys.
 

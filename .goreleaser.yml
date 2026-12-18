@@ -7,12 +7,13 @@ before:
     - go mod tidy
 
 builds:
-  - binary: intercert
+  - id: intercert
+    binary: intercert
     env:
       - CGO_ENABLED=0
     flags:
       - -trimpath
-    ldflags:
+    ldflags: &ldflags
       - -s -w -X github.com/evenh/intercert/cmd.Version={{ .Version }} -X github.com/evenh/intercert/cmd.Commit={{ .ShortCommit }}
     tags:
       - osusergo
@@ -24,6 +25,23 @@ builds:
     goarch:
       - amd64
       - arm64
+    ignore:
+      # The build below makes this target, so that only it goes into the packages.
+      - goos: linux
+        goarch: amd64
+  # The packages are for linux/amd64 only. The archives and the images use both builds.
+  - id: intercert-linux-amd64
+    binary: intercert
+    env:
+      - CGO_ENABLED=0
+    flags:
+      - -trimpath
+    ldflags: *ldflags
+    tags:
+      - osusergo
+      - netgo
+    goos: [linux]
+    goarch: [amd64]
 
 archives:
   - formats: [tar.gz]
@@ -39,6 +57,42 @@ archives:
     files:
       - LICENSE
       - README.md
+
+# The client package. The server runs as a container, so it has no package.
+# The service does not start after the install. The administrator writes the configuration first.
+nfpms:
+  - id: client
+    package_name: intercert
+    ids: [intercert-linux-amd64]
+    formats: [deb, rpm]
+    vendor: intercert
+    maintainer: Even Holthe <even.holthe@me.com>
+    homepage: https://github.com/evenh/intercert
+    description: ACME certificates for machines that cannot answer HTTP-01 challenges. The client gets certificates from an intercert server and writes them to disk.
+    license: MIT
+    section: admin
+    bindir: /usr/bin
+    contents:
+      - src: packaging/intercert.service
+        dst: /usr/lib/systemd/system/intercert.service
+      - src: packaging/sysusers.conf
+        dst: /usr/lib/sysusers.d/intercert.conf
+      - src: packaging/tmpfiles.conf
+        dst: /usr/lib/tmpfiles.d/intercert.conf
+      # The group of these two items is intercert, and postinstall.sh sets it.
+      - src: packaging/config.yaml
+        dst: /etc/intercert/config.yaml
+        type: config|noreplace
+        file_info:
+          mode: 0640
+      - dst: /etc/intercert
+        type: dir
+        file_info:
+          mode: 0750
+    scripts:
+      postinstall: packaging/postinstall.sh
+      preremove: packaging/preremove.sh
+      postremove: packaging/postremove.sh
 
 dockers_v2:
   - images:

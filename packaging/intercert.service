@@ -1,0 +1,42 @@
+[Unit]
+Description=intercert client
+Documentation=https://github.com/evenh/intercert/blob/master/docs/systemd.md
+Wants=network-online.target
+After=network-online.target
+# The service does not start before the administrator writes the configuration.
+ConditionPathExists=/etc/intercert/config.yaml
+
+[Service]
+Type=simple
+User=intercert
+Group=intercert
+ExecStart=/usr/bin/intercert client --config /etc/intercert/config.yaml
+Restart=on-failure
+RestartSec=10s
+# The client stops when it gets SIGTERM. A hook that runs at that time can take some seconds.
+TimeoutStopSec=30s
+# The identity of the machine is in /var/lib/intercert. Only the user intercert can read it.
+StateDirectory=intercert
+StateDirectoryMode=0700
+# The client does not need root. It writes only to the directories in ReadWritePaths. To give
+# the client more access, use a drop-in (docs/systemd.md): add ReadWritePaths for each output
+# directory and SupplementaryGroups for the group of each web server.
+ProtectSystem=strict
+ReadWritePaths=-/etc/ssl/intercert
+ProtectHome=yes
+PrivateTmp=yes
+NoNewPrivileges=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+RestrictSUIDSGID=yes
+RestrictNamespaces=yes
+RestrictRealtime=yes
+LockPersonality=yes
+CapabilityBoundingSet=
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target

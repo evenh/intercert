@@ -24,10 +24,14 @@ each name makes the client connect to the server after the hooks. The page of th
 web UI then shows `current` if the server serves the new certificate, and `outdated` if it does
 not.
 
-The client runs as root (see [ansible.md](ansible.md)), so the hooks can reload the services. The
-master process of each web server also runs as root when it reads the certificate files. Thus the
-default mode `0600` of the output files is enough. If your server reads the files as another user,
-set `group` and `mode: "0640"`.
+If you install the client with the Ansible role (see [ansible.md](ansible.md)), it runs as root.
+The hooks can then reload the services. The master process of each web server also runs as root
+when it reads the certificate files, so the default mode `0600` of the output files is enough. If
+your server reads the files as another user, set `group` and `mode: "0640"`.
+
+The `.deb` and `.rpm` packages run the client as the user `intercert`. In this case, the web
+server needs read access to the files, and the hooks need a polkit rule. The hooks `nginx -t`,
+`apachectl configtest` and `haproxy -c` do not work for this user. See [systemd.md](systemd.md).
 
 ## nginx
 
