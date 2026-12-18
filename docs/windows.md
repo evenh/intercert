@@ -82,6 +82,8 @@ sc.exe create intercert binPath= "C:\intercert\intercert.exe client --service --
 sc.exe description intercert "Gets certificates from the intercert server"
 # Start the service again after a failure: after 1 minute, 1 minute and 5 minutes.
 sc.exe failure intercert reset= 86400 actions= restart/60000/restart/60000/restart/300000
+# Also do this if the client stops with an error, for example if the server is down at boot.
+sc.exe failureflag intercert 1
 sc.exe start intercert
 ```
 

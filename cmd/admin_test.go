@@ -70,18 +70,22 @@ func TestAdminToken(t *testing.T) {
 		t.Fatalf("token cache = %v, %v, want mode 0600", info, statErr)
 	}
 
-	l.issuer = "http://127.0.0.1:1" // A valid cached token needs no provider.
-	if token, err = adminToken(t.Context(), l); err != nil || token != "access-1" {
-		t.Fatalf("cached token = %q, %v", token, err)
+	if token, err = adminToken(t.Context(), l); err != nil || token != "access-1" || calls.Load() != 1 {
+		t.Fatalf("cached token = %q, %v after %d calls, want the cached token", token, err, calls.Load())
 	}
 
 	expired := &oauth2.Token{AccessToken: "old", RefreshToken: "refresh", Expiry: time.Now().Add(-time.Minute)}
-	if err = writeToken(cache, expired); err != nil {
+	if err = writeToken(cache, l.key(), expired); err != nil {
 		t.Fatal(err)
 	}
-	l.issuer = provider.URL
 	if token, err = adminToken(t.Context(), l); err != nil || token != "access-2" || calls.Load() != 2 {
 		t.Fatalf("refreshed token = %q, %v after %d calls", token, err, calls.Load())
+	}
+
+	// A token for another client ID is not valid for this login.
+	l.clientID = "other"
+	if token, err = adminToken(t.Context(), l); err != nil || token != "access-3" || strings.Count(prompt.String(), "ABCD-EFGH") != 2 {
+		t.Fatalf("token for another client ID = %q, %v, want a new device login", token, err)
 	}
 }
 

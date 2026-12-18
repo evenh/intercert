@@ -140,6 +140,9 @@ func TestUILogin(t *testing.T) {
 	if csp := res.Header.Get("Content-Security-Policy"); !strings.Contains(csp, "script-src 'self'") {
 		t.Errorf("Content-Security-Policy = %q", csp)
 	}
+	if res.Header.Get("X-Content-Type-Options") != "nosniff" || res.Header.Get("Referrer-Policy") != "same-origin" {
+		t.Errorf("a page has no nosniff or no referrer policy: %v", res.Header)
+	}
 
 	tampered := *session
 	tampered.Value = strings.Replace(session.Value, ".", "x.", 1)

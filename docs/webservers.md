@@ -8,6 +8,9 @@ certificate. New connections get the new one.
 
 1. The server of intercert renews the certificate and sends an event to the client.
 2. The client writes the new files. It writes each file to a temporary file and then renames it, so a web server never reads half a file.
+   The `pem` output renames the key first and then the certificate. A web server that starts between
+   the two renames can read a key and a certificate that do not match. If the web server reads one
+   file, use the `pem-bundle` output.
 3. The client runs the hooks of the name, in order. A hook tells the web server to load the files again.
 4. If a hook fails, the client does not run the next hooks. It tries again after 1 second,
    with a delay that doubles up to 1 hour, and runs all hooks again until they succeed. After the

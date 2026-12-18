@@ -12,6 +12,7 @@ import (
 	"github.com/spf13/cobra"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
+	"github.com/evenh/intercert/pkg/config"
 )
 
 func init() {
@@ -57,11 +58,11 @@ letters, digits, '.', '-' or '_'.`,
 	RunE: func(cmd *cobra.Command, args []string) error {
 		req := &api.CreateEnrollmentKeyRequest{Name: args[0]}
 		if date, _ := cmd.Flags().GetString("expires"); date != "" {
-			t, err := time.ParseInLocation(time.DateOnly, date, time.Local)
+			expires, err := config.ExpiryEndOfDay(date)
 			if err != nil {
 				return fmt.Errorf("--expires must be a date like 2027-01-31: %w", err)
 			}
-			req.Expires = t.AddDate(0, 0, 1).Unix() // The key is valid on the whole day.
+			req.Expires = expires // The key is valid on the whole day, in UTC.
 		}
 		return withAdmin(cmd, func(ctx context.Context, c api.AdminServiceClient) error {
 			res, err := c.CreateEnrollmentKey(ctx, req)

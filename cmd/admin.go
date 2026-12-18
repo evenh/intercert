@@ -25,8 +25,13 @@ import (
 	"github.com/evenh/intercert/pkg/identity"
 )
 
-// adminTimeout is the deadline of each admin call, the login included.
-const adminTimeout = 5 * time.Minute
+const (
+	// adminTimeout is the deadline of the login and of each admin call.
+	adminTimeout = 5 * time.Minute
+	// renewCallTimeout is the deadline of a forced renewal. The server waits up to 10 minutes for
+	// the DNS-01 challenge, so the CLI must wait longer.
+	renewCallTimeout = 11 * time.Minute
+)
 
 func init() {
 	rootCmd.AddCommand(adminCmd)
@@ -261,7 +266,7 @@ certificate through their renewal streams. The ACME CA counts each renewal again
 limits, so a name can have one forced renewal each hour. The command needs the admin role.`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
-		return withAdmin(cmd, func(ctx context.Context, c api.AdminServiceClient) error {
+		return withAdminTimeout(cmd, renewCallTimeout, func(ctx context.Context, c api.AdminServiceClient) error {
 			res, err := c.RenewCertificate(ctx, &api.RenewCertificateRequest{DnsName: args[0]})
 			if err != nil {
 				return err
@@ -361,13 +366,19 @@ func printMachines(out io.Writer, machines []*api.Machine) error {
 
 // withAdmin gets a token, connects to the server and calls run with the token in the metadata.
 func withAdmin(cmd *cobra.Command, run func(context.Context, api.AdminServiceClient) error) error {
+	return withAdminTimeout(cmd, adminTimeout, run)
+}
+
+// withAdminTimeout does the same as withAdmin with a deadline for the call. The login has its own
+// deadline of adminTimeout, so that a slow login does not shorten the call.
+func withAdminTimeout(cmd *cobra.Command, timeout time.Duration, run func(context.Context, api.AdminServiceClient) error) error {
 	addr := viper.GetString("admin.server")
 	if addr == "" {
 		return errors.New("set --server, or admin.server in the configuration file")
 	}
-	ctx, cancel := context.WithTimeout(cmd.Context(), adminTimeout)
-	defer cancel()
-	token, err := adminToken(ctx, oidcLogin{
+	loginCtx, cancelLogin := context.WithTimeout(cmd.Context(), adminTimeout)
+	defer cancelLogin()
+	token, err := adminToken(loginCtx, oidcLogin{
 		issuer:   viper.GetString("admin.issuer"),
 		clientID: viper.GetString("admin.client-id"),
 		scopes:   viper.GetStringSlice("admin.scopes"),
@@ -389,6 +400,8 @@ func withAdmin(cmd *cobra.Command, run func(context.Context, api.AdminServiceCli
 		return fmt.Errorf("configure the connection to %s: %w", addr, err)
 	}
 	defer conn.Close()
+	ctx, cancel := context.WithTimeout(cmd.Context(), timeout)
+	defer cancel()
 	ctx = metadata.AppendToOutgoingContext(ctx, "authorization", "Bearer "+token)
 	return run(ctx, api.NewAdminServiceClient(conn))
 }
@@ -402,10 +415,16 @@ type oidcLogin struct {
 	prompt   io.Writer // Gets the URL and the code of the device login.
 }
 
+// key identifies the login. A cached token is for one issuer, one client ID and one list of
+// scopes. After a change of one of them, the token is not valid for the new login.
+func (l oidcLogin) key() string {
+	return l.issuer + "|" + l.clientID + "|" + strings.Join(l.scopes, " ")
+}
+
 // adminToken returns an access token. It uses the cached token if it is valid, or refreshes it.
 // If neither works, it does a device login (RFC 8628) and caches the new token.
 func adminToken(ctx context.Context, l oidcLogin) (string, error) {
-	cached, _ := readToken(l.cache)
+	cached, _ := readToken(l.cache, l.key())
 	if cached.Valid() {
 		return cached.AccessToken, nil
 	}
@@ -435,7 +454,7 @@ func adminToken(ctx context.Context, l oidcLogin) (string, error) {
 			return "", err
 		}
 	}
-	if err = writeToken(l.cache, token); err != nil {
+	if err = writeToken(l.cache, l.key(), token); err != nil {
 		return "", err
 	}
 	return token.AccessToken, nil
@@ -457,21 +476,32 @@ func deviceLogin(ctx context.Context, c *oauth2.Config, prompt io.Writer) (*oaut
 	return token, nil
 }
 
-func readToken(path string) (*oauth2.Token, error) {
+// cachedToken is the content of the token cache.
+type cachedToken struct {
+	oauth2.Token
+
+	Login string `json:"login"` // The key of the login that got the token.
+}
+
+// readToken returns the cached token. If the cache is for another login, it returns no token.
+func readToken(path, login string) (*oauth2.Token, error) {
 	data, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	var t oauth2.Token
-	if err = json.Unmarshal(data, &t); err != nil {
+	var c cachedToken
+	if err = json.Unmarshal(data, &c); err != nil {
 		return nil, err
 	}
-	return &t, nil
+	if c.Login != login {
+		return nil, errors.New("the token is for another login")
+	}
+	return &c.Token, nil
 }
 
-// writeToken writes t to path with mode 0600, through a temporary file.
-func writeToken(path string, t *oauth2.Token) error {
-	data, err := json.Marshal(t) //nolint:gosec // The cache must keep the token. The file has mode 0600.
+// writeToken writes t for the login to path with mode 0600, through a temporary file.
+func writeToken(path, login string, t *oauth2.Token) error {
+	data, err := json.Marshal(cachedToken{Token: *t, Login: login})
 	if err != nil {
 		return err
 	}

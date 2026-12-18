@@ -47,7 +47,10 @@ func (s *AdminService) CreateEnrollmentKey(ctx context.Context, req *api.CreateE
 	}
 	name := strings.TrimSpace(req.GetName())
 	if !keyNamePattern.MatchString(name) {
-		return nil, status.Error(codes.InvalidArgument, "the name must have 1 to 64 lowercase letters, digits, '.', '-' or '_'")
+		return nil, status.Error(
+			codes.InvalidArgument,
+			"the name has 1 to 64 characters. It starts with a lowercase letter or a digit. After that, it can have lowercase letters, digits, '.', '-' and '_'",
+		)
 	}
 	var expires time.Time
 	if req.GetExpires() != 0 {

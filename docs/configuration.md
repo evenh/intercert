@@ -86,7 +86,7 @@ Without `server.oidc.issuer`, the admin API and the web UI are off.
 | `client.enrollment-key-file` | `--enrollment-key-file` | | File with the enrollment key. The client reads it only to enroll. |
 | `client.server-ca-file` | `--server-ca-file` | the system roots | PEM file with the CA certificates for the server certificate. |
 | `client.metrics-addr` | `--metrics-addr` | | Address of the `/metrics` listener, for example `127.0.0.1:6302`. Off if empty. |
-| `client.retry-period` | `--retry-period` | `336h` | How long the client tries again after a failed certificate request or a failed delivery (an output or a hook). The delay doubles from 1 second to 1 hour. Then the client asks again each hour. |
+| `client.retry-period` | `--retry-period` | `336h` | How long the client tries again after a failed certificate request or a failed delivery (an output or a hook). The delay doubles from 1 second to 1 hour. Then the client asks again at each reconcile (each hour by default). |
 | `client.certificates` | | | Required. The DNS names, each with at least one output, hooks and a check address. See "Client outputs and hooks" in the README. |
 
 `intercert client --service` runs the client under the Windows service control manager.

@@ -11,6 +11,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
+	"github.com/evenh/intercert/pkg/config"
 )
 
 // registerPolicy adds the routes of the policy and the enrollment keys.
@@ -151,12 +152,10 @@ func (u *ui) createKey(w http.ResponseWriter, r *http.Request, p principal) {
 	req := &api.CreateEnrollmentKeyRequest{Name: r.PostFormValue("name")}
 	var err error
 	if date := r.PostFormValue("expires"); date != "" {
-		var t time.Time
-		if t, err = time.ParseInLocation(time.DateOnly, date, time.Local); err != nil {
+		if req.Expires, err = config.ExpiryEndOfDay(date); err != nil {
 			u.fail(w, r, p, status.Error(codes.InvalidArgument, "the expiry date must be like 2027-01-31"))
 			return
 		}
-		req.Expires = t.AddDate(0, 0, 1).Unix() // The key is valid on the whole day.
 	}
 	res, err := u.admin.CreateEnrollmentKey(r.Context(), req)
 	u.logWeb(r, p, "create_enrollment_key", err, "key", req.GetName())

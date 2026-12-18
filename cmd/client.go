@@ -33,7 +33,7 @@ func init() {
 	clientCmd.PersistentFlags().String("metrics-addr", "",
 		"Address of the /metrics listener, for example 127.0.0.1:6302. If empty, the listener is off")
 	clientCmd.PersistentFlags().Duration("retry-period", defaultRetryPeriod,
-		"How long the client tries again after a failed certificate request. Then it asks again each hour")
+		"How long the client tries again after a failed certificate request. Then it asks again at each reconcile (each hour by default)")
 	clientCmd.Flags().Bool("service", false, "Run under the Windows service control manager. The log goes to client.log in the storage directory")
 
 	// The configuration file can also set each flag, under the "client" key.

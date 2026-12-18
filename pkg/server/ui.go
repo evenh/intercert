@@ -159,8 +159,7 @@ func staticVersion() string {
 }
 
 // templateFuncs returns the functions of the templates.
-func templateFuncs() template.FuncMap {
-	version := staticVersion()
+func templateFuncs(version string) template.FuncMap {
 	return template.FuncMap{
 		"static":  func(name string) string { return "/static/" + name + "?v=" + version },
 		"minutes": func(seconds int64) int64 { return seconds / 60 }, //nolint:mnd // Seconds in a minute.
@@ -265,8 +264,9 @@ func holderState(h *api.CertificateHolder) string {
 // parsePages returns one template for each page, with the layout.
 func parsePages() (map[string]*template.Template, error) {
 	pages := map[string]*template.Template{}
+	funcs := templateFuncs(staticVersion()) // The hash of the static files is made once.
 	for _, name := range []string{"machines", "machine", "audit", "check", "error", "policy", "keys", "key_created", "insights", "settings", "certificates"} {
-		t, err := template.New(name).Funcs(templateFuncs()).
+		t, err := template.New(name).Funcs(funcs).
 			ParseFS(webFiles, "web/templates/layout.html", "web/templates/"+name+".html")
 		if err != nil {
 			return nil, fmt.Errorf("parse the template %s: %w", name, err)
@@ -311,9 +311,6 @@ func (u *ui) register(mux *http.ServeMux) {
 // login, and a POST gets 401.
 func (u *ui) withSession(h func(http.ResponseWriter, *http.Request, principal)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.Header().Set("Content-Security-Policy", contentSecurityPolicy)
-		w.Header().Set("X-Content-Type-Options", "nosniff")
-		w.Header().Set("Referrer-Policy", "same-origin")
 		var s session
 		if c, err := r.Cookie(sessionCookie); err == nil && u.verifyCookie(c.Value, &s) == nil &&
 			time.Now().Unix() < s.Expires {
@@ -493,6 +490,8 @@ func (u *ui) page(p principal, title, nav string, data any) page {
 func (u *ui) render(w http.ResponseWriter, r *http.Request, code int, name string, data page) {
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.Header().Set("Content-Security-Policy", contentSecurityPolicy)
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	w.Header().Set("Referrer-Policy", "same-origin")
 	w.WriteHeader(code)
 	if err := u.pages[name].ExecuteTemplate(w, "layout", data); err != nil {
 		u.logger.ErrorContext(r.Context(), "cannot render the page", "page", name, "error", err)
@@ -514,6 +513,8 @@ func httpStatus(err error) int {
 		return http.StatusTooManyRequests
 	case codes.Unavailable:
 		return http.StatusServiceUnavailable
+	case codes.Unimplemented:
+		return http.StatusNotImplemented
 	default:
 		return http.StatusInternalServerError
 	}
@@ -660,11 +661,11 @@ func matches(m *api.Machine, q string) bool {
 		return true
 	}
 	fields := []string{
-		m.GetId(), strings.ToLower(m.GetHostname()), strings.ToLower(m.GetState().String()),
+		strings.ToLower(m.GetId()), strings.ToLower(m.GetHostname()), strings.ToLower(m.GetState().String()),
 		strings.ToLower(m.GetEnrollmentKey()),
 	}
 	for _, n := range m.GetNames() {
-		fields = append(fields, n.GetDnsName())
+		fields = append(fields, strings.ToLower(n.GetDnsName()))
 	}
 	return slices.ContainsFunc(fields, func(f string) bool { return strings.Contains(f, q) })
 }

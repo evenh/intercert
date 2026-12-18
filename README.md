@@ -25,7 +25,7 @@ intercert gets certificates for machines that the ACME CA cannot reach.
    P-384.
 6. When the server renews a certificate, it sends an event to the clients that use it, on all
    replicas. The clients then get the new certificate.
-7. Each hour, the client asks for all its names again. It writes an output only if the
+7. At each reconcile (each hour by default), the client asks for all its names again. It writes an output only if the
    output does not have the certificate. Thus it also gets a certificate that it missed, for example an early
    renewal that the CA asked for (ARI). The client also asks again after each new renewal
    stream, and when an operator sends `SIGHUP` to the client (not on Windows).
@@ -295,7 +295,8 @@ shell. A hook gets these environment variables:
 - `INTERCERT_NAME`, `INTERCERT_SERIAL`, `INTERCERT_THUMBPRINT` (SHA-1, as Windows shows it) and
   `INTERCERT_NOT_AFTER`.
 - From the outputs: `INTERCERT_CERT_PATH`, `INTERCERT_KEY_PATH`, `INTERCERT_BUNDLE_PATH`,
-  `INTERCERT_PFX_PATH` and `INTERCERT_STORE`.
+  `INTERCERT_PFX_PATH` and `INTERCERT_STORE`. If two outputs of the same type set the same
+  variable, the last output wins.
 
 If a hook fails, the client logs the first 1024 bytes of its output, and does not run the next
 hooks. A failed output or a failed hook gets the same retries as a failed request: the first
@@ -366,6 +367,8 @@ with the recovery actions, the log file and the update. In short:
 
 ```powershell
 sc.exe create intercert binPath= "C:\intercert\intercert.exe client --service --config C:\intercert\config.yaml" start= delayed-auto
+sc.exe failure intercert reset= 86400 actions= restart/60000/restart/60000/restart/300000
+sc.exe failureflag intercert 1
 sc.exe start intercert
 ```
 

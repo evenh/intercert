@@ -58,9 +58,17 @@ The release also has a `.deb` package and an `.rpm` package with the same unit. 
     intercert_storage: /var/lib/intercert
     intercert_key_file: /etc/intercert/enroll.key
 
+- name: Download the release
+  ansible.builtin.get_url:
+    url: "https://github.com/evenh/intercert/releases/download/v{{ intercert_version }}/intercert_Linux_x86_64.tar.gz"
+    dest: /var/tmp/intercert.tar.gz
+    # The release has a file with the checksums. Ansible reads the checksum of this file from it.
+    checksum: "sha256:https://github.com/evenh/intercert/releases/download/v{{ intercert_version }}/checksums.txt"
+    mode: "0600"
+
 - name: Install the binary
   ansible.builtin.unarchive:
-    src: "https://github.com/evenh/intercert/releases/download/v{{ intercert_version }}/intercert_Linux_x86_64.tar.gz"
+    src: /var/tmp/intercert.tar.gz
     dest: /usr/local/bin
     remote_src: true
     include: [intercert]
@@ -171,6 +179,9 @@ The release also has a `.deb` package and an `.rpm` package with the same unit. 
   ansible.windows.win_get_url:
     url: "https://github.com/evenh/intercert/releases/download/v{{ intercert_version }}/intercert_Windows_x86_64.zip"
     dest: 'C:\intercert\intercert.zip'
+    # The release has a file with the checksums. Ansible reads the checksum of this file from it.
+    checksum_url: "https://github.com/evenh/intercert/releases/download/v{{ intercert_version }}/checksums.txt"
+    checksum_algorithm: sha256
 
 - name: Install the binary
   community.windows.win_unzip:
@@ -201,6 +212,13 @@ The release also has a `.deb` package and an `.rpm` package with the same unit. 
     path: 'C:\intercert\intercert.exe client --service --config C:\intercert\config.yaml'
     start_mode: auto
     state: started
+
+- name: Restart the service after a failure
+  ansible.windows.win_command: '{{ item }}'
+  loop:
+    - sc.exe failure intercert reset= 86400 actions= restart/60000/restart/60000/restart/300000
+    - sc.exe failureflag intercert 1
+  changed_when: false
 ```
 
 The Windows service runs as LocalSystem. Remove the access of other users to `C:\intercert`,
