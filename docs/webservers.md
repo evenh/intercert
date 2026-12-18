@@ -10,7 +10,7 @@ certificate. New connections get the new one.
 2. The client writes the new files. It writes each file to a temporary file and then renames it, so a web server never reads half a file.
 3. The client runs the hooks of the name, in order. A hook tells the web server to load the files again.
 4. If a hook fails, the client does not run the next hooks. It runs all hooks again at the next
-   reconcile (each hour), until they succeed.
+   reconcile (each hour by default), until they succeed.
 
 | Server | Hook | What the server does |
 |---|---|---|

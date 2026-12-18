@@ -77,3 +77,11 @@ CREATE TABLE renew_claims (
     claimed  timestamptz NOT NULL,
     lease    timestamptz
 );
+
+-- Settings that an administrator changes at run time. All replicas read them. A missing row means
+-- the default of the server.
+CREATE TABLE settings (
+    key     text PRIMARY KEY,
+    value   text NOT NULL,
+    updated timestamptz NOT NULL DEFAULT now()
+);

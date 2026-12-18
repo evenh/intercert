@@ -1,0 +1,14 @@
+{{define "content"}}
+<h1 class="h4 mb-3">Settings</h1>
+<p class="text-secondary">All machines get these settings from the server. A machine reads them when it pings the server, so a change reaches each machine within 10 minutes.</p>
+<div class="panel p-3">
+  <form method="post" action="/settings" class="row g-3 align-items-end">
+    <div class="col-md-4">
+      <label class="form-label" for="reconcile_minutes">Reconcile interval (minutes)</label>
+      <input id="reconcile_minutes" name="reconcile_minutes" type="number" class="form-control" required min="1" max="1440" value="{{minutes .Data.GetReconcileIntervalSeconds}}"{{if not .Admin}} disabled{{end}}>
+      <div class="form-text">The time between two times that a machine asks for each certificate. It is also the longest time that a machine can miss a renewal. From 1 to 1440.</div>
+    </div>
+    {{if .Admin}}<div class="col-md-4"><button class="btn btn-primary">Save</button></div>{{end}}
+  </form>
+</div>
+{{end}}

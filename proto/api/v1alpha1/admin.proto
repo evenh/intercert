@@ -231,6 +231,28 @@ message PolicyRule {
     string comment = 7;
 }
 
+// The settings that an administrator can change. All machines get them from the server.
+message Settings {
+    // The time between two reconciles of a client. Then the client asks for each certificate. A new
+    // value reaches a client within 10 minutes.
+    int64 reconcile_interval_seconds = 1;
+}
+
+message GetSettingsRequest {
+}
+
+message GetSettingsResponse {
+    Settings settings = 1;
+}
+
+message UpdateSettingsRequest {
+    Settings settings = 1;
+}
+
+message UpdateSettingsResponse {
+    Settings settings = 1;
+}
+
 message GetPolicyRequest {
 }
 
@@ -378,4 +400,6 @@ service AdminService {
     rpc DeletePolicyRule (DeletePolicyRuleRequest) returns (DeletePolicyRuleResponse) {}
     rpc MovePolicyRule (MovePolicyRuleRequest) returns (MovePolicyRuleResponse) {}
     rpc SetPolicyDefaults (SetPolicyDefaultsRequest) returns (SetPolicyDefaultsResponse) {}
+    rpc GetSettings (GetSettingsRequest) returns (GetSettingsResponse) {}
+    rpc UpdateSettings (UpdateSettingsRequest) returns (UpdateSettingsResponse) {}
 }

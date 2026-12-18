@@ -29,7 +29,7 @@ func TestClientWaitsForActiveRPCsDuringShutdown(t *testing.T) {
 		}
 		done := make(chan struct{})
 		go func() {
-			runClient(ctx, client, d, time.Hour, slog.New(slog.DiscardHandler))
+			runClient(ctx, client, d, newReconcileSchedule(), time.Hour, slog.New(slog.DiscardHandler))
 			close(done)
 		}()
 		<-client.issueStarted
@@ -53,7 +53,7 @@ func TestPingHasDeadline(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		start := time.Now()
-		if err := pingServer(t.Context(), &shutdownTestClient{}); !errors.Is(err, context.DeadlineExceeded) {
+		if err := pingServer(t.Context(), &shutdownTestClient{}, nil); !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("ping returned %v", err)
 		}
 		if elapsed := time.Since(start); elapsed != pingTimeout {

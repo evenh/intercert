@@ -25,10 +25,14 @@ import (
 )
 
 const (
-	pingInterval         = 10 * time.Minute
-	pingTimeout          = 10 * time.Second
-	reconcileInterval    = time.Hour
-	certificateQueueSize = 10
+	pingInterval = 10 * time.Minute
+	pingTimeout  = 10 * time.Second
+	// defaultReconcileInterval is the time between two reconciles until the server tells another
+	// time. The server has the setting. The limits are the same as in the server.
+	defaultReconcileInterval = time.Hour
+	minReconcileInterval     = time.Minute
+	maxReconcileInterval     = 24 * time.Hour
+	certificateQueueSize     = 10
 )
 
 // Run connects to the server and keeps the certificates of config up to date until ctx is canceled.
@@ -76,7 +80,8 @@ func Run(ctx context.Context, config *config.ClientConfig, userAgent string, log
 	defer conn.Close()
 
 	client := api.NewCertificateIssuerServiceClient(conn)
-	if err = pingServer(ctx, client); err != nil {
+	schedule := newReconcileSchedule()
+	if err = pingServer(ctx, client, schedule); err != nil {
 		if ctx.Err() != nil {
 			return nil
 		}
@@ -86,7 +91,7 @@ func Run(ctx context.Context, config *config.ClientConfig, userAgent string, log
 	wg.Go(func() {
 		renewIdentity(ctx, api.NewEnrollmentServiceClient(conn), id, logger.With("subsystem", "identity"))
 	})
-	runClient(ctx, client, d, config.RetryPeriod, logger)
+	runClient(ctx, client, d, schedule, config.RetryPeriod, logger)
 	return nil
 }
 
@@ -139,7 +144,7 @@ func validateConfig(c *config.ClientConfig) error {
 	return nil
 }
 
-func runClient(ctx context.Context, client api.CertificateIssuerServiceClient, d *delivery, retryPeriod time.Duration, logger *slog.Logger) {
+func runClient(ctx context.Context, client api.CertificateIssuerServiceClient, d *delivery, schedule *reconcileSchedule, retryPeriod time.Duration, logger *slog.Logger) {
 	domains := d.names()
 	jobs := make(chan certReq, certificateQueueSize)
 	r := newRetries(retryPeriod, jobs)
@@ -155,11 +160,11 @@ func runClient(ctx context.Context, client api.CertificateIssuerServiceClient, d
 	workers.Go(func() {
 		reconcile := func() { reconcileCertificates(ctx, domains, jobs) }
 		reconcile()
-		runPeriodically(ctx, reconcileInterval, reconcile)
+		schedule.run(ctx, reconcile)
 	})
 	workers.Go(func() {
 		runPeriodically(ctx, pingInterval, func() {
-			if err := pingServer(ctx, client); err != nil && ctx.Err() == nil {
+			if err := pingServer(ctx, client, schedule); err != nil && ctx.Err() == nil {
 				logger.WarnContext(ctx, "cannot ping the server", "error", err)
 			}
 		})

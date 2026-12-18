@@ -40,6 +40,8 @@ const (
 	AdminService_DeletePolicyRule_FullMethodName    = "/api.v1alpha1.AdminService/DeletePolicyRule"
 	AdminService_MovePolicyRule_FullMethodName      = "/api.v1alpha1.AdminService/MovePolicyRule"
 	AdminService_SetPolicyDefaults_FullMethodName   = "/api.v1alpha1.AdminService/SetPolicyDefaults"
+	AdminService_GetSettings_FullMethodName         = "/api.v1alpha1.AdminService/GetSettings"
+	AdminService_UpdateSettings_FullMethodName      = "/api.v1alpha1.AdminService/UpdateSettings"
 )
 
 // AdminServiceClient is the client API for AdminService service.
@@ -72,6 +74,8 @@ type AdminServiceClient interface {
 	DeletePolicyRule(ctx context.Context, in *DeletePolicyRuleRequest, opts ...grpc.CallOption) (*DeletePolicyRuleResponse, error)
 	MovePolicyRule(ctx context.Context, in *MovePolicyRuleRequest, opts ...grpc.CallOption) (*MovePolicyRuleResponse, error)
 	SetPolicyDefaults(ctx context.Context, in *SetPolicyDefaultsRequest, opts ...grpc.CallOption) (*SetPolicyDefaultsResponse, error)
+	GetSettings(ctx context.Context, in *GetSettingsRequest, opts ...grpc.CallOption) (*GetSettingsResponse, error)
+	UpdateSettings(ctx context.Context, in *UpdateSettingsRequest, opts ...grpc.CallOption) (*UpdateSettingsResponse, error)
 }
 
 type adminServiceClient struct {
@@ -292,6 +296,26 @@ func (c *adminServiceClient) SetPolicyDefaults(ctx context.Context, in *SetPolic
 	return out, nil
 }
 
+func (c *adminServiceClient) GetSettings(ctx context.Context, in *GetSettingsRequest, opts ...grpc.CallOption) (*GetSettingsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(GetSettingsResponse)
+	err := c.cc.Invoke(ctx, AdminService_GetSettings_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+func (c *adminServiceClient) UpdateSettings(ctx context.Context, in *UpdateSettingsRequest, opts ...grpc.CallOption) (*UpdateSettingsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(UpdateSettingsResponse)
+	err := c.cc.Invoke(ctx, AdminService_UpdateSettings_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // AdminServiceServer is the server API for AdminService service.
 // All implementations must embed UnimplementedAdminServiceServer
 // for forward compatibility.
@@ -322,6 +346,8 @@ type AdminServiceServer interface {
 	DeletePolicyRule(context.Context, *DeletePolicyRuleRequest) (*DeletePolicyRuleResponse, error)
 	MovePolicyRule(context.Context, *MovePolicyRuleRequest) (*MovePolicyRuleResponse, error)
 	SetPolicyDefaults(context.Context, *SetPolicyDefaultsRequest) (*SetPolicyDefaultsResponse, error)
+	GetSettings(context.Context, *GetSettingsRequest) (*GetSettingsResponse, error)
+	UpdateSettings(context.Context, *UpdateSettingsRequest) (*UpdateSettingsResponse, error)
 	mustEmbedUnimplementedAdminServiceServer()
 }
 
@@ -394,6 +420,12 @@ func (UnimplementedAdminServiceServer) MovePolicyRule(context.Context, *MovePoli
 }
 func (UnimplementedAdminServiceServer) SetPolicyDefaults(context.Context, *SetPolicyDefaultsRequest) (*SetPolicyDefaultsResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method SetPolicyDefaults not implemented")
+}
+func (UnimplementedAdminServiceServer) GetSettings(context.Context, *GetSettingsRequest) (*GetSettingsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method GetSettings not implemented")
+}
+func (UnimplementedAdminServiceServer) UpdateSettings(context.Context, *UpdateSettingsRequest) (*UpdateSettingsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method UpdateSettings not implemented")
 }
 func (UnimplementedAdminServiceServer) mustEmbedUnimplementedAdminServiceServer() {}
 func (UnimplementedAdminServiceServer) testEmbeddedByValue()                      {}
@@ -794,6 +826,42 @@ func _AdminService_SetPolicyDefaults_Handler(srv interface{}, ctx context.Contex
 	return interceptor(ctx, in, info, handler)
 }
 
+func _AdminService_GetSettings_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(GetSettingsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).GetSettings(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_GetSettings_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).GetSettings(ctx, req.(*GetSettingsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
+func _AdminService_UpdateSettings_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(UpdateSettingsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(AdminServiceServer).UpdateSettings(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: AdminService_UpdateSettings_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(AdminServiceServer).UpdateSettings(ctx, req.(*UpdateSettingsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // AdminService_ServiceDesc is the grpc.ServiceDesc for AdminService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -884,6 +952,14 @@ var AdminService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "SetPolicyDefaults",
 			Handler:    _AdminService_SetPolicyDefaults_Handler,
+		},
+		{
+			MethodName: "GetSettings",
+			Handler:    _AdminService_GetSettings_Handler,
+		},
+		{
+			MethodName: "UpdateSettings",
+			Handler:    _AdminService_UpdateSettings_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

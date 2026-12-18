@@ -255,9 +255,21 @@ func (s *IssuerService) IssueCert(ctx context.Context, req *api.IssueCertRequest
 	}, nil
 }
 
-// Ping returns "pong". Clients use it to make sure that the server is available.
-func (s *IssuerService) Ping(_ context.Context, _ *api.PingRequest) (*api.PingResponse, error) {
-	return &api.PingResponse{}, nil
+// Ping tells a client that the server is available. The response has the settings that a client
+// uses, so a change of the settings reaches each client with its next ping.
+func (s *IssuerService) Ping(ctx context.Context, _ *api.PingRequest) (*api.PingResponse, error) {
+	res := &api.PingResponse{}
+	if s.db == nil {
+		return res, nil
+	}
+	// A failure does not fail the ping. The client keeps the value that it has.
+	settings, err := store.LoadSettings(ctx, s.db)
+	if err != nil {
+		s.logger.WarnContext(ctx, "cannot read the settings for a ping", "error", err)
+		return res, nil
+	}
+	res.ReconcileIntervalSeconds = int64(settings.ReconcileInterval / time.Second)
+	return res, nil
 }
 
 // obtainTimeout limits one ACME order for a name, with the DNS-01 challenge and the wait for

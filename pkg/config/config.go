@@ -134,7 +134,7 @@ type ClientConfig struct {
 	// MetricsAddr is the address of the /metrics listener. If it is empty, the listener is off.
 	MetricsAddr string
 	// RetryPeriod is how long the client tries again after a failed certificate request. Then
-	// only the hourly reconcile asks again.
+	// only the reconcile asks again.
 	RetryPeriod time.Duration
 	// Certificates gives the DNS names of the client, each with its outputs and hooks.
 	Certificates []Certificate

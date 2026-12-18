@@ -30,7 +30,7 @@ intercert gets certificates for machines that the ACME CA cannot reach.
    renewal that the CA asked for (ARI).
 8. If a request fails, the client tries again with a delay that doubles from 1 second to 1
    hour. The log tells the time of the next attempt (`next_attempt`). After `--retry-period`
-   (default 14 days), the retries stop and only the hourly request of step 7 continues. A
+   (default 14 days), the retries stop and only the reconcile of step 7 continues. A
    decision of the policy gets no retry.
 
 ## Server configuration
@@ -293,8 +293,9 @@ binds the certificate to an IIS site.
 
 ### Certificate status
 
-After each delivery, the client reports the state of the certificate to the server. The hourly
-reconcile delivers each name, so a report comes at least once each hour. A report has:
+After each delivery, the client reports the state of the certificate to the server. The reconcile
+delivers each name, so a report comes at least once in each reconcile interval (see "Settings").
+A report has:
 
 - The serial and the SHA-256 fingerprint of the certificate that the outputs have.
 - If the certificate has a `check` address: the certificate that the address shows. The client
@@ -389,7 +390,7 @@ intercert admin policy-defaults --with-key manual --without-key manual
 - For an enrollment, only the rules without `names` apply. `deny` refuses the machine. `manual`
   keeps it pending.
 - `manual` for a DNS name means that an administrator decides. Until then, the client gets no
-  certificate for that name and asks again each hour.
+  certificate for that name and asks again at each reconcile.
 
 ### Wildcard names
 
@@ -467,11 +468,28 @@ intercert admin rule-add --action allow --key <name>      # add a rule at the en
 intercert admin rule-move <rule ID> up                    # move a rule up or down
 intercert admin rule-delete <rule ID>                     # delete a rule
 intercert admin policy-defaults --with-key manual --without-key manual
+intercert admin settings                                  # the settings of the server
+intercert admin settings-set --reconcile-interval 30m     # change a setting (see "Settings")
 ```
 
 A revoke or a deny of a machine applies on all replicas in not more than 30 seconds. A change of a
 rule, a key or a name applies at the next request. Each decision goes to the
 `admin_audit` table with the name and the subject of the user, in the same transaction.
+
+### Settings
+
+The database holds the settings that an administrator can change at run time. All replicas read
+them. Use the Settings page of the web UI or `intercert admin settings-set`.
+
+| Setting | Default | Description |
+|---|---|---|
+| Reconcile interval | `1h` | The time between two times that a client asks for each certificate. The limits are 1 minute and 24 hours. |
+
+A client gets the settings in the response of each ping, so a change reaches it within 10 minutes.
+The reconcile is the second protection for a renewal that the client did not get as an event. The
+client also reconciles at start and after each new renewal stream. A short interval gives a smaller
+delay for a missed event, and more calls to the server. A client that cannot reach the server
+keeps its last value.
 
 ### Roles
 
@@ -481,8 +499,8 @@ A user with a role from `server.oidc.admin-roles` has the `admin` role, and a us
 
 | Role | Calls |
 |---|---|
-| `viewer` | `ListMachines`, `GetMachine`, `ListAudit`, `GetPolicy`, `ListEnrollmentKeys`, `GetInsights`, `CheckCertificate` |
-| `admin` | All calls of `viewer`, and `ApproveMachine`, `DenyMachine`, `RevokeMachine`, `DecideNames`, `RenewCertificate`, `CreateEnrollmentKey`, `DeleteEnrollmentKey`, `CreatePolicyRule`, `UpdatePolicyRule`, `DeletePolicyRule`, `MovePolicyRule`, `SetPolicyDefaults`, `ClearAcmePause` |
+| `viewer` | `ListMachines`, `GetMachine`, `ListAudit`, `GetPolicy`, `ListEnrollmentKeys`, `GetInsights`, `CheckCertificate`, `GetSettings` |
+| `admin` | All calls of `viewer`, and `ApproveMachine`, `DenyMachine`, `RevokeMachine`, `DecideNames`, `RenewCertificate`, `CreateEnrollmentKey`, `DeleteEnrollmentKey`, `CreatePolicyRule`, `UpdatePolicyRule`, `DeletePolicyRule`, `MovePolicyRule`, `SetPolicyDefaults`, `ClearAcmePause`, `UpdateSettings` |
 | any token | `WhoAmI` |
 
 ### Audit of the administrators
@@ -498,6 +516,7 @@ the DNS names and a detail. The server removes entries after `server.history-ret
 | `create_enrollment_key`, `delete_enrollment_key` | A key. The detail has the name of the key, never the key. |
 | `create_policy_rule`, `update_policy_rule`, `delete_policy_rule`, `move_policy_rule` | A rule. The detail tells the rule. |
 | `set_policy_defaults` | The two defaults of the policy. |
+| `update_settings` | The settings of the server. The detail has the new values. |
 | `renew_certificate`, `renew_certificate_failed` | A forced renewal. The server writes it after the renewal, also for a failed one, because the CA counted the order. |
 | `clear_acme_pause` | An administrator ended the wait after a failed order. |
 
@@ -511,6 +530,7 @@ are in the UI:
   API calls it `approved`.
 - **Policy** and **Keys**: the rules, the two defaults and the enrollment keys.
 - **Insights**: the certificates, the rate limits and the names that wait.
+- **Settings**: the settings that all machines get from the server.
 - **Audit** and **Check**: the actions of the administrators, and the certificate check.
 
 An admin can decide machines and names, change the policy, make keys, renew a certificate and end

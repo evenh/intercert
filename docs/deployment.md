@@ -48,7 +48,7 @@ The machines authenticate with client certificates, so TLS must end in the serve
   ping after one minute without traffic. Set the idle timeout of the load balancer to more than
   one minute. If the load balancer closes a stream, the client connects again. After each new
   connection, the client asks for each certificate, so it gets at once what it did not get while
-  the stream was closed. The reconcile of the client (each hour) is the second protection.
+  the stream was closed. The reconcile of the client (each hour by default, see "Settings" in the README) is the second protection.
 - No sticky sessions are necessary. A renewal event gets to the stream on each replica.
 
 ### The address of the machine
@@ -110,7 +110,7 @@ of them is for the notification listener. A burst of requests waits for a free c
 - Connect to Postgres directly, or through a pooler in session mode. The notification listener
   needs a session (`LISTEN`). In the transaction mode of PgBouncer, the notifications do not
   arrive. Then a lock waits up to 5 seconds, a renewal event comes only with the reconcile of
-  the client (each hour), and a check request times out.
+  the client, and a check request times out.
 
 ### What happens when something fails
 

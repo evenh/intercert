@@ -28,7 +28,7 @@ type certReq struct {
 
 // retries schedules the retries of failed certificate requests, with a delay that doubles up to
 // maxRetryDelay. Each name has at most one scheduled retry. If a name fails for longer than
-// period, the retries stop, and only the hourly reconcile asks again.
+// period, the retries stop, and only the reconcile asks again.
 type retries struct {
 	period time.Duration
 	jobs   chan<- certReq
@@ -153,7 +153,7 @@ func processCertRequest(
 	if ctx.Err() != nil {
 		return
 	}
-	// A retry cannot change a decision of the policy. The hourly reconcile asks again.
+	// A retry cannot change a decision of the policy. The reconcile asks again.
 	if code := status.Code(err); code == codes.FailedPrecondition || code == codes.PermissionDenied {
 		r.reset(job.DNSName)
 		log.WarnContext(ctx, "the server does not allow the certificate now", "error", err)
@@ -161,7 +161,7 @@ func processCertRequest(
 	}
 	next, ok := r.schedule(ctx, job)
 	if !ok {
-		log.WarnContext(ctx, "the certificate request failed and the retry period has ended, the hourly reconcile asks again",
+		log.WarnContext(ctx, "the certificate request failed and the retry period has ended, the reconcile asks again",
 			"retry_period", r.period, "error", err)
 		return
 	}

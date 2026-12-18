@@ -169,9 +169,12 @@ func (*PingRequest) Descriptor() ([]byte, []int) {
 }
 
 type PingResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	unknownFields protoimpl.UnknownFields
-	sizeCache     protoimpl.SizeCache
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The time between two reconciles of the client, from the settings of the server. The client
+	// asks for each certificate after this time. 0 means that the client uses its own default.
+	ReconcileIntervalSeconds int64 `protobuf:"varint,1,opt,name=reconcile_interval_seconds,json=reconcileIntervalSeconds,proto3" json:"reconcile_interval_seconds,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
 }
 
 func (x *PingResponse) Reset() {
@@ -202,6 +205,13 @@ func (x *PingResponse) ProtoReflect() protoreflect.Message {
 // Deprecated: Use PingResponse.ProtoReflect.Descriptor instead.
 func (*PingResponse) Descriptor() ([]byte, []int) {
 	return file_api_v1alpha1_issuer_proto_rawDescGZIP(), []int{3}
+}
+
+func (x *PingResponse) GetReconcileIntervalSeconds() int64 {
+	if x != nil {
+		return x.ReconcileIntervalSeconds
+	}
+	return 0
 }
 
 type OnCertificateRenewalRequest struct {
@@ -406,8 +416,9 @@ const file_api_v1alpha1_issuer_proto_rawDesc = "" +
 	"\vprivate_key\x18\x02 \x01(\tR\n" +
 	"privateKey\x12\x14\n" +
 	"\x05names\x18\x03 \x03(\tR\x05names\"\r\n" +
-	"\vPingRequest\"\x0e\n" +
-	"\fPingResponse\":\n" +
+	"\vPingRequest\"L\n" +
+	"\fPingResponse\x12<\n" +
+	"\x1areconcile_interval_seconds\x18\x01 \x01(\x03R\x18reconcileIntervalSeconds\":\n" +
 	"\x1bOnCertificateRenewalRequest\x12\x1b\n" +
 	"\tdns_names\x18\x01 \x03(\tR\bdnsNames\"T\n" +
 	"\x1cOnCertificateRenewalResponse\x12\x19\n" +

@@ -24,6 +24,9 @@ message PingRequest {
 }
 
 message PingResponse {
+    // The time between two reconciles of the client, from the settings of the server. The client
+    // asks for each certificate after this time. 0 means that the client uses its own default.
+    int64 reconcile_interval_seconds = 1;
 }
 
 message OnCertificateRenewalRequest {

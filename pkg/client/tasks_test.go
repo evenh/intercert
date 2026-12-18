@@ -85,3 +85,50 @@ func (s *renewalTestStream) Recv() (*api.OnCertificateRenewalResponse, error) {
 	}
 	return nil, io.EOF
 }
+
+// TestReconcileScheduleFollowsServer makes sure that the client waits for the interval of the
+// server, that a new interval starts a new wait, and that an interval outside the limits does not
+// pass.
+func TestReconcileScheduleFollowsServer(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		s := newReconcileSchedule()
+		var runs atomic.Int32
+		done := make(chan struct{})
+		go func() { defer close(done); s.run(ctx, func() { runs.Add(1) }) }()
+
+		time.Sleep(defaultReconcileInterval - time.Second)
+		synctest.Wait()
+		if runs.Load() != 0 {
+			t.Fatalf("%d runs before the default interval", runs.Load())
+		}
+		s.set(600) // Ten minutes: the wait starts again.
+		time.Sleep(10*time.Minute - time.Second)
+		synctest.Wait()
+		if runs.Load() != 0 {
+			t.Fatalf("%d runs before the new interval", runs.Load())
+		}
+		time.Sleep(time.Second)
+		synctest.Wait()
+		if runs.Load() != 1 {
+			t.Fatalf("%d runs after the new interval, want 1", runs.Load())
+		}
+		s.set(0) // The server did not tell: no change.
+		time.Sleep(10 * time.Minute)
+		synctest.Wait()
+		if runs.Load() != 2 {
+			t.Fatalf("%d runs, want 2", runs.Load())
+		}
+		s.set(1) // One second is less than the limit.
+		if got := s.get(); got != minReconcileInterval {
+			t.Errorf("interval = %v, want the lower limit %v", got, minReconcileInterval)
+		}
+		s.set(1 << 40)
+		if got := s.get(); got != maxReconcileInterval {
+			t.Errorf("interval = %v, want the upper limit %v", got, maxReconcileInterval)
+		}
+		cancel()
+		<-done
+	})
+}

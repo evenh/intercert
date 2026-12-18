@@ -21,13 +21,13 @@ TLS-ALPN-01 challenges.
 | `main.go`, `cmd/` | Cobra commands: `serve`, `client`, `client enroll`, `admin` (the admin API with a device login: machines, keys, policy, renew, audit), `version`. Viper reads the configuration from `--config` or `~/.intercert/config.yaml`. `client --service` runs under the Windows service control manager. |
 | `proto/api/v1alpha1/` | API definition, one file for each service: `issuer.proto`, `enrollment.proto`, `admin.proto`. `certificate.proto` has the messages that they share. Run `make proto` after a change (`buf` is necessary). |
 | `pkg/api/v1alpha1/` | Generated code. Do not edit it by hand. |
-| `pkg/server/` | Issuer service (CertMagic), policy (domain allowlist in the configuration, enrollment keys, rules and defaults in the database), enrollment service, distribution of renewal events, the audit, metrics (`metrics.go` for gRPC and the HTTP listener, `dbmetrics.go` for the metrics from the database) and auth interceptors, the admin API (`admin.go`, `admin_policy.go` for keys and rules, `insights.go` for the Insights page and the record of ACME orders), the HTTP listener (`/healthz`, `/readyz`, `/metrics`), the PROXY v2 listener (`proxyproto.go`), the web UI (`ui.go`, `ui_policy.go`, templates and static files in `web/`), the server certificate sources. |
+| `pkg/server/` | Issuer service (CertMagic), policy (domain allowlist in the configuration, enrollment keys, rules and defaults in the database), enrollment service, distribution of renewal events, the audit, metrics (`metrics.go` for gRPC and the HTTP listener, `dbmetrics.go` for the metrics from the database) and auth interceptors, the admin API (`admin.go`, `admin_policy.go` for keys and rules, `admin_settings.go` for the settings, `insights.go` for the Insights page and the record of ACME orders), the HTTP listener (`/healthz`, `/readyz`, `/metrics`), the PROXY v2 listener (`proxyproto.go`), the web UI (`ui.go`, `ui_policy.go`, templates and static files in `web/`), the server certificate sources. |
 | `pkg/identity/` | Identity CA, `MachineID` (SHA-256 of the SPKI), enrollment keys and `TLSConfig`, which the server and the client share. |
 | `pkg/tlscheck/` | `Presented` (the certificate that a TLS host shows) and `Info`. The certificate check of the server and of the client use it. |
 | `pkg/store/storetest/` | `OpenDB(t)`: a migrated test database in its own schema, for tests outside `pkg/store`. |
 | `pkg/client/` | Client run loop, worker queue, renewal stream, reconcile, delivery to the outputs and the hooks. |
 | `pkg/client/output/` | Output types (`pem`, `pem-bundle`, `pkcs12`, `windows-store`). To add a type, add a file with its `Factory`, a line in `factories`, and a row in `TestOutputs`. |
-| `pkg/store/` | Postgres: `Open` (pgx, embedded migrations under an advisory lock), `PostgresStorage`, the CertMagic storage (AES-256-GCM values, lease locks, a wake-up of the waiters on unlock), `Notify`/`Listen`, the fan-out of renewals, unlocks and check requests to all replicas, the certificate status of the machines, the policy (`policy.go`), the ACME events, pauses and orders of the machines (`acme.go`), the forced-renewal claims (`renew.go`) and `Prune`. |
+| `pkg/store/` | Postgres: `Open` (pgx, embedded migrations under an advisory lock), `PostgresStorage`, the CertMagic storage (AES-256-GCM values, lease locks, a wake-up of the waiters on unlock), `Notify`/`Listen`, the fan-out of renewals, unlocks and check requests to all replicas, the certificate status of the machines, the policy (`policy.go`), the ACME events, pauses and orders of the machines (`acme.go`), the forced-renewal claims (`renew.go`), the settings (`settings.go`) and `Prune`. |
 | `pkg/dnsprovider/` | DNS providers for libdns (DigitalOcean, Route 53, Google Cloud DNS). To add a provider, add a `case` in `New` and a constructor file. |
 | `pkg/doh/` | `Proxy`: a DNS server on the loopback address that sends each query to a DNS over HTTPS resolver. If `server.dns-over-https` is set, `serve` starts it, and the ACME client and the DNS-01 solver of CertMagic use it. Do not route Postgres or OIDC through it. |
 | `pkg/logging/` | `NewLogger(w, debug)` and the bridge from CertMagic (zap) to slog. |
@@ -207,6 +207,9 @@ each DNS name.
   - A metric label must never be a serial number, a fingerprint, a machine ID or another value
     with many members. Use a DNS name or a fixed state. `dbCollector` reads the database at most each
     30 seconds.
+- Settings that an administrator changes at run time are in the `settings` table
+  (`store.LoadSettings`). Do not add a configuration key for such a value. A client gets a setting in
+  the response of `Ping`. Each new setting needs a limit in `UpdateSettings` and an audit detail.
 - Notifications are not reliable. Postgres does not keep a notification for a connection that is
   down. Do not use a notification as the only way to tell a replica or a client about a change.
   `Listen` pings its connection and calls `gap` after a new connection, so that the replica sends

@@ -1802,6 +1802,221 @@ func (x *PolicyRule) GetComment() string {
 	return ""
 }
 
+// The settings that an administrator can change. All machines get them from the server.
+type Settings struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The time between two reconciles of a client. Then the client asks for each certificate. A new
+	// value reaches a client within 10 minutes.
+	ReconcileIntervalSeconds int64 `protobuf:"varint,1,opt,name=reconcile_interval_seconds,json=reconcileIntervalSeconds,proto3" json:"reconcile_interval_seconds,omitempty"`
+	unknownFields            protoimpl.UnknownFields
+	sizeCache                protoimpl.SizeCache
+}
+
+func (x *Settings) Reset() {
+	*x = Settings{}
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[31]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *Settings) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*Settings) ProtoMessage() {}
+
+func (x *Settings) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[31]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use Settings.ProtoReflect.Descriptor instead.
+func (*Settings) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{31}
+}
+
+func (x *Settings) GetReconcileIntervalSeconds() int64 {
+	if x != nil {
+		return x.ReconcileIntervalSeconds
+	}
+	return 0
+}
+
+type GetSettingsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetSettingsRequest) Reset() {
+	*x = GetSettingsRequest{}
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[32]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetSettingsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetSettingsRequest) ProtoMessage() {}
+
+func (x *GetSettingsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[32]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetSettingsRequest.ProtoReflect.Descriptor instead.
+func (*GetSettingsRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{32}
+}
+
+type GetSettingsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Settings      *Settings              `protobuf:"bytes,1,opt,name=settings,proto3" json:"settings,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *GetSettingsResponse) Reset() {
+	*x = GetSettingsResponse{}
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[33]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *GetSettingsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*GetSettingsResponse) ProtoMessage() {}
+
+func (x *GetSettingsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[33]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use GetSettingsResponse.ProtoReflect.Descriptor instead.
+func (*GetSettingsResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{33}
+}
+
+func (x *GetSettingsResponse) GetSettings() *Settings {
+	if x != nil {
+		return x.Settings
+	}
+	return nil
+}
+
+type UpdateSettingsRequest struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Settings      *Settings              `protobuf:"bytes,1,opt,name=settings,proto3" json:"settings,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateSettingsRequest) Reset() {
+	*x = UpdateSettingsRequest{}
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[34]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateSettingsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateSettingsRequest) ProtoMessage() {}
+
+func (x *UpdateSettingsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[34]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateSettingsRequest.ProtoReflect.Descriptor instead.
+func (*UpdateSettingsRequest) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{34}
+}
+
+func (x *UpdateSettingsRequest) GetSettings() *Settings {
+	if x != nil {
+		return x.Settings
+	}
+	return nil
+}
+
+type UpdateSettingsResponse struct {
+	state         protoimpl.MessageState `protogen:"open.v1"`
+	Settings      *Settings              `protobuf:"bytes,1,opt,name=settings,proto3" json:"settings,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *UpdateSettingsResponse) Reset() {
+	*x = UpdateSettingsResponse{}
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[35]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *UpdateSettingsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*UpdateSettingsResponse) ProtoMessage() {}
+
+func (x *UpdateSettingsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[35]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use UpdateSettingsResponse.ProtoReflect.Descriptor instead.
+func (*UpdateSettingsResponse) Descriptor() ([]byte, []int) {
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{35}
+}
+
+func (x *UpdateSettingsResponse) GetSettings() *Settings {
+	if x != nil {
+		return x.Settings
+	}
+	return nil
+}
+
 type GetPolicyRequest struct {
 	state         protoimpl.MessageState `protogen:"open.v1"`
 	unknownFields protoimpl.UnknownFields
@@ -1810,7 +2025,7 @@ type GetPolicyRequest struct {
 
 func (x *GetPolicyRequest) Reset() {
 	*x = GetPolicyRequest{}
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[31]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[36]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1822,7 +2037,7 @@ func (x *GetPolicyRequest) String() string {
 func (*GetPolicyRequest) ProtoMessage() {}
 
 func (x *GetPolicyRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[31]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[36]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1835,7 +2050,7 @@ func (x *GetPolicyRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPolicyRequest.ProtoReflect.Descriptor instead.
 func (*GetPolicyRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{31}
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{36}
 }
 
 type GetPolicyResponse struct {
@@ -1851,7 +2066,7 @@ type GetPolicyResponse struct {
 
 func (x *GetPolicyResponse) Reset() {
 	*x = GetPolicyResponse{}
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[32]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[37]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1863,7 +2078,7 @@ func (x *GetPolicyResponse) String() string {
 func (*GetPolicyResponse) ProtoMessage() {}
 
 func (x *GetPolicyResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[32]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[37]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1876,7 +2091,7 @@ func (x *GetPolicyResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetPolicyResponse.ProtoReflect.Descriptor instead.
 func (*GetPolicyResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{32}
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{37}
 }
 
 func (x *GetPolicyResponse) GetRules() []*PolicyRule {
@@ -1910,7 +2125,7 @@ type CreatePolicyRuleRequest struct {
 
 func (x *CreatePolicyRuleRequest) Reset() {
 	*x = CreatePolicyRuleRequest{}
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[33]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[38]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1922,7 +2137,7 @@ func (x *CreatePolicyRuleRequest) String() string {
 func (*CreatePolicyRuleRequest) ProtoMessage() {}
 
 func (x *CreatePolicyRuleRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[33]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[38]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1935,7 +2150,7 @@ func (x *CreatePolicyRuleRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreatePolicyRuleRequest.ProtoReflect.Descriptor instead.
 func (*CreatePolicyRuleRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{33}
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{38}
 }
 
 func (x *CreatePolicyRuleRequest) GetRule() *PolicyRule {
@@ -1954,7 +2169,7 @@ type CreatePolicyRuleResponse struct {
 
 func (x *CreatePolicyRuleResponse) Reset() {
 	*x = CreatePolicyRuleResponse{}
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[34]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[39]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -1966,7 +2181,7 @@ func (x *CreatePolicyRuleResponse) String() string {
 func (*CreatePolicyRuleResponse) ProtoMessage() {}
 
 func (x *CreatePolicyRuleResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[34]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[39]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -1979,7 +2194,7 @@ func (x *CreatePolicyRuleResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use CreatePolicyRuleResponse.ProtoReflect.Descriptor instead.
 func (*CreatePolicyRuleResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{34}
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{39}
 }
 
 func (x *CreatePolicyRuleResponse) GetRule() *PolicyRule {
@@ -1999,7 +2214,7 @@ type UpdatePolicyRuleRequest struct {
 
 func (x *UpdatePolicyRuleRequest) Reset() {
 	*x = UpdatePolicyRuleRequest{}
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[35]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[40]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2011,7 +2226,7 @@ func (x *UpdatePolicyRuleRequest) String() string {
 func (*UpdatePolicyRuleRequest) ProtoMessage() {}
 
 func (x *UpdatePolicyRuleRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[35]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[40]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2024,7 +2239,7 @@ func (x *UpdatePolicyRuleRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdatePolicyRuleRequest.ProtoReflect.Descriptor instead.
 func (*UpdatePolicyRuleRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{35}
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{40}
 }
 
 func (x *UpdatePolicyRuleRequest) GetRule() *PolicyRule {
@@ -2043,7 +2258,7 @@ type UpdatePolicyRuleResponse struct {
 
 func (x *UpdatePolicyRuleResponse) Reset() {
 	*x = UpdatePolicyRuleResponse{}
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[36]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[41]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2055,7 +2270,7 @@ func (x *UpdatePolicyRuleResponse) String() string {
 func (*UpdatePolicyRuleResponse) ProtoMessage() {}
 
 func (x *UpdatePolicyRuleResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[36]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[41]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2068,7 +2283,7 @@ func (x *UpdatePolicyRuleResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use UpdatePolicyRuleResponse.ProtoReflect.Descriptor instead.
 func (*UpdatePolicyRuleResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{36}
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{41}
 }
 
 func (x *UpdatePolicyRuleResponse) GetRule() *PolicyRule {
@@ -2087,7 +2302,7 @@ type DeletePolicyRuleRequest struct {
 
 func (x *DeletePolicyRuleRequest) Reset() {
 	*x = DeletePolicyRuleRequest{}
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[37]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[42]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2099,7 +2314,7 @@ func (x *DeletePolicyRuleRequest) String() string {
 func (*DeletePolicyRuleRequest) ProtoMessage() {}
 
 func (x *DeletePolicyRuleRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[37]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[42]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2112,7 +2327,7 @@ func (x *DeletePolicyRuleRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeletePolicyRuleRequest.ProtoReflect.Descriptor instead.
 func (*DeletePolicyRuleRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{37}
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{42}
 }
 
 func (x *DeletePolicyRuleRequest) GetId() int64 {
@@ -2130,7 +2345,7 @@ type DeletePolicyRuleResponse struct {
 
 func (x *DeletePolicyRuleResponse) Reset() {
 	*x = DeletePolicyRuleResponse{}
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[38]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[43]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2142,7 +2357,7 @@ func (x *DeletePolicyRuleResponse) String() string {
 func (*DeletePolicyRuleResponse) ProtoMessage() {}
 
 func (x *DeletePolicyRuleResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[38]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[43]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2155,7 +2370,7 @@ func (x *DeletePolicyRuleResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use DeletePolicyRuleResponse.ProtoReflect.Descriptor instead.
 func (*DeletePolicyRuleResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{38}
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{43}
 }
 
 type MovePolicyRuleRequest struct {
@@ -2169,7 +2384,7 @@ type MovePolicyRuleRequest struct {
 
 func (x *MovePolicyRuleRequest) Reset() {
 	*x = MovePolicyRuleRequest{}
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[39]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[44]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2181,7 +2396,7 @@ func (x *MovePolicyRuleRequest) String() string {
 func (*MovePolicyRuleRequest) ProtoMessage() {}
 
 func (x *MovePolicyRuleRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[39]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[44]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2194,7 +2409,7 @@ func (x *MovePolicyRuleRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MovePolicyRuleRequest.ProtoReflect.Descriptor instead.
 func (*MovePolicyRuleRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{39}
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{44}
 }
 
 func (x *MovePolicyRuleRequest) GetId() int64 {
@@ -2219,7 +2434,7 @@ type MovePolicyRuleResponse struct {
 
 func (x *MovePolicyRuleResponse) Reset() {
 	*x = MovePolicyRuleResponse{}
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[40]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[45]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2231,7 +2446,7 @@ func (x *MovePolicyRuleResponse) String() string {
 func (*MovePolicyRuleResponse) ProtoMessage() {}
 
 func (x *MovePolicyRuleResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[40]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[45]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2244,7 +2459,7 @@ func (x *MovePolicyRuleResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use MovePolicyRuleResponse.ProtoReflect.Descriptor instead.
 func (*MovePolicyRuleResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{40}
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{45}
 }
 
 type SetPolicyDefaultsRequest struct {
@@ -2257,7 +2472,7 @@ type SetPolicyDefaultsRequest struct {
 
 func (x *SetPolicyDefaultsRequest) Reset() {
 	*x = SetPolicyDefaultsRequest{}
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[41]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[46]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2269,7 +2484,7 @@ func (x *SetPolicyDefaultsRequest) String() string {
 func (*SetPolicyDefaultsRequest) ProtoMessage() {}
 
 func (x *SetPolicyDefaultsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[41]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[46]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2282,7 +2497,7 @@ func (x *SetPolicyDefaultsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetPolicyDefaultsRequest.ProtoReflect.Descriptor instead.
 func (*SetPolicyDefaultsRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{41}
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{46}
 }
 
 func (x *SetPolicyDefaultsRequest) GetDefaultWithKey() PolicyAction {
@@ -2307,7 +2522,7 @@ type SetPolicyDefaultsResponse struct {
 
 func (x *SetPolicyDefaultsResponse) Reset() {
 	*x = SetPolicyDefaultsResponse{}
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[42]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[47]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2319,7 +2534,7 @@ func (x *SetPolicyDefaultsResponse) String() string {
 func (*SetPolicyDefaultsResponse) ProtoMessage() {}
 
 func (x *SetPolicyDefaultsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[42]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[47]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2332,7 +2547,7 @@ func (x *SetPolicyDefaultsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use SetPolicyDefaultsResponse.ProtoReflect.Descriptor instead.
 func (*SetPolicyDefaultsResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{42}
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{47}
 }
 
 type GetInsightsRequest struct {
@@ -2343,7 +2558,7 @@ type GetInsightsRequest struct {
 
 func (x *GetInsightsRequest) Reset() {
 	*x = GetInsightsRequest{}
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[43]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[48]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2355,7 +2570,7 @@ func (x *GetInsightsRequest) String() string {
 func (*GetInsightsRequest) ProtoMessage() {}
 
 func (x *GetInsightsRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[43]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[48]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2368,7 +2583,7 @@ func (x *GetInsightsRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetInsightsRequest.ProtoReflect.Descriptor instead.
 func (*GetInsightsRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{43}
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{48}
 }
 
 type InsightCertificate struct {
@@ -2384,7 +2599,7 @@ type InsightCertificate struct {
 
 func (x *InsightCertificate) Reset() {
 	*x = InsightCertificate{}
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[44]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[49]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2396,7 +2611,7 @@ func (x *InsightCertificate) String() string {
 func (*InsightCertificate) ProtoMessage() {}
 
 func (x *InsightCertificate) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[44]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[49]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2409,7 +2624,7 @@ func (x *InsightCertificate) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use InsightCertificate.ProtoReflect.Descriptor instead.
 func (*InsightCertificate) Descriptor() ([]byte, []int) {
-	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{44}
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{49}
 }
 
 func (x *InsightCertificate) GetDnsName() string {
@@ -2449,7 +2664,7 @@ type AcmeLimit struct {
 
 func (x *AcmeLimit) Reset() {
 	*x = AcmeLimit{}
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[45]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[50]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2461,7 +2676,7 @@ func (x *AcmeLimit) String() string {
 func (*AcmeLimit) ProtoMessage() {}
 
 func (x *AcmeLimit) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[45]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[50]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2474,7 +2689,7 @@ func (x *AcmeLimit) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AcmeLimit.ProtoReflect.Descriptor instead.
 func (*AcmeLimit) Descriptor() ([]byte, []int) {
-	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{45}
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{50}
 }
 
 func (x *AcmeLimit) GetName() string {
@@ -2528,7 +2743,7 @@ type AcmeFailure struct {
 
 func (x *AcmeFailure) Reset() {
 	*x = AcmeFailure{}
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[46]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[51]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2540,7 +2755,7 @@ func (x *AcmeFailure) String() string {
 func (*AcmeFailure) ProtoMessage() {}
 
 func (x *AcmeFailure) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[46]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[51]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2553,7 +2768,7 @@ func (x *AcmeFailure) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AcmeFailure.ProtoReflect.Descriptor instead.
 func (*AcmeFailure) Descriptor() ([]byte, []int) {
-	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{46}
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{51}
 }
 
 func (x *AcmeFailure) GetTime() int64 {
@@ -2607,7 +2822,7 @@ type AcmePause struct {
 
 func (x *AcmePause) Reset() {
 	*x = AcmePause{}
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[47]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[52]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2619,7 +2834,7 @@ func (x *AcmePause) String() string {
 func (*AcmePause) ProtoMessage() {}
 
 func (x *AcmePause) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[47]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[52]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2632,7 +2847,7 @@ func (x *AcmePause) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use AcmePause.ProtoReflect.Descriptor instead.
 func (*AcmePause) Descriptor() ([]byte, []int) {
-	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{47}
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{52}
 }
 
 func (x *AcmePause) GetDnsName() string {
@@ -2672,7 +2887,7 @@ type ClearAcmePauseRequest struct {
 
 func (x *ClearAcmePauseRequest) Reset() {
 	*x = ClearAcmePauseRequest{}
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[48]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[53]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2684,7 +2899,7 @@ func (x *ClearAcmePauseRequest) String() string {
 func (*ClearAcmePauseRequest) ProtoMessage() {}
 
 func (x *ClearAcmePauseRequest) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[48]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[53]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2697,7 +2912,7 @@ func (x *ClearAcmePauseRequest) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClearAcmePauseRequest.ProtoReflect.Descriptor instead.
 func (*ClearAcmePauseRequest) Descriptor() ([]byte, []int) {
-	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{48}
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{53}
 }
 
 func (x *ClearAcmePauseRequest) GetDnsName() string {
@@ -2715,7 +2930,7 @@ type ClearAcmePauseResponse struct {
 
 func (x *ClearAcmePauseResponse) Reset() {
 	*x = ClearAcmePauseResponse{}
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[49]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[54]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2727,7 +2942,7 @@ func (x *ClearAcmePauseResponse) String() string {
 func (*ClearAcmePauseResponse) ProtoMessage() {}
 
 func (x *ClearAcmePauseResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[49]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[54]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2740,7 +2955,7 @@ func (x *ClearAcmePauseResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use ClearAcmePauseResponse.ProtoReflect.Descriptor instead.
 func (*ClearAcmePauseResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{49}
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{54}
 }
 
 type GetInsightsResponse struct {
@@ -2765,7 +2980,7 @@ type GetInsightsResponse struct {
 
 func (x *GetInsightsResponse) Reset() {
 	*x = GetInsightsResponse{}
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[50]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[55]
 	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 	ms.StoreMessageInfo(mi)
 }
@@ -2777,7 +2992,7 @@ func (x *GetInsightsResponse) String() string {
 func (*GetInsightsResponse) ProtoMessage() {}
 
 func (x *GetInsightsResponse) ProtoReflect() protoreflect.Message {
-	mi := &file_api_v1alpha1_admin_proto_msgTypes[50]
+	mi := &file_api_v1alpha1_admin_proto_msgTypes[55]
 	if x != nil {
 		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
 		if ms.LoadMessageInfo() == nil {
@@ -2790,7 +3005,7 @@ func (x *GetInsightsResponse) ProtoReflect() protoreflect.Message {
 
 // Deprecated: Use GetInsightsResponse.ProtoReflect.Descriptor instead.
 func (*GetInsightsResponse) Descriptor() ([]byte, []int) {
-	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{50}
+	return file_api_v1alpha1_admin_proto_rawDescGZIP(), []int{55}
 }
 
 func (x *GetInsightsResponse) GetNames() int32 {
@@ -2965,7 +3180,16 @@ const file_api_v1alpha1_admin_proto_rawDesc = "" +
 	"\x05cidrs\x18\x04 \x03(\tR\x05cidrs\x12\x12\n" +
 	"\x04keys\x18\x05 \x03(\tR\x04keys\x122\n" +
 	"\x06action\x18\x06 \x01(\x0e2\x1a.api.v1alpha1.PolicyActionR\x06action\x12\x18\n" +
-	"\acomment\x18\a \x01(\tR\acomment\"\x12\n" +
+	"\acomment\x18\a \x01(\tR\acomment\"H\n" +
+	"\bSettings\x12<\n" +
+	"\x1areconcile_interval_seconds\x18\x01 \x01(\x03R\x18reconcileIntervalSeconds\"\x14\n" +
+	"\x12GetSettingsRequest\"I\n" +
+	"\x13GetSettingsResponse\x122\n" +
+	"\bsettings\x18\x01 \x01(\v2\x16.api.v1alpha1.SettingsR\bsettings\"K\n" +
+	"\x15UpdateSettingsRequest\x122\n" +
+	"\bsettings\x18\x01 \x01(\v2\x16.api.v1alpha1.SettingsR\bsettings\"L\n" +
+	"\x16UpdateSettingsResponse\x122\n" +
+	"\bsettings\x18\x01 \x01(\v2\x16.api.v1alpha1.SettingsR\bsettings\"\x12\n" +
 	"\x10GetPolicyRequest\"\xd5\x01\n" +
 	"\x11GetPolicyResponse\x12.\n" +
 	"\x05rules\x18\x01 \x03(\v2\x18.api.v1alpha1.PolicyRuleR\x05rules\x12D\n" +
@@ -3034,7 +3258,7 @@ const file_api_v1alpha1_admin_proto_rawDesc = "" +
 	"\x19POLICY_ACTION_UNSPECIFIED\x10\x00\x12\x17\n" +
 	"\x13POLICY_ACTION_ALLOW\x10\x01\x12\x18\n" +
 	"\x14POLICY_ACTION_MANUAL\x10\x02\x12\x16\n" +
-	"\x12POLICY_ACTION_DENY\x10\x032\xc4\x0f\n" +
+	"\x12POLICY_ACTION_DENY\x10\x032\xf9\x10\n" +
 	"\fAdminService\x12E\n" +
 	"\x06WhoAmI\x12\x1b.api.v1alpha1.WhoAmIRequest\x1a\x1c.api.v1alpha1.WhoAmIResponse\"\x00\x12W\n" +
 	"\fListMachines\x12!.api.v1alpha1.ListMachinesRequest\x1a\".api.v1alpha1.ListMachinesResponse\"\x00\x12Q\n" +
@@ -3057,7 +3281,9 @@ const file_api_v1alpha1_admin_proto_rawDesc = "" +
 	"\x10UpdatePolicyRule\x12%.api.v1alpha1.UpdatePolicyRuleRequest\x1a&.api.v1alpha1.UpdatePolicyRuleResponse\"\x00\x12c\n" +
 	"\x10DeletePolicyRule\x12%.api.v1alpha1.DeletePolicyRuleRequest\x1a&.api.v1alpha1.DeletePolicyRuleResponse\"\x00\x12]\n" +
 	"\x0eMovePolicyRule\x12#.api.v1alpha1.MovePolicyRuleRequest\x1a$.api.v1alpha1.MovePolicyRuleResponse\"\x00\x12f\n" +
-	"\x11SetPolicyDefaults\x12&.api.v1alpha1.SetPolicyDefaultsRequest\x1a'.api.v1alpha1.SetPolicyDefaultsResponse\"\x00B\xac\x01\n" +
+	"\x11SetPolicyDefaults\x12&.api.v1alpha1.SetPolicyDefaultsRequest\x1a'.api.v1alpha1.SetPolicyDefaultsResponse\"\x00\x12T\n" +
+	"\vGetSettings\x12 .api.v1alpha1.GetSettingsRequest\x1a!.api.v1alpha1.GetSettingsResponse\"\x00\x12]\n" +
+	"\x0eUpdateSettings\x12#.api.v1alpha1.UpdateSettingsRequest\x1a$.api.v1alpha1.UpdateSettingsResponse\"\x00B\xac\x01\n" +
 	"\x10com.api.v1alpha1B\n" +
 	"AdminProtoP\x01Z;github.com/evenh/intercert/pkg/api/api/v1alpha1;apiv1alpha1\xa2\x02\x03AXX\xaa\x02\fApi.V1alpha1\xca\x02\fApi\\V1alpha1\xe2\x02\x18Api\\V1alpha1\\GPBMetadata\xea\x02\rApi::V1alpha1b\x06proto3"
 
@@ -3074,7 +3300,7 @@ func file_api_v1alpha1_admin_proto_rawDescGZIP() []byte {
 }
 
 var file_api_v1alpha1_admin_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
-var file_api_v1alpha1_admin_proto_msgTypes = make([]protoimpl.MessageInfo, 51)
+var file_api_v1alpha1_admin_proto_msgTypes = make([]protoimpl.MessageInfo, 56)
 var file_api_v1alpha1_admin_proto_goTypes = []any{
 	(NameState)(0),                      // 0: api.v1alpha1.NameState
 	(PolicyAction)(0),                   // 1: api.v1alpha1.PolicyAction
@@ -3109,35 +3335,40 @@ var file_api_v1alpha1_admin_proto_goTypes = []any{
 	(*DeleteEnrollmentKeyRequest)(nil),  // 30: api.v1alpha1.DeleteEnrollmentKeyRequest
 	(*DeleteEnrollmentKeyResponse)(nil), // 31: api.v1alpha1.DeleteEnrollmentKeyResponse
 	(*PolicyRule)(nil),                  // 32: api.v1alpha1.PolicyRule
-	(*GetPolicyRequest)(nil),            // 33: api.v1alpha1.GetPolicyRequest
-	(*GetPolicyResponse)(nil),           // 34: api.v1alpha1.GetPolicyResponse
-	(*CreatePolicyRuleRequest)(nil),     // 35: api.v1alpha1.CreatePolicyRuleRequest
-	(*CreatePolicyRuleResponse)(nil),    // 36: api.v1alpha1.CreatePolicyRuleResponse
-	(*UpdatePolicyRuleRequest)(nil),     // 37: api.v1alpha1.UpdatePolicyRuleRequest
-	(*UpdatePolicyRuleResponse)(nil),    // 38: api.v1alpha1.UpdatePolicyRuleResponse
-	(*DeletePolicyRuleRequest)(nil),     // 39: api.v1alpha1.DeletePolicyRuleRequest
-	(*DeletePolicyRuleResponse)(nil),    // 40: api.v1alpha1.DeletePolicyRuleResponse
-	(*MovePolicyRuleRequest)(nil),       // 41: api.v1alpha1.MovePolicyRuleRequest
-	(*MovePolicyRuleResponse)(nil),      // 42: api.v1alpha1.MovePolicyRuleResponse
-	(*SetPolicyDefaultsRequest)(nil),    // 43: api.v1alpha1.SetPolicyDefaultsRequest
-	(*SetPolicyDefaultsResponse)(nil),   // 44: api.v1alpha1.SetPolicyDefaultsResponse
-	(*GetInsightsRequest)(nil),          // 45: api.v1alpha1.GetInsightsRequest
-	(*InsightCertificate)(nil),          // 46: api.v1alpha1.InsightCertificate
-	(*AcmeLimit)(nil),                   // 47: api.v1alpha1.AcmeLimit
-	(*AcmeFailure)(nil),                 // 48: api.v1alpha1.AcmeFailure
-	(*AcmePause)(nil),                   // 49: api.v1alpha1.AcmePause
-	(*ClearAcmePauseRequest)(nil),       // 50: api.v1alpha1.ClearAcmePauseRequest
-	(*ClearAcmePauseResponse)(nil),      // 51: api.v1alpha1.ClearAcmePauseResponse
-	(*GetInsightsResponse)(nil),         // 52: api.v1alpha1.GetInsightsResponse
-	(EnrollmentState)(0),                // 53: api.v1alpha1.EnrollmentState
-	(*CertificateStatus)(nil),           // 54: api.v1alpha1.CertificateStatus
-	(*CertificateInfo)(nil),             // 55: api.v1alpha1.CertificateInfo
+	(*Settings)(nil),                    // 33: api.v1alpha1.Settings
+	(*GetSettingsRequest)(nil),          // 34: api.v1alpha1.GetSettingsRequest
+	(*GetSettingsResponse)(nil),         // 35: api.v1alpha1.GetSettingsResponse
+	(*UpdateSettingsRequest)(nil),       // 36: api.v1alpha1.UpdateSettingsRequest
+	(*UpdateSettingsResponse)(nil),      // 37: api.v1alpha1.UpdateSettingsResponse
+	(*GetPolicyRequest)(nil),            // 38: api.v1alpha1.GetPolicyRequest
+	(*GetPolicyResponse)(nil),           // 39: api.v1alpha1.GetPolicyResponse
+	(*CreatePolicyRuleRequest)(nil),     // 40: api.v1alpha1.CreatePolicyRuleRequest
+	(*CreatePolicyRuleResponse)(nil),    // 41: api.v1alpha1.CreatePolicyRuleResponse
+	(*UpdatePolicyRuleRequest)(nil),     // 42: api.v1alpha1.UpdatePolicyRuleRequest
+	(*UpdatePolicyRuleResponse)(nil),    // 43: api.v1alpha1.UpdatePolicyRuleResponse
+	(*DeletePolicyRuleRequest)(nil),     // 44: api.v1alpha1.DeletePolicyRuleRequest
+	(*DeletePolicyRuleResponse)(nil),    // 45: api.v1alpha1.DeletePolicyRuleResponse
+	(*MovePolicyRuleRequest)(nil),       // 46: api.v1alpha1.MovePolicyRuleRequest
+	(*MovePolicyRuleResponse)(nil),      // 47: api.v1alpha1.MovePolicyRuleResponse
+	(*SetPolicyDefaultsRequest)(nil),    // 48: api.v1alpha1.SetPolicyDefaultsRequest
+	(*SetPolicyDefaultsResponse)(nil),   // 49: api.v1alpha1.SetPolicyDefaultsResponse
+	(*GetInsightsRequest)(nil),          // 50: api.v1alpha1.GetInsightsRequest
+	(*InsightCertificate)(nil),          // 51: api.v1alpha1.InsightCertificate
+	(*AcmeLimit)(nil),                   // 52: api.v1alpha1.AcmeLimit
+	(*AcmeFailure)(nil),                 // 53: api.v1alpha1.AcmeFailure
+	(*AcmePause)(nil),                   // 54: api.v1alpha1.AcmePause
+	(*ClearAcmePauseRequest)(nil),       // 55: api.v1alpha1.ClearAcmePauseRequest
+	(*ClearAcmePauseResponse)(nil),      // 56: api.v1alpha1.ClearAcmePauseResponse
+	(*GetInsightsResponse)(nil),         // 57: api.v1alpha1.GetInsightsResponse
+	(EnrollmentState)(0),                // 58: api.v1alpha1.EnrollmentState
+	(*CertificateStatus)(nil),           // 59: api.v1alpha1.CertificateStatus
+	(*CertificateInfo)(nil),             // 60: api.v1alpha1.CertificateInfo
 }
 var file_api_v1alpha1_admin_proto_depIdxs = []int32{
 	0,  // 0: api.v1alpha1.MachineName.state:type_name -> api.v1alpha1.NameState
-	53, // 1: api.v1alpha1.Machine.state:type_name -> api.v1alpha1.EnrollmentState
+	58, // 1: api.v1alpha1.Machine.state:type_name -> api.v1alpha1.EnrollmentState
 	2,  // 2: api.v1alpha1.Machine.names:type_name -> api.v1alpha1.MachineName
-	54, // 3: api.v1alpha1.Machine.certificates:type_name -> api.v1alpha1.CertificateStatus
+	59, // 3: api.v1alpha1.Machine.certificates:type_name -> api.v1alpha1.CertificateStatus
 	3,  // 4: api.v1alpha1.ListMachinesResponse.machines:type_name -> api.v1alpha1.Machine
 	3,  // 5: api.v1alpha1.GetMachineResponse.machine:type_name -> api.v1alpha1.Machine
 	3,  // 6: api.v1alpha1.ApproveMachineResponse.machine:type_name -> api.v1alpha1.Machine
@@ -3146,72 +3377,79 @@ var file_api_v1alpha1_admin_proto_depIdxs = []int32{
 	0,  // 9: api.v1alpha1.DecideNamesRequest.state:type_name -> api.v1alpha1.NameState
 	3,  // 10: api.v1alpha1.DecideNamesResponse.machine:type_name -> api.v1alpha1.Machine
 	17, // 11: api.v1alpha1.ListAuditResponse.entries:type_name -> api.v1alpha1.AuditEntry
-	55, // 12: api.v1alpha1.CheckCertificateResponse.expected:type_name -> api.v1alpha1.CertificateInfo
-	55, // 13: api.v1alpha1.CheckCertificateResponse.presented:type_name -> api.v1alpha1.CertificateInfo
-	55, // 14: api.v1alpha1.RenewCertificateResponse.certificate:type_name -> api.v1alpha1.CertificateInfo
+	60, // 12: api.v1alpha1.CheckCertificateResponse.expected:type_name -> api.v1alpha1.CertificateInfo
+	60, // 13: api.v1alpha1.CheckCertificateResponse.presented:type_name -> api.v1alpha1.CertificateInfo
+	60, // 14: api.v1alpha1.RenewCertificateResponse.certificate:type_name -> api.v1alpha1.CertificateInfo
 	25, // 15: api.v1alpha1.ListEnrollmentKeysResponse.keys:type_name -> api.v1alpha1.EnrollmentKey
 	25, // 16: api.v1alpha1.CreateEnrollmentKeyResponse.key:type_name -> api.v1alpha1.EnrollmentKey
 	1,  // 17: api.v1alpha1.PolicyRule.action:type_name -> api.v1alpha1.PolicyAction
-	32, // 18: api.v1alpha1.GetPolicyResponse.rules:type_name -> api.v1alpha1.PolicyRule
-	1,  // 19: api.v1alpha1.GetPolicyResponse.default_with_key:type_name -> api.v1alpha1.PolicyAction
-	1,  // 20: api.v1alpha1.GetPolicyResponse.default_without_key:type_name -> api.v1alpha1.PolicyAction
-	32, // 21: api.v1alpha1.CreatePolicyRuleRequest.rule:type_name -> api.v1alpha1.PolicyRule
-	32, // 22: api.v1alpha1.CreatePolicyRuleResponse.rule:type_name -> api.v1alpha1.PolicyRule
-	32, // 23: api.v1alpha1.UpdatePolicyRuleRequest.rule:type_name -> api.v1alpha1.PolicyRule
-	32, // 24: api.v1alpha1.UpdatePolicyRuleResponse.rule:type_name -> api.v1alpha1.PolicyRule
-	1,  // 25: api.v1alpha1.SetPolicyDefaultsRequest.default_with_key:type_name -> api.v1alpha1.PolicyAction
-	1,  // 26: api.v1alpha1.SetPolicyDefaultsRequest.default_without_key:type_name -> api.v1alpha1.PolicyAction
-	46, // 27: api.v1alpha1.GetInsightsResponse.certificates:type_name -> api.v1alpha1.InsightCertificate
-	47, // 28: api.v1alpha1.GetInsightsResponse.limits:type_name -> api.v1alpha1.AcmeLimit
-	48, // 29: api.v1alpha1.GetInsightsResponse.failures:type_name -> api.v1alpha1.AcmeFailure
-	49, // 30: api.v1alpha1.GetInsightsResponse.pauses:type_name -> api.v1alpha1.AcmePause
-	19, // 31: api.v1alpha1.AdminService.WhoAmI:input_type -> api.v1alpha1.WhoAmIRequest
-	4,  // 32: api.v1alpha1.AdminService.ListMachines:input_type -> api.v1alpha1.ListMachinesRequest
-	6,  // 33: api.v1alpha1.AdminService.GetMachine:input_type -> api.v1alpha1.GetMachineRequest
-	8,  // 34: api.v1alpha1.AdminService.ApproveMachine:input_type -> api.v1alpha1.ApproveMachineRequest
-	10, // 35: api.v1alpha1.AdminService.DenyMachine:input_type -> api.v1alpha1.DenyMachineRequest
-	12, // 36: api.v1alpha1.AdminService.RevokeMachine:input_type -> api.v1alpha1.RevokeMachineRequest
-	14, // 37: api.v1alpha1.AdminService.DecideNames:input_type -> api.v1alpha1.DecideNamesRequest
-	16, // 38: api.v1alpha1.AdminService.ListAudit:input_type -> api.v1alpha1.ListAuditRequest
-	21, // 39: api.v1alpha1.AdminService.CheckCertificate:input_type -> api.v1alpha1.CheckCertificateRequest
-	23, // 40: api.v1alpha1.AdminService.RenewCertificate:input_type -> api.v1alpha1.RenewCertificateRequest
-	45, // 41: api.v1alpha1.AdminService.GetInsights:input_type -> api.v1alpha1.GetInsightsRequest
-	50, // 42: api.v1alpha1.AdminService.ClearAcmePause:input_type -> api.v1alpha1.ClearAcmePauseRequest
-	26, // 43: api.v1alpha1.AdminService.ListEnrollmentKeys:input_type -> api.v1alpha1.ListEnrollmentKeysRequest
-	28, // 44: api.v1alpha1.AdminService.CreateEnrollmentKey:input_type -> api.v1alpha1.CreateEnrollmentKeyRequest
-	30, // 45: api.v1alpha1.AdminService.DeleteEnrollmentKey:input_type -> api.v1alpha1.DeleteEnrollmentKeyRequest
-	33, // 46: api.v1alpha1.AdminService.GetPolicy:input_type -> api.v1alpha1.GetPolicyRequest
-	35, // 47: api.v1alpha1.AdminService.CreatePolicyRule:input_type -> api.v1alpha1.CreatePolicyRuleRequest
-	37, // 48: api.v1alpha1.AdminService.UpdatePolicyRule:input_type -> api.v1alpha1.UpdatePolicyRuleRequest
-	39, // 49: api.v1alpha1.AdminService.DeletePolicyRule:input_type -> api.v1alpha1.DeletePolicyRuleRequest
-	41, // 50: api.v1alpha1.AdminService.MovePolicyRule:input_type -> api.v1alpha1.MovePolicyRuleRequest
-	43, // 51: api.v1alpha1.AdminService.SetPolicyDefaults:input_type -> api.v1alpha1.SetPolicyDefaultsRequest
-	20, // 52: api.v1alpha1.AdminService.WhoAmI:output_type -> api.v1alpha1.WhoAmIResponse
-	5,  // 53: api.v1alpha1.AdminService.ListMachines:output_type -> api.v1alpha1.ListMachinesResponse
-	7,  // 54: api.v1alpha1.AdminService.GetMachine:output_type -> api.v1alpha1.GetMachineResponse
-	9,  // 55: api.v1alpha1.AdminService.ApproveMachine:output_type -> api.v1alpha1.ApproveMachineResponse
-	11, // 56: api.v1alpha1.AdminService.DenyMachine:output_type -> api.v1alpha1.DenyMachineResponse
-	13, // 57: api.v1alpha1.AdminService.RevokeMachine:output_type -> api.v1alpha1.RevokeMachineResponse
-	15, // 58: api.v1alpha1.AdminService.DecideNames:output_type -> api.v1alpha1.DecideNamesResponse
-	18, // 59: api.v1alpha1.AdminService.ListAudit:output_type -> api.v1alpha1.ListAuditResponse
-	22, // 60: api.v1alpha1.AdminService.CheckCertificate:output_type -> api.v1alpha1.CheckCertificateResponse
-	24, // 61: api.v1alpha1.AdminService.RenewCertificate:output_type -> api.v1alpha1.RenewCertificateResponse
-	52, // 62: api.v1alpha1.AdminService.GetInsights:output_type -> api.v1alpha1.GetInsightsResponse
-	51, // 63: api.v1alpha1.AdminService.ClearAcmePause:output_type -> api.v1alpha1.ClearAcmePauseResponse
-	27, // 64: api.v1alpha1.AdminService.ListEnrollmentKeys:output_type -> api.v1alpha1.ListEnrollmentKeysResponse
-	29, // 65: api.v1alpha1.AdminService.CreateEnrollmentKey:output_type -> api.v1alpha1.CreateEnrollmentKeyResponse
-	31, // 66: api.v1alpha1.AdminService.DeleteEnrollmentKey:output_type -> api.v1alpha1.DeleteEnrollmentKeyResponse
-	34, // 67: api.v1alpha1.AdminService.GetPolicy:output_type -> api.v1alpha1.GetPolicyResponse
-	36, // 68: api.v1alpha1.AdminService.CreatePolicyRule:output_type -> api.v1alpha1.CreatePolicyRuleResponse
-	38, // 69: api.v1alpha1.AdminService.UpdatePolicyRule:output_type -> api.v1alpha1.UpdatePolicyRuleResponse
-	40, // 70: api.v1alpha1.AdminService.DeletePolicyRule:output_type -> api.v1alpha1.DeletePolicyRuleResponse
-	42, // 71: api.v1alpha1.AdminService.MovePolicyRule:output_type -> api.v1alpha1.MovePolicyRuleResponse
-	44, // 72: api.v1alpha1.AdminService.SetPolicyDefaults:output_type -> api.v1alpha1.SetPolicyDefaultsResponse
-	52, // [52:73] is the sub-list for method output_type
-	31, // [31:52] is the sub-list for method input_type
-	31, // [31:31] is the sub-list for extension type_name
-	31, // [31:31] is the sub-list for extension extendee
-	0,  // [0:31] is the sub-list for field type_name
+	33, // 18: api.v1alpha1.GetSettingsResponse.settings:type_name -> api.v1alpha1.Settings
+	33, // 19: api.v1alpha1.UpdateSettingsRequest.settings:type_name -> api.v1alpha1.Settings
+	33, // 20: api.v1alpha1.UpdateSettingsResponse.settings:type_name -> api.v1alpha1.Settings
+	32, // 21: api.v1alpha1.GetPolicyResponse.rules:type_name -> api.v1alpha1.PolicyRule
+	1,  // 22: api.v1alpha1.GetPolicyResponse.default_with_key:type_name -> api.v1alpha1.PolicyAction
+	1,  // 23: api.v1alpha1.GetPolicyResponse.default_without_key:type_name -> api.v1alpha1.PolicyAction
+	32, // 24: api.v1alpha1.CreatePolicyRuleRequest.rule:type_name -> api.v1alpha1.PolicyRule
+	32, // 25: api.v1alpha1.CreatePolicyRuleResponse.rule:type_name -> api.v1alpha1.PolicyRule
+	32, // 26: api.v1alpha1.UpdatePolicyRuleRequest.rule:type_name -> api.v1alpha1.PolicyRule
+	32, // 27: api.v1alpha1.UpdatePolicyRuleResponse.rule:type_name -> api.v1alpha1.PolicyRule
+	1,  // 28: api.v1alpha1.SetPolicyDefaultsRequest.default_with_key:type_name -> api.v1alpha1.PolicyAction
+	1,  // 29: api.v1alpha1.SetPolicyDefaultsRequest.default_without_key:type_name -> api.v1alpha1.PolicyAction
+	51, // 30: api.v1alpha1.GetInsightsResponse.certificates:type_name -> api.v1alpha1.InsightCertificate
+	52, // 31: api.v1alpha1.GetInsightsResponse.limits:type_name -> api.v1alpha1.AcmeLimit
+	53, // 32: api.v1alpha1.GetInsightsResponse.failures:type_name -> api.v1alpha1.AcmeFailure
+	54, // 33: api.v1alpha1.GetInsightsResponse.pauses:type_name -> api.v1alpha1.AcmePause
+	19, // 34: api.v1alpha1.AdminService.WhoAmI:input_type -> api.v1alpha1.WhoAmIRequest
+	4,  // 35: api.v1alpha1.AdminService.ListMachines:input_type -> api.v1alpha1.ListMachinesRequest
+	6,  // 36: api.v1alpha1.AdminService.GetMachine:input_type -> api.v1alpha1.GetMachineRequest
+	8,  // 37: api.v1alpha1.AdminService.ApproveMachine:input_type -> api.v1alpha1.ApproveMachineRequest
+	10, // 38: api.v1alpha1.AdminService.DenyMachine:input_type -> api.v1alpha1.DenyMachineRequest
+	12, // 39: api.v1alpha1.AdminService.RevokeMachine:input_type -> api.v1alpha1.RevokeMachineRequest
+	14, // 40: api.v1alpha1.AdminService.DecideNames:input_type -> api.v1alpha1.DecideNamesRequest
+	16, // 41: api.v1alpha1.AdminService.ListAudit:input_type -> api.v1alpha1.ListAuditRequest
+	21, // 42: api.v1alpha1.AdminService.CheckCertificate:input_type -> api.v1alpha1.CheckCertificateRequest
+	23, // 43: api.v1alpha1.AdminService.RenewCertificate:input_type -> api.v1alpha1.RenewCertificateRequest
+	50, // 44: api.v1alpha1.AdminService.GetInsights:input_type -> api.v1alpha1.GetInsightsRequest
+	55, // 45: api.v1alpha1.AdminService.ClearAcmePause:input_type -> api.v1alpha1.ClearAcmePauseRequest
+	26, // 46: api.v1alpha1.AdminService.ListEnrollmentKeys:input_type -> api.v1alpha1.ListEnrollmentKeysRequest
+	28, // 47: api.v1alpha1.AdminService.CreateEnrollmentKey:input_type -> api.v1alpha1.CreateEnrollmentKeyRequest
+	30, // 48: api.v1alpha1.AdminService.DeleteEnrollmentKey:input_type -> api.v1alpha1.DeleteEnrollmentKeyRequest
+	38, // 49: api.v1alpha1.AdminService.GetPolicy:input_type -> api.v1alpha1.GetPolicyRequest
+	40, // 50: api.v1alpha1.AdminService.CreatePolicyRule:input_type -> api.v1alpha1.CreatePolicyRuleRequest
+	42, // 51: api.v1alpha1.AdminService.UpdatePolicyRule:input_type -> api.v1alpha1.UpdatePolicyRuleRequest
+	44, // 52: api.v1alpha1.AdminService.DeletePolicyRule:input_type -> api.v1alpha1.DeletePolicyRuleRequest
+	46, // 53: api.v1alpha1.AdminService.MovePolicyRule:input_type -> api.v1alpha1.MovePolicyRuleRequest
+	48, // 54: api.v1alpha1.AdminService.SetPolicyDefaults:input_type -> api.v1alpha1.SetPolicyDefaultsRequest
+	34, // 55: api.v1alpha1.AdminService.GetSettings:input_type -> api.v1alpha1.GetSettingsRequest
+	36, // 56: api.v1alpha1.AdminService.UpdateSettings:input_type -> api.v1alpha1.UpdateSettingsRequest
+	20, // 57: api.v1alpha1.AdminService.WhoAmI:output_type -> api.v1alpha1.WhoAmIResponse
+	5,  // 58: api.v1alpha1.AdminService.ListMachines:output_type -> api.v1alpha1.ListMachinesResponse
+	7,  // 59: api.v1alpha1.AdminService.GetMachine:output_type -> api.v1alpha1.GetMachineResponse
+	9,  // 60: api.v1alpha1.AdminService.ApproveMachine:output_type -> api.v1alpha1.ApproveMachineResponse
+	11, // 61: api.v1alpha1.AdminService.DenyMachine:output_type -> api.v1alpha1.DenyMachineResponse
+	13, // 62: api.v1alpha1.AdminService.RevokeMachine:output_type -> api.v1alpha1.RevokeMachineResponse
+	15, // 63: api.v1alpha1.AdminService.DecideNames:output_type -> api.v1alpha1.DecideNamesResponse
+	18, // 64: api.v1alpha1.AdminService.ListAudit:output_type -> api.v1alpha1.ListAuditResponse
+	22, // 65: api.v1alpha1.AdminService.CheckCertificate:output_type -> api.v1alpha1.CheckCertificateResponse
+	24, // 66: api.v1alpha1.AdminService.RenewCertificate:output_type -> api.v1alpha1.RenewCertificateResponse
+	57, // 67: api.v1alpha1.AdminService.GetInsights:output_type -> api.v1alpha1.GetInsightsResponse
+	56, // 68: api.v1alpha1.AdminService.ClearAcmePause:output_type -> api.v1alpha1.ClearAcmePauseResponse
+	27, // 69: api.v1alpha1.AdminService.ListEnrollmentKeys:output_type -> api.v1alpha1.ListEnrollmentKeysResponse
+	29, // 70: api.v1alpha1.AdminService.CreateEnrollmentKey:output_type -> api.v1alpha1.CreateEnrollmentKeyResponse
+	31, // 71: api.v1alpha1.AdminService.DeleteEnrollmentKey:output_type -> api.v1alpha1.DeleteEnrollmentKeyResponse
+	39, // 72: api.v1alpha1.AdminService.GetPolicy:output_type -> api.v1alpha1.GetPolicyResponse
+	41, // 73: api.v1alpha1.AdminService.CreatePolicyRule:output_type -> api.v1alpha1.CreatePolicyRuleResponse
+	43, // 74: api.v1alpha1.AdminService.UpdatePolicyRule:output_type -> api.v1alpha1.UpdatePolicyRuleResponse
+	45, // 75: api.v1alpha1.AdminService.DeletePolicyRule:output_type -> api.v1alpha1.DeletePolicyRuleResponse
+	47, // 76: api.v1alpha1.AdminService.MovePolicyRule:output_type -> api.v1alpha1.MovePolicyRuleResponse
+	49, // 77: api.v1alpha1.AdminService.SetPolicyDefaults:output_type -> api.v1alpha1.SetPolicyDefaultsResponse
+	35, // 78: api.v1alpha1.AdminService.GetSettings:output_type -> api.v1alpha1.GetSettingsResponse
+	37, // 79: api.v1alpha1.AdminService.UpdateSettings:output_type -> api.v1alpha1.UpdateSettingsResponse
+	57, // [57:80] is the sub-list for method output_type
+	34, // [34:57] is the sub-list for method input_type
+	34, // [34:34] is the sub-list for extension type_name
+	34, // [34:34] is the sub-list for extension extendee
+	0,  // [0:34] is the sub-list for field type_name
 }
 
 func init() { file_api_v1alpha1_admin_proto_init() }
@@ -3227,7 +3465,7 @@ func file_api_v1alpha1_admin_proto_init() {
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_api_v1alpha1_admin_proto_rawDesc), len(file_api_v1alpha1_admin_proto_rawDesc)),
 			NumEnums:      2,
-			NumMessages:   51,
+			NumMessages:   56,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -136,4 +136,4 @@ stay in the store. Remove them with `Remove-Item Cert:\LocalMachine\My\<thumbpri
 | The machine stays pending | An administrator must approve the machine, or a rule must allow the enrollment key. |
 | A name has no certificate | The name waits for an administrator, or the policy denies it. See the page of the machine in the web UI. |
 | The state is `outdated` | IIS serves another certificate. Run the hook by hand and read its output in `client.log`. |
-| A hook fails | The log has the first 1024 bytes of the output of the hook. The client runs the hook again each hour until it succeeds. |
+| A hook fails | The log has the first 1024 bytes of the output of the hook. The client runs the hook again at each reconcile (each hour by default) until it succeeds. |

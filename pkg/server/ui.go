@@ -159,7 +159,8 @@ func staticVersion() string {
 func templateFuncs() template.FuncMap {
 	version := staticVersion()
 	return template.FuncMap{
-		"static": func(name string) string { return "/static/" + name + "?v=" + version },
+		"static":  func(name string) string { return "/static/" + name + "?v=" + version },
+		"minutes": func(seconds int64) int64 { return seconds / 60 }, //nolint:mnd // Seconds in a minute.
 		"short": func(s string) string {
 			const n = 12
 			if len(s) <= n {
@@ -248,7 +249,7 @@ func certState(s *api.CertificateStatus) string {
 // parsePages returns one template for each page, with the layout.
 func parsePages() (map[string]*template.Template, error) {
 	pages := map[string]*template.Template{}
-	for _, name := range []string{"machines", "machine", "audit", "check", "error", "policy", "keys", "key_created", "insights"} {
+	for _, name := range []string{"machines", "machine", "audit", "check", "error", "policy", "keys", "key_created", "insights", "settings"} {
 		t, err := template.New(name).Funcs(templateFuncs()).
 			ParseFS(webFiles, "web/templates/layout.html", "web/templates/"+name+".html")
 		if err != nil {

@@ -25,6 +25,8 @@ func (u *ui) registerPolicy(page func(string, func(http.ResponseWriter, *http.Re
 	page("GET /keys", u.keys)
 	page("POST /keys", u.createKey)
 	page("POST /keys/{name}/delete", u.deleteKey)
+	page("GET /settings", u.settings)
+	page("POST /settings", u.saveSettings)
 }
 
 // logWeb writes the audit line of an action in the UI.
@@ -255,4 +257,32 @@ func (u *ui) clearPause(w http.ResponseWriter, r *http.Request, p principal) {
 		return
 	}
 	http.Redirect(w, r, "/insights", http.StatusSeeOther)
+}
+
+// settings shows the settings of the server.
+func (u *ui) settings(w http.ResponseWriter, r *http.Request, p principal) {
+	res, err := u.admin.GetSettings(r.Context(), &api.GetSettingsRequest{})
+	if err != nil {
+		u.fail(w, r, p, err)
+		return
+	}
+	u.render(w, r, http.StatusOK, "settings", u.page(p, "Settings", "settings", res.GetSettings()))
+}
+
+// saveSettings changes the settings. The form has the reconcile interval in minutes.
+func (u *ui) saveSettings(w http.ResponseWriter, r *http.Request, p principal) {
+	minutes, err := strconv.ParseInt(r.PostFormValue("reconcile_minutes"), 10, 64)
+	if err != nil {
+		u.fail(w, r, p, status.Error(codes.InvalidArgument, "the reconcile interval must be a number of minutes"))
+		return
+	}
+	_, err = u.admin.UpdateSettings(r.Context(), &api.UpdateSettingsRequest{
+		Settings: &api.Settings{ReconcileIntervalSeconds: minutes * 60}, //nolint:mnd // Seconds in a minute.
+	})
+	u.logWeb(r, p, "update_settings", err)
+	if err != nil {
+		u.fail(w, r, p, err)
+		return
+	}
+	http.Redirect(w, r, "/settings", http.StatusSeeOther)
 }
