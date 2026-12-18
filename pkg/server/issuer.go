@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"strings"
 	"time"
@@ -42,7 +43,6 @@ type IssuerService struct {
 	logger   *slog.Logger
 
 	acmeEvents *prometheus.CounterVec // Nil in tests that make an IssuerService directly.
-	expiry     *prometheus.GaugeVec
 
 	obtains singleflight.Group // Concurrent requests for one name share one ManageSync.
 }
@@ -141,16 +141,12 @@ func NewIssuerService(
 
 	issuer := &IssuerService{
 		acmeEvents: acmeEvents,
-		expiry: prometheus.NewGaugeVec(prometheus.GaugeOpts{
-			Name: "intercert_certificate_expiry_timestamp_seconds",
-			Help: "End of validity of each certificate that this replica sent to a machine.",
-		}, []string{"name"}),
-		renewals: renewals,
-		checks:   checks,
-		db:       db,
-		magic:    magic,
-		cache:    cache,
-		logger:   issuerLogger,
+		renewals:   renewals,
+		checks:     checks,
+		db:         db,
+		magic:      magic,
+		cache:      cache,
+		logger:     issuerLogger,
 		policy: &policy{
 			load:      policyLoader(db),
 			allowlist: newAllowlist(config.Domains, logger.With("component", "allowlist")),
@@ -228,23 +224,18 @@ func (s *IssuerService) IssueCert(ctx context.Context, req *api.IssueCertRequest
 		return nil, status.Errorf(codes.PermissionDenied, "the policy denies %s for this machine", dnsName)
 	}
 
-	// A name without a certificate in storage needs a new ACME order.
-	if _, cacheErr := s.magic.CacheManagedCertificate(ctx, dnsName); cacheErr != nil {
+	// A name without a certificate in storage needs a new ACME order. Another error, for
+	// example a save of the certificate on another replica, is not a new order.
+	if _, cacheErr := s.magic.CacheManagedCertificate(ctx, dnsName); errors.Is(cacheErr, fs.ErrNotExist) {
 		if err = s.allowNewOrder(ctx, reqLog, m.ID, dnsName); err != nil {
 			return nil, err
 		}
 	}
-	// ManageSync gets the certificate from the CA, or from storage when it is already there.
-	// Concurrent requests for one name share one call, so that each waits for one storage lock.
-	_, err, _ = s.obtains.Do(strings.ToLower(dnsName), func() (any, error) {
-		return nil, s.magic.ManageSync(ctx, []string{dnsName})
-	})
-	if err != nil {
+	if err = s.obtain(ctx, dnsName); err != nil {
 		reqLog.WarnContext(ctx, "cannot get the certificate", slog.Any("error", err))
 		return nil, status.Error(codes.Unavailable, "cannot get the certificate")
 	}
-
-	cert, err := s.magic.CacheManagedCertificate(ctx, dnsName)
+	cert, err := s.loadManaged(ctx, dnsName)
 	if err != nil {
 		reqLog.WarnContext(ctx, "cannot load the managed certificate", slog.Any("error", err))
 		return nil, status.Error(codes.Unavailable, "cannot load the certificate")
@@ -256,9 +247,6 @@ func (s *IssuerService) IssueCert(ctx context.Context, req *api.IssueCertRequest
 		return nil, status.Error(codes.Internal, "cannot encode the private key")
 	}
 
-	if s.expiry != nil && cert.Leaf != nil {
-		s.expiry.WithLabelValues(dnsName).Set(float64(cert.Leaf.NotAfter.Unix()))
-	}
 	reqLog.InfoContext(ctx, "sent the certificate and private key to the client")
 	return &api.IssueCertResponse{
 		Certificate: pemEncodeCerts(cert.Certificate),
@@ -270,6 +258,58 @@ func (s *IssuerService) IssueCert(ctx context.Context, req *api.IssueCertRequest
 // Ping returns "pong". Clients use it to make sure that the server is available.
 func (s *IssuerService) Ping(_ context.Context, _ *api.PingRequest) (*api.PingResponse, error) {
 	return &api.PingResponse{}, nil
+}
+
+// obtainTimeout limits one ACME order for a name, with the DNS-01 challenge and the wait for
+// the DNS propagation.
+const obtainTimeout = 10 * time.Minute
+
+// obtain gets the certificate of dnsName from the CA, or from storage when it is already there.
+// Concurrent requests for one name share one ManageSync, so that each waits for one storage
+// lock. The shared order runs without the cancel of the request that started it. If that
+// machine stops waiting, the order continues for the machines that still wait, and the CA does
+// not see an order that stops half way. A caller that stops waiting returns at once.
+func (s *IssuerService) obtain(ctx context.Context, dnsName string) error {
+	result := s.obtains.DoChan(strings.ToLower(dnsName), func() (any, error) {
+		obtainCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), obtainTimeout)
+		defer cancel()
+		return nil, s.magic.ManageSync(obtainCtx, []string{dnsName})
+	})
+	select {
+	case r := <-result:
+		return r.Err
+	case <-ctx.Done():
+		return ctx.Err()
+	}
+}
+
+const (
+	// loadAttempts and loadDelay limit the retries of loadManaged.
+	loadAttempts = 5
+	loadDelay    = 100 * time.Millisecond
+)
+
+// loadManaged returns the certificate of dnsName from storage. CertMagic saves the certificate
+// and its private key with separate writes. A load on one replica during a save on another
+// replica can read the new certificate with the old key. The load tries again a few times.
+// ponytail: a retry loop. Reads that take the storage lock would remove the wait, but cost a
+// lock for each request.
+func (s *IssuerService) loadManaged(ctx context.Context, dnsName string) (certmagic.Certificate, error) {
+	var (
+		cert certmagic.Certificate
+		err  error
+	)
+	for attempt := range loadAttempts {
+		if cert, err = s.magic.CacheManagedCertificate(ctx, dnsName); err == nil {
+			return cert, nil
+		}
+		select {
+		case <-ctx.Done():
+			return cert, ctx.Err()
+		case <-time.After(loadDelay * time.Duration(attempt+1)):
+		}
+	}
+	return cert, err
 }
 
 // renewCertificate renews the certificate of dnsName now. If the renewal works, CertMagic emits
@@ -410,7 +450,7 @@ func pemEncodeCerts(cert tls.Certificate) string {
 // collectors returns the metrics of the issuer.
 func (s *IssuerService) collectors() []prometheus.Collector {
 	return []prometheus.Collector{
-		s.acmeEvents, s.expiry,
+		s.acmeEvents,
 		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 			Name: "intercert_renewal_subscribers",
 			Help: "Open renewal streams on this replica.",
@@ -419,28 +459,29 @@ func (s *IssuerService) collectors() []prometheus.Collector {
 }
 
 // allowNewOrder returns a gRPC error if a new ACME order of the machine for the name is not
-// possible now: the machine started too many orders, or an order would break a rate limit.
+// possible now: the name waits after a failed order, an order would break a rate limit, or the
+// machine started too many orders. The check of the CA comes first, so that a request that the
+// server refuses for the CA does not use the count of the machine.
 func (s *IssuerService) allowNewOrder(ctx context.Context, reqLog *slog.Logger, machineID, dnsName string) error {
-	if s.db != nil {
-		allowed, err := store.AllowOrder(ctx, s.db, machineID, newOrdersPerHour, time.Hour)
-		if err != nil {
-			reqLog.ErrorContext(ctx, "cannot count the new ACME orders of the machine", slog.Any("error", err))
-			return status.Error(codes.Unavailable, "cannot count the new orders")
-		}
-		if !allowed {
-			reqLog.WarnContext(ctx, "the machine started too many new ACME orders")
-			return status.Errorf(codes.ResourceExhausted, "a machine can get at most %d new certificates in one hour", newOrdersPerHour)
-		}
-	}
 	// The count of all replicas is in the database, so the server does not use up a limit of the CA.
 	why, err := acmeBlocked(ctx, s.db, dnsName)
 	if err != nil {
 		reqLog.WarnContext(ctx, "cannot count the ACME orders", slog.Any("error", err))
-		return nil
-	}
-	if why != "" {
+	} else if why != "" {
 		reqLog.WarnContext(ctx, "a new ACME order would break a rate limit", slog.String("reason", why))
 		return status.Errorf(codes.ResourceExhausted, "the server cannot order a certificate for %s now: %s", dnsName, why)
+	}
+	if s.db == nil {
+		return nil
+	}
+	allowed, err := store.AllowOrder(ctx, s.db, machineID, dnsName, newOrdersPerHour, time.Hour)
+	if err != nil {
+		reqLog.ErrorContext(ctx, "cannot count the new ACME orders of the machine", slog.Any("error", err))
+		return status.Error(codes.Unavailable, "cannot count the new orders")
+	}
+	if !allowed {
+		reqLog.WarnContext(ctx, "the machine started too many new ACME orders")
+		return status.Errorf(codes.ResourceExhausted, "a machine can ask for at most %d new names in one hour", newOrdersPerHour)
 	}
 	return nil
 }

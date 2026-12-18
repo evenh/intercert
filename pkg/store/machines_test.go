@@ -2,7 +2,10 @@ package store
 
 import (
 	"errors"
+	"fmt"
 	"slices"
+	"sync"
+	"sync/atomic"
 	"testing"
 )
 
@@ -180,5 +183,34 @@ func TestRequestNameLimit(t *testing.T) {
 	}
 	if state, err := NameStateOf(ctx, db, "m", "c.example.com"); err != nil || state != "" {
 		t.Errorf("NameStateOf(unknown) = %s, %v, want no state", state, err)
+	}
+}
+
+// TestRequestNameConcurrentLimit makes sure that concurrent requests for many names do not go
+// over the limit of pending names.
+func TestRequestNameConcurrentLimit(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	ctx := t.Context()
+	if _, err := EnrollMachine(ctx, db, Machine{ID: "m", State: MachineApproved, PublicKey: []byte{1}}); err != nil {
+		t.Fatal(err)
+	}
+	const limit = 5
+	var wg sync.WaitGroup
+	var accepted atomic.Int32
+	for i := range 40 {
+		wg.Go(func() {
+			_, err := RequestName(ctx, db, "m", fmt.Sprintf("n%d.example.com", i), limit)
+			switch {
+			case err == nil:
+				accepted.Add(1)
+			case !errors.Is(err, ErrTooManyPending):
+				t.Errorf("RequestName = %v", err)
+			}
+		})
+	}
+	wg.Wait()
+	if got := accepted.Load(); got != limit {
+		t.Errorf("%d names accepted, want exactly %d", got, limit)
 	}
 }

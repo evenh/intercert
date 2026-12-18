@@ -30,23 +30,28 @@ type MachineName struct {
 
 // RequestName returns the state of dnsName for the machine with the ID machineID. If the
 // database has no state for the name, RequestName records it as pending. If the machine has
-// maxPending pending names, RequestName returns ErrTooManyPending.
-// ponytail: concurrent calls can go a few names over maxPending. A lock on the machine row
-// would make the limit exact.
+// maxPending pending names, RequestName returns ErrTooManyPending. A lock for each machine makes
+// concurrent calls on all replicas count one after the other, so the limit is exact.
 func RequestName(ctx context.Context, db *sql.DB, machineID, dnsName string, maxPending int) (NameState, error) {
 	var state NameState
-	// The SELECT does not see the row of the INSERT, so not more than one part gives a row.
-	err := db.QueryRowContext(ctx, `
-		WITH added AS (
-			INSERT INTO machine_names (machine_id, dns_name, state)
-			SELECT $1, $2, 'pending'
-			WHERE (SELECT count(*) FROM machine_names WHERE machine_id = $1 AND state = 'pending') < $3
-			ON CONFLICT DO NOTHING RETURNING state
-		)
-		SELECT state FROM added
-		UNION ALL
-		SELECT state FROM machine_names WHERE machine_id = $1 AND dns_name = $2`,
-		machineID, dnsName, maxPending).Scan(&state)
+	err := InTx(ctx, db, func(tx *sql.Tx) error {
+		var one int
+		if err := tx.QueryRowContext(ctx, "SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtext($1))) AS l", "intercert.names."+machineID).Scan(&one); err != nil {
+			return fmt.Errorf("lock the names of machine %s: %w", machineID, err)
+		}
+		// The SELECT does not see the row of the INSERT, so not more than one part gives a row.
+		return tx.QueryRowContext(ctx, `
+			WITH added AS (
+				INSERT INTO machine_names (machine_id, dns_name, state)
+				SELECT $1, $2, 'pending'
+				WHERE (SELECT count(*) FROM machine_names WHERE machine_id = $1 AND state = 'pending') < $3
+				ON CONFLICT DO NOTHING RETURNING state
+			)
+			SELECT state FROM added
+			UNION ALL
+			SELECT state FROM machine_names WHERE machine_id = $1 AND dns_name = $2`,
+			machineID, dnsName, maxPending).Scan(&state)
+	})
 	if errors.Is(err, sql.ErrNoRows) {
 		return "", ErrTooManyPending
 	}

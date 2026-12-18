@@ -13,10 +13,12 @@ CREATE TABLE acme_events (
 );
 CREATE INDEX acme_events_time ON acme_events (time);
 
--- The new ACME orders that each machine started. The server limits them for each machine.
+-- The new ACME orders that each machine started, one row for each name. The server limits them
+-- for each machine.
 CREATE TABLE machine_orders (
     id         bigserial PRIMARY KEY,
     machine_id text NOT NULL,
+    dns_name   text NOT NULL,
     time       timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX machine_orders_machine ON machine_orders (machine_id, time);

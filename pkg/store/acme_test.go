@@ -1,6 +1,7 @@
 package store
 
 import (
+	"fmt"
 	"testing"
 	"time"
 )
@@ -27,21 +28,24 @@ func TestACMEEvents(t *testing.T) {
 	}
 }
 
-// TestAllowOrder makes sure that a machine has a limited number of orders in a window, and that
-// the limit of one machine does not change another machine.
+// TestAllowOrder makes sure that a machine has a limited number of names in a window, that a
+// name that it asked for before does not count again, and that machines count apart.
 func TestAllowOrder(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	ctx := t.Context()
 	for i := range 3 {
-		if ok, err := AllowOrder(ctx, db, "m1", 3, time.Hour); err != nil || !ok {
+		if ok, err := AllowOrder(ctx, db, "m1", fmt.Sprintf("n%d.example.com", i), 3, time.Hour); err != nil || !ok {
 			t.Fatalf("order %d = %v, %v, want allowed", i, ok, err)
 		}
 	}
-	if ok, err := AllowOrder(ctx, db, "m1", 3, time.Hour); err != nil || ok {
-		t.Errorf("fourth order = %v, %v, want refused", ok, err)
+	if ok, err := AllowOrder(ctx, db, "m1", "n3.example.com", 3, time.Hour); err != nil || ok {
+		t.Errorf("fourth name = %v, %v, want refused", ok, err)
 	}
-	if ok, err := AllowOrder(ctx, db, "m2", 3, time.Hour); err != nil || !ok {
+	if ok, err := AllowOrder(ctx, db, "m1", "N0.example.com", 3, time.Hour); err != nil || !ok {
+		t.Errorf("first name again = %v, %v, want allowed: a retry does not use the limit", ok, err)
+	}
+	if ok, err := AllowOrder(ctx, db, "m2", "n3.example.com", 3, time.Hour); err != nil || !ok {
 		t.Errorf("order of another machine = %v, %v, want allowed", ok, err)
 	}
 }
@@ -54,7 +58,7 @@ func TestPrune(t *testing.T) {
 	for _, q := range []string{
 		"INSERT INTO admin_audit (at, actor, action, machine_id) VALUES (now() - interval '100 days', 'a', 'old', ''), (now(), 'a', 'new', '')",
 		"INSERT INTO acme_events (time, dns_name, success, renewal) VALUES (now() - interval '100 days', 'old', true, false), (now(), 'new', true, false)",
-		"INSERT INTO machine_orders (machine_id, time) VALUES ('old', now() - interval '100 days'), ('new', now())",
+		"INSERT INTO machine_orders (machine_id, dns_name, time) VALUES ('old', 'a', now() - interval '100 days'), ('new', 'b', now())",
 		"INSERT INTO renew_claims (dns_name, claimed) VALUES ('old', now() - interval '100 days'), ('new', now())",
 	} {
 		if _, err := db.ExecContext(ctx, q); err != nil {

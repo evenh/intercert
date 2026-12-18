@@ -151,10 +151,13 @@ func ListACMEEvents(ctx context.Context, db *sql.DB, since time.Time) ([]ACMEEve
 	return events, nil
 }
 
-// AllowOrder records a new ACME order of a machine if the machine started fewer than limit orders
-// in the window. It reports whether the machine can start the order. The database holds the
-// count, so all replicas share the limit.
-func AllowOrder(ctx context.Context, db *sql.DB, machineID string, limit int, window time.Duration) (bool, error) {
+// AllowOrder records a new ACME order of a machine for a name. It reports whether the machine
+// can start the order. A machine can start orders for fewer than limit names in the window. A
+// name that the machine already ordered in the window does not count again, so a machine that
+// asks again for one name does not use its limit. The database holds the count, so all replicas
+// share the limit.
+func AllowOrder(ctx context.Context, db *sql.DB, machineID, dnsName string, limit int, window time.Duration) (bool, error) {
+	dnsName = strings.ToLower(dnsName)
 	allowed := false
 	err := InTx(ctx, db, func(tx *sql.Tx) error {
 		// The lock makes two replicas count one after the other for the same machine.
@@ -163,15 +166,22 @@ func AllowOrder(ctx context.Context, db *sql.DB, machineID string, limit int, wi
 			return fmt.Errorf("lock the orders of machine %s: %w", machineID, err)
 		}
 		var n int
-		if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM machine_orders WHERE machine_id = $1 AND time > now() - make_interval(secs => $2)",
-			machineID, window.Seconds()).Scan(&n); err != nil {
+		var again bool
+		if err := tx.QueryRowContext(ctx, `
+			SELECT count(*), coalesce(bool_or(dns_name = $3), false) FROM machine_orders
+			WHERE machine_id = $1 AND time > now() - make_interval(secs => $2)`,
+			machineID, window.Seconds(), dnsName).Scan(&n, &again); err != nil {
 			return fmt.Errorf("count the orders of machine %s: %w", machineID, err)
+		}
+		if again {
+			allowed = true
+			return nil
 		}
 		if n >= limit {
 			return nil
 		}
 		allowed = true
-		if _, err := tx.ExecContext(ctx, "INSERT INTO machine_orders (machine_id) VALUES ($1)", machineID); err != nil {
+		if _, err := tx.ExecContext(ctx, "INSERT INTO machine_orders (machine_id, dns_name) VALUES ($1, $2)", machineID, dnsName); err != nil {
 			return fmt.Errorf("record an order of machine %s: %w", machineID, err)
 		}
 		return nil
