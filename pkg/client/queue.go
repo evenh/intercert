@@ -187,7 +187,12 @@ func deliverOrRetry(ctx context.Context, job certReq, response *api.IssueCertRes
 // reportStatus checks the certificate for name and reports its state to the server. checkID is
 // the ID of the check request, or empty after a delivery.
 func reportStatus(ctx context.Context, client api.CertificateIssuerServiceClient, d *delivery, name, checkID string, log *slog.Logger) {
-	st := d.status(ctx, name)
+	var st *api.CertificateStatus
+	if checkID == "" {
+		st = d.settledStatus(ctx, name) // After a delivery.
+	} else {
+		st = d.status(ctx, name)
+	}
 	ctx, cancel := context.WithTimeout(ctx, reportTimeout)
 	defer cancel()
 	_, err := client.ReportStatus(ctx, &api.ReportStatusRequest{

@@ -33,6 +33,12 @@ const (
 	maxHookOutput = 1024
 )
 
+// settleDelays returns the waits between the checks after a delivery. A web server can need some
+// time to load the new certificate after a reload, so the first check can still show the old one.
+func settleDelays() []time.Duration {
+	return []time.Duration{time.Second, 2 * time.Second, 4 * time.Second, 8 * time.Second}
+}
+
 // certificate is a DNS name of the client with its outputs, hooks and check address.
 type certificate struct {
 	name    string
@@ -50,12 +56,14 @@ type delivery struct {
 	hookDir string // Holds the serial of the last certificate for which the hooks succeeded.
 	log     *slog.Logger
 	metrics *metrics
+	settle  []time.Duration // The waits of settledStatus. Empty means no new checks.
 }
 
 // newDelivery makes the outputs of all names in c.
 func newDelivery(c *config.ClientConfig, m *metrics, logger *slog.Logger) (*delivery, error) {
 	d := &delivery{
 		certs: map[string]*certificate{}, hookDir: filepath.Join(c.Storage, "hooks"), log: logger, metrics: m,
+		settle: settleDelays(),
 	}
 	for _, cc := range c.Certificates {
 		cert, err := newCertificate(cc)
@@ -185,6 +193,24 @@ func (d *delivery) status(ctx context.Context, name string) *api.CertificateStat
 		st.CheckError = err.Error()
 	} else {
 		st.Served = tlscheck.Info(leaf)
+	}
+	return st
+}
+
+// settledStatus returns the status of name after a delivery. If the check address does not show
+// the delivered certificate yet, it checks again after each wait of d.settle, and it returns the
+// last result. Thus a web server that loads the certificate slowly does not show as outdated.
+func (d *delivery) settledStatus(ctx context.Context, name string) *api.CertificateStatus {
+	st := d.status(ctx, name)
+	for _, wait := range d.settle {
+		if st.GetCheckAddress() == "" || st.GetDelivered() == nil ||
+			st.GetCheckError() == "" && st.GetServed().GetSha256() == st.GetDelivered().GetSha256() {
+			break
+		}
+		if !waitForRetry(ctx, wait) {
+			break
+		}
+		st = d.status(ctx, name)
 	}
 	return st
 }

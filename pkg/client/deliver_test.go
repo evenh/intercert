@@ -14,6 +14,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -165,6 +166,67 @@ func pemCertificate(dir, name, file string) config.Certificate {
 	return config.Certificate{Name: name, Outputs: []map[string]any{
 		{"type": "pem", "cert": base + ".cer", "key": base + ".key"},
 	}}
+}
+
+// TestSettledStatus makes sure that the status after a delivery waits for a web server that
+// shows the old certificate at first, and that a check that never matches ends after the waits.
+func TestSettledStatus(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	oldCert := testCertificate(t, now, now.Add(24*time.Hour))
+	newCert := testCertificate(t, now, now.Add(48*time.Hour))
+	pairs := make([]tls.Certificate, 2)
+	for i, c := range []*api.IssueCertResponse{oldCert, newCert} {
+		pair, err := tls.X509KeyPair([]byte(c.GetCertificate()), []byte(c.GetPrivateKey()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		pairs[i] = pair
+	}
+	var handshakes, oldFor atomic.Int32 // The listener shows the old certificate for oldFor handshakes.
+	ln, err := tls.Listen("tcp", "127.0.0.1:0", &tls.Config{
+		GetCertificate: func(*tls.ClientHelloInfo) (*tls.Certificate, error) {
+			if int(handshakes.Add(1)) <= int(oldFor.Load()) {
+				return &pairs[0], nil
+			}
+			return &pairs[1], nil
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = ln.Close() })
+	go func() {
+		for {
+			conn, acceptErr := ln.Accept()
+			if acceptErr != nil {
+				return
+			}
+			_ = conn.(*tls.Conn).Handshake()
+			_ = conn.Close()
+		}
+	}()
+	cert := pemCertificate(t.TempDir(), "example.com", "example.com")
+	cert.Check = ln.Addr().String()
+	d := newTestDelivery(t, &config.ClientConfig{Storage: t.TempDir(), Certificates: []config.Certificate{cert}})
+	d.settle = []time.Duration{time.Millisecond, time.Millisecond, time.Millisecond}
+	if err = d.deliver(t.Context(), "example.com", newCert); err != nil {
+		t.Fatal(err)
+	}
+
+	oldFor.Store(2)
+	st := d.settledStatus(t.Context(), "example.com")
+	if st.GetServed().GetSha256() != st.GetDelivered().GetSha256() || handshakes.Load() != 3 {
+		t.Errorf("after %d checks the served certificate is %s, want the delivered one after 3 checks",
+			handshakes.Load(), st.GetServed().GetSha256())
+	}
+
+	handshakes.Store(0)
+	oldFor.Store(100) // The web server never loads the new certificate.
+	st = d.settledStatus(t.Context(), "example.com")
+	if st.GetServed().GetSha256() == st.GetDelivered().GetSha256() || handshakes.Load() != 4 {
+		t.Errorf("status = %v after %d checks, want the old certificate after 1 + 3 checks", st, handshakes.Load())
+	}
 }
 
 func newTestDelivery(t *testing.T, c *config.ClientConfig) *delivery {
