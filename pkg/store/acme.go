@@ -288,22 +288,36 @@ func AllowOrder(ctx context.Context, db *sql.DB, machineID, dnsName string, limi
 // the ACME events, the orders of the machines and the certificate history. It returns the number of rows that it removed.
 func Prune(ctx context.Context, db *sql.DB, retention time.Duration) (int64, error) {
 	var total int64
-	for _, q := range []string{
-		"DELETE FROM admin_audit WHERE at < now() - make_interval(secs => $1)",
-		"DELETE FROM acme_events WHERE time < now() - make_interval(secs => $1)",
-		"DELETE FROM machine_orders WHERE time < now() - make_interval(secs => $1)",
-		"DELETE FROM renew_claims WHERE claimed < now() - make_interval(secs => $1)",
-		"DELETE FROM acme_pauses WHERE until < now() - make_interval(secs => $1)",
-		"DELETE FROM acme_orders WHERE started < now() - make_interval(secs => $1)",
-		"DELETE FROM certificate_status WHERE reported < now() - make_interval(secs => $1)",
-		"DELETE FROM certificate_history WHERE obtained < now() - make_interval(secs => $1)",
-	} {
-		res, err := db.ExecContext(ctx, q, retention.Seconds())
-		if err != nil {
-			return total, fmt.Errorf("remove old history: %w", err)
+	err := InTx(ctx, db, func(tx *sql.Tx) error {
+		total = 0
+		// One replica prunes at a time. A replica that does not get the lock skips this round,
+		// because the other replica does the same work. The key has the schema, so two
+		// deployments in one database do not block each other.
+		var locked bool
+		if err := tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock(hashtext('intercert.prune.' || current_schema()))").Scan(&locked); err != nil {
+			return fmt.Errorf("lock the removal of old history: %w", err)
 		}
-		n, _ := res.RowsAffected()
-		total += n
-	}
-	return total, nil
+		if !locked {
+			return nil
+		}
+		for _, q := range []string{
+			"DELETE FROM admin_audit WHERE at < now() - make_interval(secs => $1)",
+			"DELETE FROM acme_events WHERE time < now() - make_interval(secs => $1)",
+			"DELETE FROM machine_orders WHERE time < now() - make_interval(secs => $1)",
+			"DELETE FROM renew_claims WHERE claimed < now() - make_interval(secs => $1)",
+			"DELETE FROM acme_pauses WHERE until < now() - make_interval(secs => $1)",
+			"DELETE FROM acme_orders WHERE started < now() - make_interval(secs => $1)",
+			"DELETE FROM certificate_status WHERE reported < now() - make_interval(secs => $1)",
+			"DELETE FROM certificate_history WHERE obtained < now() - make_interval(secs => $1)",
+		} {
+			res, err := tx.ExecContext(ctx, q, retention.Seconds())
+			if err != nil {
+				return fmt.Errorf("remove old history: %w", err)
+			}
+			n, _ := res.RowsAffected()
+			total += n
+		}
+		return nil
+	})
+	return total, err
 }

@@ -322,7 +322,7 @@ func blockedBy(events []store.ACMEEvent, dnsName string, now time.Time) string {
 const pruneInterval = time.Hour
 
 // pruneHistory removes the history that is older than the retention, at start and then each
-// hour, until ctx is done. All replicas do it. The work is safe to repeat.
+// hour, until ctx is done. All replicas call it, and [store.Prune] lets only one replica work at a time.
 func pruneHistory(ctx context.Context, db *sql.DB, retention time.Duration, logger *slog.Logger) {
 	if db == nil || retention <= 0 {
 		return

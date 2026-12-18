@@ -7,6 +7,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
+	"time"
 )
 
 func TestEnrollMachine(t *testing.T) {
@@ -90,6 +91,22 @@ func TestMachineHostnameAndAddress(t *testing.T) {
 	}
 	if _, err = SeenMachine(ctx, db, "a", "not an address"); err == nil {
 		t.Fatal("SeenMachine accepted an address that is not valid")
+	}
+
+	// A call from the same address a short time later reads the row and does not write it.
+	first, err := LookupMachine(ctx, db, "a")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, err = SeenMachine(ctx, db, "a", "10.0.0.2"); err != nil || !got.LastSeen.Equal(first.LastSeen) {
+		t.Fatalf("a second SeenMachine = %v, %v, want last_seen %v, unchanged", got.LastSeen, err, first.LastSeen)
+	}
+	// An old last_seen makes the next call write.
+	if _, err = db.ExecContext(ctx, "UPDATE machines SET last_seen = now() - interval '1 minute' WHERE id = 'a'"); err != nil {
+		t.Fatal(err)
+	}
+	if got, err = SeenMachine(ctx, db, "a", ""); err != nil || !got.LastSeen.After(first.LastSeen.Add(-time.Second)) {
+		t.Fatalf("SeenMachine after a minute = %v, %v, want a new last_seen", got.LastSeen, err)
 	}
 }
 

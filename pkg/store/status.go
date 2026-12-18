@@ -57,15 +57,24 @@ func ListAllStatus(ctx context.Context, db *sql.DB) ([]CertificateStatus, error)
 }
 
 // queryStatuses reads the statuses of one machine, or of all machines if machineID is empty. With
-// current, it reads only the reports that ListAllStatus describes.
+// current, it reads only the reports that ListAllStatus describes. The two reads are two
+// queries, because one query with "$1 = ” OR machine_id = $1" gets a plan that cannot use the
+// primary key.
 func queryStatuses(ctx context.Context, db *sql.DB, machineID string, current bool) ([]CertificateStatus, error) {
-	rows, err := db.QueryContext(ctx, `
-		SELECT machine_id, dns_name, delivered, check_address, served, check_error, reported
-		FROM certificate_status
-		WHERE ($1 = '' OR machine_id = $1)
-		AND (NOT $2 OR (reported > now() - make_interval(secs => $3)
-			AND machine_id IN (SELECT id FROM machines WHERE state = 'approved')))
-		ORDER BY machine_id, dns_name`, machineID, current, StatusMaxAge.Seconds())
+	const columns = "SELECT machine_id, dns_name, delivered, check_address, served, check_error, reported FROM certificate_status"
+	var rows *sql.Rows
+	var err error
+	switch {
+	case machineID != "":
+		rows, err = db.QueryContext(ctx, columns+" WHERE machine_id = $1 ORDER BY dns_name", machineID)
+	case current:
+		rows, err = db.QueryContext(ctx, columns+`
+			WHERE reported > now() - make_interval(secs => $1)
+			AND machine_id IN (SELECT id FROM machines WHERE state = 'approved')
+			ORDER BY machine_id, dns_name`, StatusMaxAge.Seconds())
+	default:
+		rows, err = db.QueryContext(ctx, columns+" ORDER BY machine_id, dns_name")
+	}
 	if err != nil {
 		return nil, fmt.Errorf("list the statuses: %w", err)
 	}

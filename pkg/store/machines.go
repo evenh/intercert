@@ -84,13 +84,27 @@ func CountMachines(ctx context.Context, db Querier, state MachineState) (int, er
 	return n, nil
 }
 
+// seenWriteInterval is the shortest time between two writes of last_seen for one machine. The
+// administrator sees a machine as online for much longer than this time (see onlineWindow).
+const seenWriteInterval = 10 * time.Second
+
 // SeenMachine records that the machine with the ID id called from ip now, and returns the
 // machine. If ip is empty, the last address stays. If there is no such machine, the error wraps
 // ErrMachineNotFound.
 func SeenMachine(ctx context.Context, db *sql.DB, id, ip string) (Machine, error) {
+	// A call writes the row only if the last write is old, or the address changed. Most calls
+	// then only read. A write makes a dead row version and WAL, and a machine calls often.
 	m, err := scanMachine(db.QueryRowContext(ctx, `
-		UPDATE machines SET last_seen = now(), last_ip = coalesce(nullif($2, '')::inet, last_ip)
-		WHERE id = $1 RETURNING `+machineColumns, id, ip))
+		WITH touched AS (
+			UPDATE machines SET last_seen = now(), last_ip = coalesce(nullif($2, '')::inet, last_ip)
+			WHERE id = $1 AND (last_seen IS NULL OR last_seen < now() - make_interval(secs => $3)
+				OR (nullif($2, '') IS NOT NULL AND last_ip IS DISTINCT FROM $2::inet))
+			RETURNING *
+		)
+		SELECT `+machineColumns+` FROM touched
+		UNION ALL
+		SELECT `+machineColumns+` FROM machines WHERE id = $1 AND NOT EXISTS (SELECT 1 FROM touched)`,
+		id, ip, seenWriteInterval.Seconds()))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Machine{}, fmt.Errorf("record machine %s: %w", id, ErrMachineNotFound)
 	}
