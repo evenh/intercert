@@ -66,13 +66,13 @@ const keyType = certmagic.P384
 // NewIssuerService returns an IssuerService for config. All replicas must use the same storage
 // and database. The policy keeps its decisions in db.
 func NewIssuerService(
-	config *config.ServerConfig,
+	cfg *config.ServerConfig,
 	db *sql.DB,
 	storage certmagic.Storage,
 	userAgent string,
 	logger *slog.Logger,
 ) (*IssuerService, error) {
-	dnsProvider, err := dnsprovider.New(config.DNSProvider)
+	dnsProvider, err := dnsprovider.New(cfg.DNSProvider)
 	if err != nil {
 		return nil, fmt.Errorf("configure DNS provider: %w", err)
 	}
@@ -101,7 +101,7 @@ func NewIssuerService(
 	}, []string{logEvent})
 	var magic *certmagic.Config
 	cache := certmagic.NewCache(certmagic.CacheOptions{
-		RenewCheckInterval: config.ExpiryCheckAt,
+		RenewCheckInterval: cfg.ExpiryCheckAt,
 		Logger:             cmLogger,
 		GetConfigForCert: func(certmagic.Certificate) (*certmagic.Config, error) {
 			return magic, nil
@@ -127,16 +127,16 @@ func NewIssuerService(
 	})
 
 	acmeIssuer := certmagic.NewACMEIssuer(magic, certmagic.ACMEIssuer{
-		CA:                      config.Directory,
-		Email:                   config.Email,
-		Agreed:                  config.Agree,
+		CA:                      cfg.Directory,
+		Email:                   cfg.Email,
+		Agreed:                  cfg.Agree,
 		DisableHTTPChallenge:    true,
 		DisableTLSALPNChallenge: true,
 		Logger:                  cmLogger.Named("acme"),
-		DNS01Solver:             newDNSSolver(config, dnsProvider, cmLogger.Named("dnsprovider")),
+		DNS01Solver:             newDNSSolver(cfg, dnsProvider, cmLogger.Named("dnsprovider")),
 		// The ACME client finds the address of the CA with this DNS server. Empty means the
 		// system resolver.
-		Resolver: config.DNSResolver,
+		Resolver: cfg.DNSResolver,
 		// The smallest chain has the leaf and the intermediate only, without cross-signed
 		// roots. The clients of the machines must trust the root of the intermediate.
 		PreferredChains: certmagic.ChainPreference{Smallest: new(true)},
@@ -153,16 +153,16 @@ func NewIssuerService(
 		logger:     issuerLogger,
 		policy: &policy{
 			load:      policyLoader(db),
-			allowlist: newAllowlist(config.Domains, logger.With("component", "allowlist")),
+			allowlist: newAllowlist(cfg.Domains, logger.With("component", "allowlist")),
 			db:        db,
 		},
 	}
 
-	if config.TLSCertFile == "" {
-		issuer.policy.serverName = strings.ToLower(config.Hostname)
+	if cfg.TLSCertFile == "" {
+		issuer.policy.serverName = strings.ToLower(cfg.Hostname)
 	}
 	issuerLogger.Info("configured the certificate issuer service",
-		slog.String("acme_directory", config.Directory),
+		slog.String("acme_directory", cfg.Directory),
 		slog.String("key_type", string(keyType)),
 	)
 
@@ -181,17 +181,17 @@ const dnsResolverTimeout = 10 * time.Minute
 
 // newDNSSolver returns the DNS-01 solver. If DNSResolver is set, all DNS queries of CertMagic go
 // to that resolver.
-func newDNSSolver(config *config.ServerConfig, provider certmagic.DNSProvider, logger *zap.Logger) *certmagic.DNS01Solver {
+func newDNSSolver(cfg *config.ServerConfig, provider certmagic.DNSProvider, logger *zap.Logger) *certmagic.DNS01Solver {
 	s := &certmagic.DNS01Solver{
 		DNSProvider: provider,
 		Logger:      logger,
 		TTL:         time.Minute,
 		// CertMagic #427: the propagation check can pass when only one authoritative
 		// nameserver has the record. A delay gives the other nameservers time.
-		PropagationDelay: config.DNSPropagationDelay,
+		PropagationDelay: cfg.DNSPropagationDelay,
 	}
-	if config.DNSResolver != "" {
-		s.Resolvers = []string{config.DNSResolver}
+	if cfg.DNSResolver != "" {
+		s.Resolvers = []string{cfg.DNSResolver}
 		s.PropagationTimeout = dnsResolverTimeout
 	}
 	return s

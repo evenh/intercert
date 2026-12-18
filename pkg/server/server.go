@@ -34,31 +34,31 @@ const (
 )
 
 // Run serves the issuer API until ctx is canceled. Then it stops the server gracefully.
-func Run(ctx context.Context, config *config.ServerConfig, userAgent string, logger *slog.Logger) error {
-	encryptionKey, err := store.ReadEncryptionKey(config.EncryptionKeyFile)
+func Run(ctx context.Context, cfg *config.ServerConfig, userAgent string, logger *slog.Logger) error {
+	encryptionKey, err := store.ReadEncryptionKey(cfg.EncryptionKeyFile)
 	if err != nil {
 		return err
 	}
-	db, err := store.Open(ctx, config.DatabaseURL)
+	db, err := store.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = db.Close() }()
 	// A cap makes a burst of requests wait for a connection. Without it, many replicas can use
 	// all the connections of Postgres. No code holds a connection while it waits for another.
-	db.SetMaxOpenConns(max(config.DatabaseMaxConns, minDatabaseConns))
+	db.SetMaxOpenConns(max(cfg.DatabaseMaxConns, minDatabaseConns))
 	storage, err := store.NewPostgresStorage(db, encryptionKey, logger.With("component", "store"))
 	if err != nil {
 		return err
 	}
 
-	issuerService, err := NewIssuerService(config, db, storage, userAgent, logger)
+	issuerService, err := NewIssuerService(cfg, db, storage, userAgent, logger)
 	if err != nil {
 		return err
 	}
 	defer issuerService.cache.Stop()
 
-	ca, err := identityCA(ctx, config, storage)
+	ca, err := identityCA(ctx, cfg, storage)
 	if err != nil {
 		return err
 	}
@@ -79,40 +79,40 @@ func Run(ctx context.Context, config *config.ServerConfig, userAgent string, log
 			issuerService.renewals.deliverChanged(ctx, db, since, logger.With("component", "notifications"))
 		})
 	})
-	wg.Go(func() { pruneHistory(ctx, db, config.HistoryRetention, logger.With("component", "retention")) })
+	wg.Go(func() { pruneHistory(ctx, db, cfg.HistoryRetention, logger.With("component", "retention")) })
 	auth := newAuthenticator(func(ctx context.Context, id, ip string) (store.Machine, error) {
 		return store.SeenMachine(ctx, db, id, ip)
 	}, logger.With("component", "auth"))
 	admin := NewAdminService(db, issuerService.storedCertificate, issuerService.checks, issuerService.renewCertificate, logger.With("component", "admin"))
 	audit := newAuditLog(logger.With("component", "audit"))
-	web, err := newWeb(ctx, config.OIDC, auth, admin, storage, audit, logger)
+	web, err := newWeb(ctx, cfg.OIDC, auth, admin, storage, audit, logger)
 	if err != nil {
 		return err
 	}
 	// The server does not wait for its certificate. Until the certificate is available, TLS
 	// handshakes fail and /readyz gives 503.
-	getCertificate, hasCertificate, err := serverCertificate(ctx, &wg, config, issuerService, logger)
+	getCertificate, hasCertificate, err := serverCertificate(ctx, &wg, cfg, issuerService, logger)
 	if err != nil {
 		return err
 	}
-	health, grpcMetrics, err := startHTTP(ctx, &wg, config, db, issuerService, web, hasCertificate, logger)
+	health, grpcMetrics, err := startHTTP(ctx, &wg, cfg, db, issuerService, web, hasCertificate, logger)
 	if err != nil {
 		return err
 	}
 
 	var lc net.ListenConfig
-	ln, err := lc.Listen(ctx, "tcp", net.JoinHostPort("0.0.0.0", strconv.Itoa(config.Port)))
+	ln, err := lc.Listen(ctx, "tcp", net.JoinHostPort("0.0.0.0", strconv.Itoa(cfg.Port)))
 	if err != nil {
-		return fmt.Errorf("listen on port %d: %w", config.Port, err)
+		return fmt.Errorf("listen on port %d: %w", cfg.Port, err)
 	}
 	// The address of a PROXY v2 header from a trusted proxy is the address of the machine. The
 	// header is optional.
-	ln = proxyListener{Listener: ln, trusted: config.TrustedProxies}
+	ln = proxyListener{Listener: ln, trusted: cfg.TrustedProxies}
 	health.serving.Store(true)
 
-	enrollment := NewEnrollmentService(db, ca, issuerService.policy, config.IdentityLifetime, logger.With("component", "enrollment"))
+	enrollment := NewEnrollmentService(db, ca, issuerService.policy, cfg.IdentityLifetime, logger.With("component", "enrollment"))
 	s := newGRPCServer(serverTLSConfig(getCertificate, ca), grpcMetrics, audit, auth, issuerService, enrollment, admin)
-	logger.InfoContext(ctx, "listening", "port", config.Port, "http_addr", config.HTTPAddr)
+	logger.InfoContext(ctx, "listening", "port", cfg.Port, "http_addr", cfg.HTTPAddr)
 
 	// At shutdown, /readyz gives 503 at once. GracefulStop comes after ShutdownDelay, so load
 	// balancers have time to stop sending new connections.
@@ -120,7 +120,7 @@ func Run(ctx context.Context, config *config.ServerConfig, userAgent string, log
 	defer stopServing()
 	context.AfterFunc(ctx, func() {
 		health.draining.Store(true)
-		time.AfterFunc(config.ShutdownDelay, stopServing)
+		time.AfterFunc(cfg.ShutdownDelay, stopServing)
 	})
 	return serve(stopCtx, s, ln, shutdownTimeout)
 }
@@ -130,7 +130,7 @@ func Run(ctx context.Context, config *config.ServerConfig, userAgent string, log
 func startHTTP(
 	ctx context.Context,
 	wg *sync.WaitGroup,
-	config *config.ServerConfig,
+	cfg *config.ServerConfig,
 	db *sql.DB,
 	issuer *IssuerService,
 	web *ui,
@@ -142,9 +142,9 @@ func startHTTP(
 	reg.MustRegister(newDBCollector(db, issuer.storedCertificate, logger.With("component", "metrics")))
 	health := &readiness{db: db, hasCertificate: hasCertificate}
 	var lc net.ListenConfig
-	ln, err := lc.Listen(ctx, "tcp", config.HTTPAddr)
+	ln, err := lc.Listen(ctx, "tcp", cfg.HTTPAddr)
 	if err != nil {
-		return nil, nil, fmt.Errorf("listen on %s: %w", config.HTTPAddr, err)
+		return nil, nil, fmt.Errorf("listen on %s: %w", cfg.HTTPAddr, err)
 	}
 	mux := newHTTPHandler(reg, health)
 	if web != nil {
@@ -179,9 +179,9 @@ func newWeb(
 }
 
 // identityCA returns the identity CA from files, or from storage if no files are configured.
-func identityCA(ctx context.Context, config *config.ServerConfig, storage certmagic.Storage) (*identity.CA, error) {
-	if config.IdentityCACertFile != "" {
-		return identity.LoadCA(config.IdentityCACertFile, config.IdentityCAKeyFile)
+func identityCA(ctx context.Context, cfg *config.ServerConfig, storage certmagic.Storage) (*identity.CA, error) {
+	if cfg.IdentityCACertFile != "" {
+		return identity.LoadCA(cfg.IdentityCACertFile, cfg.IdentityCAKeyFile)
 	}
 	return identity.LoadOrCreateCA(ctx, storage)
 }
@@ -193,30 +193,30 @@ func identityCA(ctx context.Context, config *config.ServerConfig, storage certma
 func serverCertificate(
 	ctx context.Context,
 	wg *sync.WaitGroup,
-	config *config.ServerConfig,
+	cfg *config.ServerConfig,
 	issuer *IssuerService,
 	logger *slog.Logger,
 ) (func(*tls.ClientHelloInfo) (*tls.Certificate, error), func() bool, error) {
-	if config.TLSCertFile != "" {
-		f, err := newFileCertificate(config.TLSCertFile, config.TLSKeyFile, logger.With("component", "tls"))
+	if cfg.TLSCertFile != "" {
+		f, err := newFileCertificate(cfg.TLSCertFile, cfg.TLSKeyFile, logger.With("component", "tls"))
 		if err != nil {
 			return nil, nil, err
 		}
 		wg.Go(func() { f.run(ctx, certFileReloadInterval) })
 		return f.getCertificate, func() bool { return true }, nil
 	}
-	if err := issuer.policy.allowlist.isDNSNameAllowed(config.Hostname); err != nil {
-		return nil, nil, fmt.Errorf("the server hostname %s is not in the domain allowlist: %w", config.Hostname, err)
+	if err := issuer.policy.allowlist.isDNSNameAllowed(cfg.Hostname); err != nil {
+		return nil, nil, fmt.Errorf("the server hostname %s is not in the domain allowlist: %w", cfg.Hostname, err)
 	}
 	// A client that connects with an IP address sends no server name.
-	issuer.magic.DefaultServerName = config.Hostname
-	logger.InfoContext(ctx, "getting the server certificate", "dns_name", config.Hostname)
+	issuer.magic.DefaultServerName = cfg.Hostname
+	logger.InfoContext(ctx, "getting the server certificate", "dns_name", cfg.Hostname)
 	// If the ACME CA or the DNS provider fails, CertMagic tries again with a backoff. The
 	// server continues to run.
-	if err := issuer.magic.ManageAsync(ctx, []string{config.Hostname}); err != nil {
-		return nil, nil, fmt.Errorf("manage the server certificate for %s: %w", config.Hostname, err)
+	if err := issuer.magic.ManageAsync(ctx, []string{cfg.Hostname}); err != nil {
+		return nil, nil, fmt.Errorf("manage the server certificate for %s: %w", cfg.Hostname, err)
 	}
-	name := strings.ToLower(config.Hostname)
+	name := strings.ToLower(cfg.Hostname)
 	hasCertificate := func() bool { return len(issuer.cache.AllMatchingCertificates(name)) > 0 }
 	return issuer.magic.GetCertificate, hasCertificate, nil
 }
