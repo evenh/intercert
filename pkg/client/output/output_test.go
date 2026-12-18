@@ -8,9 +8,11 @@ import (
 	"crypto/x509/pkix"
 	"math/big"
 	"os"
+	"os/user"
 	"path/filepath"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -176,6 +178,41 @@ func TestNewRejectsBadConfiguration(t *testing.T) {
 			t.Errorf("New(%s, %v) = nil error", tt.typ, tt.fields)
 		}
 	}
+}
+
+// TestGroupNeedsMembership makes sure that an output refuses a group that the user is not a member
+// of, and accepts the group of the user. Only root can set another group.
+func TestGroupNeedsMembership(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("the user can set each group, or the system has no groups")
+	}
+	own, err := user.LookupGroupId(strconv.Itoa(os.Getegid()))
+	if err != nil {
+		t.Skipf("cannot find the group of the user: %v", err)
+	}
+	root, err := user.LookupGroupId("0")
+	if err != nil || slices.Contains(mustGroups(t), 0) {
+		t.Skip("the user is a member of group 0, or the system has no group 0")
+	}
+	fields := func(group string) map[string]any {
+		return map[string]any{"cert": "a.crt", "key": "a.key", "mode": "0640", "group": group}
+	}
+	if _, err = New("pem", fields(own.Name)); err != nil {
+		t.Errorf("New with the group of the user = %v", err)
+	}
+	if _, err = New("pem", fields(root.Name)); err == nil || !strings.Contains(err.Error(), "not a member") {
+		t.Errorf("New with group %s = %v, want a not a member error", root.Name, err)
+	}
+}
+
+func mustGroups(t *testing.T) []int {
+	t.Helper()
+	groups, err := os.Getgroups()
+	if err != nil {
+		t.Skipf("cannot read the groups: %v", err)
+	}
+	return groups
 }
 
 // testBundle returns a P-384 leaf certificate for example.com with an intermediate CA.

@@ -31,6 +31,7 @@ The package installs these files:
 | `/usr/lib/systemd/system/intercert.service` | The unit. It runs the client as the user `intercert`. |
 | `/etc/intercert/config.yaml` | An example configuration. The group is `intercert` and the mode is `0640`. An upgrade does not change it. |
 | `/etc/ssl/intercert/` | The default directory for the certificates. The owner is `intercert`. |
+| `/var/lib/intercert/` | The directory of the identity of the machine. The owner is `intercert` and the mode is `0700`. |
 | `/usr/lib/sysusers.d/intercert.conf`, `/usr/lib/tmpfiles.d/intercert.conf` | They make the user and the directory. |
 
 Use `apt` or `dnf`, not `rpm -i`. The release signs the files with cosign, and the rpm packages
@@ -115,7 +116,8 @@ file mode protects the key. Follow these steps for each web server:
 1. In the configuration, set `mode: "0640"` and `group` on the output, for example
    `group: www-data`. The group is `nginx` or `apache` on RHEL, and `haproxy` for HAProxy.
 2. Add a drop-in with `sudo systemctl edit intercert`. It lets the client join the group. The
-   client can set the group of a file to a group that it is a member of.
+   client can set the group of a file to a group that it is a member of. Without the drop-in, the
+   client does not start, and the log says that the user is not a member of the group.
 3. Restart the service.
 
 ```ini
@@ -204,7 +206,7 @@ remove both directories and delete the machine in the web UI.
 | A new machine shows in the web UI after each reinstall | The client made a new key, because `client.storage` is not `/var/lib/intercert`. Set it and enroll again. |
 | The log shows `permission denied` for a certificate file | The client cannot write to the output directory. Make the directory with the owner `intercert` and add it to `ReadWritePaths`. |
 | A web server cannot read the key | The group of the key file is not the group of the web server. Set `group` and `mode: "0640"` on the output. |
-| The log shows `operation not permitted` when it sets the group | The client is not a member of the group. Add `SupplementaryGroups` in a drop-in. |
+| The log says that the user of the client is not a member of the group | The configuration has a `group` that the service cannot use. Add `SupplementaryGroups` in a drop-in, and restart the service. The command `sudo -u intercert intercert client enroll` does not need the group. |
 | The hook fails with `Interactive authentication required` | The polkit rule does not match the unit or the verb. Compare the name of the unit in the rule and in the hook. |
 | The log shows that the storage directory has another owner | A run of `intercert client enroll` as root made the identity. Run `sudo chown -R intercert:intercert /var/lib/intercert`. |
-| A hook fails | The log has the first 1024 bytes of the output of the hook. The client runs the hook again at each reconcile (each hour by default) until it succeeds. |
+| A hook fails | The log has the first 1024 bytes of the output of the hook. The client tries again after 1 second, with a delay that doubles up to 1 hour, until the hook succeeds. |

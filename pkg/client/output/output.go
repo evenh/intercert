@@ -146,8 +146,22 @@ func (f *Perms) resolve() error {
 		if f.gid, err = strconv.Atoi(g.Gid); err != nil {
 			return fmt.Errorf("group %s has no numeric ID: %w", f.Group, err)
 		}
+		if !memberOf(f.gid) {
+			// Without this check, the first write fails with "operation not permitted".
+			return fmt.Errorf("the user of the client is not a member of group %s, so the client cannot set it on the files", f.Group)
+		}
 	}
 	return nil
+}
+
+// memberOf reports whether the process can set the group gid on a file that it owns. Root can set
+// each group. Another user can set only the groups that it is a member of.
+func memberOf(gid int) bool {
+	if os.Geteuid() == 0 || gid == os.Getegid() {
+		return true
+	}
+	groups, err := os.Getgroups()
+	return err != nil || slices.Contains(groups, gid) // If the groups are not known, the write tells.
 }
 
 // write replaces path with data. It writes a temporary file in the same directory, sets the mode
