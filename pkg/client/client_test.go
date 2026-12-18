@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/metadata"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 	"github.com/evenh/intercert/pkg/config"
@@ -97,6 +98,8 @@ type shutdownTestStream struct {
 	started chan struct{}
 	stopped chan struct{}
 }
+
+func (*shutdownTestStream) Header() (metadata.MD, error) { return metadata.MD{}, nil }
 
 func (s *shutdownTestStream) Recv() (*api.OnCertificateRenewalResponse, error) {
 	close(s.started)

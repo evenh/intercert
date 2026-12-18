@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 )
 
@@ -26,7 +27,13 @@ const (
 	// listenRetryFirst and listenRetryLongest limit the time before the listener connects again.
 	listenRetryFirst   = time.Second
 	listenRetryLongest = 30 * time.Second
+	// pingMargin is the time before a ping that gap must cover.
+	pingMargin = 5 * time.Second
 )
+
+// pingInterval is the time between two pings of an idle listener connection. A connection that
+// the network dropped without a close is found after this time. It is a variable for the tests.
+var pingInterval = 20 * time.Second //nolint:gochecknoglobals // Changed only by a test.
 
 // Notify sends payload to all replicas on channel.
 func Notify(ctx context.Context, db *sql.DB, channel, payload string) error {
@@ -39,13 +46,18 @@ func Notify(ctx context.Context, db *sql.DB, channel, payload string) error {
 // Listen calls handle with the channel and the payload of each notification on the channels
 // of the replicas until ctx is canceled. It holds one connection of db. If the connection
 // fails, Listen connects again with backoff. Postgres does not keep notifications for a
-// connection that is down, so the notifications of that time are lost. The hourly reconcile of
-// the clients gets the renewals, and a check request times out.
-func Listen(ctx context.Context, db *sql.DB, logger *slog.Logger, handle func(channel, payload string)) {
+// connection that is down, so the notifications of that time are lost.
+//
+// To limit the loss, Listen does two things. It pings the connection each pingInterval, so that
+// it finds a connection that the network dropped without a close. After each new connection it
+// calls gap with a time that is before the last notification that the replica could have got.
+// gap must send again what happened since that time. The first connection does not call gap.
+func Listen(ctx context.Context, db *sql.DB, logger *slog.Logger, handle func(channel, payload string), gap func(ctx context.Context, since time.Time)) {
 	delay := listenRetryFirst
+	var since time.Time // The database time of the last proof that the connection was alive.
 	for {
 		start := time.Now()
-		err := listen(ctx, db, handle)
+		err := listen(ctx, db, &since, handle, gap)
 		if ctx.Err() != nil {
 			return
 		}
@@ -64,8 +76,8 @@ func Listen(ctx context.Context, db *sql.DB, logger *slog.Logger, handle func(ch
 
 // listen runs LISTEN on its own connection and calls handle for each notification. It always
 // returns an error. The connection is closed and not returned to the pool, because it is still
-// in LISTEN mode.
-func listen(ctx context.Context, db *sql.DB, handle func(channel, payload string)) error {
+// in LISTEN mode. Before the first notification, it calls gap if since is not zero.
+func listen(ctx context.Context, db *sql.DB, since *time.Time, handle func(channel, payload string), gap func(ctx context.Context, since time.Time)) error {
 	conn, err := db.Conn(ctx)
 	if err != nil {
 		return fmt.Errorf("get a connection: %w", err)
@@ -82,12 +94,44 @@ func listen(ctx context.Context, db *sql.DB, handle func(channel, payload string
 				return fmt.Errorf("%w: listen: %w", driver.ErrBadConn, execErr)
 			}
 		}
-		for {
-			notification, waitErr := pg.WaitForNotification(ctx)
-			if waitErr != nil {
-				return fmt.Errorf("%w: wait for a notification: %w", driver.ErrBadConn, waitErr)
-			}
-			handle(notification.Channel, notification.Payload)
+		previous := *since
+		if pingErr := ping(ctx, pg, since); pingErr != nil {
+			return pingErr
 		}
+		if !previous.IsZero() && gap != nil {
+			gap(ctx, previous)
+		}
+		return receive(ctx, pg, since, handle)
 	})
+}
+
+// receive calls handle for each notification. After each pingInterval without a notification,
+// it pings the connection.
+func receive(ctx context.Context, pg *pgx.Conn, since *time.Time, handle func(channel, payload string)) error {
+	for {
+		waitCtx, cancel := context.WithTimeout(ctx, pingInterval)
+		notification, err := pg.WaitForNotification(waitCtx)
+		cancel()
+		switch {
+		case err == nil:
+			handle(notification.Channel, notification.Payload)
+		case ctx.Err() == nil && errors.Is(err, context.DeadlineExceeded):
+			if err = ping(ctx, pg, since); err != nil {
+				return err
+			}
+		default:
+			return fmt.Errorf("%w: wait for a notification: %w", driver.ErrBadConn, err)
+		}
+	}
+}
+
+// ping makes sure that the connection works. It sets since to the database time, less a margin
+// for the notifications that are on their way.
+func ping(ctx context.Context, pg *pgx.Conn, since *time.Time) error {
+	var now time.Time
+	if err := pg.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&now); err != nil {
+		return fmt.Errorf("%w: ping: %w", driver.ErrBadConn, err)
+	}
+	*since = now.Add(-pingMargin)
+	return nil
 }

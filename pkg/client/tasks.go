@@ -31,8 +31,8 @@ func watchRenewals(
 	connected prometheus.Gauge,
 	log *slog.Logger,
 ) {
-	for ctx.Err() == nil {
-		err := receiveRenewals(ctx, domains, client, jobs, connected, log)
+	for reconnect := false; ctx.Err() == nil; reconnect = true {
+		err := receiveRenewals(ctx, domains, reconnect, client, jobs, connected, log)
 		if ctx.Err() != nil {
 			return
 		}
@@ -48,6 +48,7 @@ func watchRenewals(
 func receiveRenewals(
 	ctx context.Context,
 	domains []string,
+	reconnect bool,
 	client api.CertificateIssuerServiceClient,
 	jobs chan<- certReq,
 	connected prometheus.Gauge,
@@ -58,6 +59,14 @@ func receiveRenewals(
 	stream, err := client.OnCertificateRenewal(ctx, &api.OnCertificateRenewalRequest{DnsNames: domains})
 	if err != nil {
 		return err
+	}
+	// The server sends the header after it has the subscription. A renewal after the header
+	// comes as an event. A renewal before it is in the reconcile of a new connection.
+	if _, err = stream.Header(); err != nil {
+		return err
+	}
+	if reconnect {
+		go reconcileCertificates(ctx, domains, jobs)
 	}
 	log.InfoContext(ctx, "waiting for renewal events")
 	connected.Set(1)

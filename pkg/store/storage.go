@@ -361,3 +361,26 @@ func (s *PostgresStorage) Unlock(ctx context.Context, name string) error {
 	s.Unlocked(name)
 	return nil
 }
+
+// ChangedCertificates returns the keys of the certificate files in storage that changed at or
+// after since. A key looks like certificates/<issuer>/<name>/<name>.crt.
+func ChangedCertificates(ctx context.Context, db *sql.DB, since time.Time) ([]string, error) {
+	rows, err := db.QueryContext(ctx,
+		"SELECT key FROM certmagic_data WHERE modified >= $1 AND key LIKE 'certificates/%.crt'", since)
+	if err != nil {
+		return nil, fmt.Errorf("list the changed certificates: %w", err)
+	}
+	defer func() { _ = rows.Close() }()
+	var keys []string
+	for rows.Next() {
+		var key string
+		if err = rows.Scan(&key); err != nil {
+			return nil, fmt.Errorf("read a changed certificate: %w", err)
+		}
+		keys = append(keys, key)
+	}
+	if err = rows.Err(); err != nil {
+		return nil, fmt.Errorf("list the changed certificates: %w", err)
+	}
+	return keys, nil
+}

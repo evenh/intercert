@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/metadata"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 )
@@ -19,7 +20,7 @@ func TestWatchRenewalsReconnectsAfterEOF(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		jobs := make(chan certReq, 1)
+		jobs := make(chan certReq, 4)
 		client := &renewalTestClient{}
 		go watchRenewals(
 			ctx,
@@ -35,11 +36,22 @@ func TestWatchRenewalsReconnectsAfterEOF(t *testing.T) {
 		}
 		time.Sleep(renewalReconnectDelay)
 		synctest.Wait()
-		if client.calls.Load() != 2 || len(jobs) != 1 {
-			t.Fatalf("expected renewal after reconnect, got %d calls and %d jobs", client.calls.Load(), len(jobs))
+		if client.calls.Load() != 2 || len(jobs) != 2 {
+			t.Fatalf("expected a reconcile and a renewal after reconnect, got %d calls and %d jobs", client.calls.Load(), len(jobs))
 		}
-		if job := <-jobs; job.DNSName != "example.com" || !job.Renewal {
-			t.Fatalf("unexpected job %+v", job)
+		// The reconcile gets a certificate that the server renewed while the stream was down.
+		renewals := 0
+		for range 2 {
+			job := <-jobs
+			if job.DNSName != "example.com" {
+				t.Fatalf("unexpected job %+v", job)
+			}
+			if job.Renewal {
+				renewals++
+			}
+		}
+		if renewals != 1 {
+			t.Fatalf("got %d renewal jobs, want 1 and one reconcile job", renewals)
 		}
 	})
 }
@@ -63,6 +75,8 @@ type renewalTestStream struct {
 
 	hasEvent bool
 }
+
+func (*renewalTestStream) Header() (metadata.MD, error) { return metadata.MD{}, nil }
 
 func (s *renewalTestStream) Recv() (*api.OnCertificateRenewalResponse, error) {
 	if s.hasEvent {

@@ -2,10 +2,14 @@ package server
 
 import (
 	"context"
+	"database/sql"
+	"log/slog"
 	"strings"
 	"sync"
+	"time"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
+	"github.com/evenh/intercert/pkg/store"
 )
 
 // subscriber is a renewal stream: the machine and the names that it wants.
@@ -83,12 +87,27 @@ func (s *renewalSubscriptions) publish(ctx context.Context, event string, data m
 		return nil
 	}
 	// The renewal is complete, so the notification must not stop with the ctx of CertMagic.
-	if err := s.notify(context.WithoutCancel(ctx), identifier); err != nil {
-		s.deliver(identifier) // The streams of this replica still get the event.
-		return err
+	ctx = context.WithoutCancel(ctx)
+	var err error
+	for attempt := range notifyAttempts {
+		if attempt > 0 {
+			time.Sleep(notifyRetryDelay)
+		}
+		if err = s.notify(ctx, identifier); err == nil {
+			return nil
+		}
 	}
-	return nil
+	s.deliver(identifier) // The streams of this replica still get the event.
+	return err
 }
+
+const (
+	// notifyAttempts is the number of tries to tell the other replicas about a renewal. If all
+	// fail, the other replicas get the renewal when their listener connects again, or at the
+	// reconcile of the client.
+	notifyAttempts   = 3
+	notifyRetryDelay = time.Second
+)
 
 // deliver sends a renewal event for dnsName to each stream of this replica that wants it.
 func (s *renewalSubscriptions) deliver(dnsName string) {
@@ -104,6 +123,40 @@ func (s *renewalSubscriptions) deliver(dnsName string) {
 			}
 		}
 	}
+}
+
+// deliverChanged sends a renewal event for each certificate that changed since the time, to the
+// streams that want it. The listener calls it after a new connection, because the notifications of
+// the time without a connection are lost. A client that already has the certificate ignores the
+// event.
+func (s *renewalSubscriptions) deliverChanged(ctx context.Context, db *sql.DB, since time.Time, logger *slog.Logger) {
+	keys, err := store.ChangedCertificates(ctx, db, since)
+	if err != nil {
+		logger.WarnContext(ctx, "cannot find the renewals that the listener missed", "error", err)
+		return
+	}
+	for _, key := range keys {
+		name, ok := certificateName(key)
+		if !ok {
+			continue
+		}
+		logger.InfoContext(ctx, "sent a renewal that the listener missed", "dns_name", name)
+		s.deliver(name)
+	}
+}
+
+// certificateName returns the DNS name in the storage key certificates/<issuer>/<name>/<name>.crt.
+// CertMagic writes a wildcard as "wildcard_".
+func certificateName(key string) (string, bool) {
+	parts := strings.Split(key, "/")
+	if len(parts) < 4 { //nolint:mnd // certificates, issuer, name, file.
+		return "", false
+	}
+	name := strings.TrimSuffix(parts[len(parts)-1], ".crt")
+	if rest, ok := strings.CutPrefix(name, "wildcard_"); ok {
+		name = "*" + rest
+	}
+	return name, true
 }
 
 // deliverCheck sends a check request to each stream of the machine on this replica.

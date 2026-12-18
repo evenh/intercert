@@ -75,6 +75,8 @@ func Run(ctx context.Context, config *config.ServerConfig, userAgent string, log
 				return
 			}
 			issuerService.checks.handle(channel, payload)
+		}, func(ctx context.Context, since time.Time) {
+			issuerService.renewals.deliverChanged(ctx, db, since, logger.With("component", "notifications"))
 		})
 	})
 	wg.Go(func() { pruneHistory(ctx, db, config.HistoryRetention, logger.With("component", "retention")) })

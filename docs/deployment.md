@@ -46,8 +46,9 @@ The machines authenticate with client certificates, so TLS must end in the serve
   terminates TLS removes the client certificate, and the server refuses the machine.
 - The renewal stream of each machine stays open. The server and the client send a keepalive
   ping after one minute without traffic. Set the idle timeout of the load balancer to more than
-  one minute. If the load balancer closes a stream, the client connects again. The hourly
-  reconcile of the client gets each certificate that it did not get while the stream was closed.
+  one minute. If the load balancer closes a stream, the client connects again. After each new
+  connection, the client asks for each certificate, so it gets at once what it did not get while
+  the stream was closed. The reconcile of the client (each hour) is the second protection.
 - No sticky sessions are necessary. A renewal event gets to the stream on each replica.
 
 ### The address of the machine
@@ -108,8 +109,8 @@ of them is for the notification listener. A burst of requests waits for a free c
 - A replica that waits for the storage lock of a certificate does not hold a connection.
 - Connect to Postgres directly, or through a pooler in session mode. The notification listener
   needs a session (`LISTEN`). In the transaction mode of PgBouncer, the notifications do not
-  arrive. Then a lock waits up to 5 seconds, a renewal event comes with the hourly reconcile of
-  the client, and a check request times out.
+  arrive. Then a lock waits up to 5 seconds, a renewal event comes only with the reconcile of
+  the client (each hour), and a check request times out.
 
 ### What happens when something fails
 
@@ -117,8 +118,10 @@ of them is for the notification listener. A burst of requests waits for a free c
 |---|---|---|
 | A replica stops during an ACME order (killed, out of memory, lost node) | The lock of the certificate has a lease of 1 minute. Another replica gets the lock after the lease ends and starts a new order. The CA can count the first order. | Nothing. Look at the Insights page if orders fail. |
 | SIGTERM during an ACME order | The server does not wait for an order. After the grace period, the process stops, and the effect is the same as above. | Give the pod `shutdown-delay` plus 20 seconds, at least. |
-| A replica stops during a forced renewal | The claim of the name stays for up to 1 hour. An administrator cannot start a forced renewal of this name in that time. The automatic renewal is not affected. | Wait, or delete the row of the name in `renew_claims`. |
-| Postgres restarts or fails over | Requests fail with `Unavailable`, and `/readyz` gives 503. The notification listener connects again with a delay of 1 to 30 seconds. | Nothing. The notifications of that time are lost. The clients get the missed renewals at the next reconcile (each hour). |
+| A replica stops during a forced renewal | The claim of the name has a lease of 1 minute, and the replica extends it each 20 seconds. After the replica stops, another replica can claim the name in not more than 1 minute. The automatic renewal is not affected. | Wait 1 minute. |
+| Postgres restarts or fails over | Requests fail with `Unavailable`, and `/readyz` gives 503. The notification listener connects again with a delay of 1 to 30 seconds. | Nothing. After the new connection, the replica sends again the renewals of the time without a connection. |
+| The network drops the connection of the listener without a close | The listener pings the connection each 20 seconds, and connects again if the ping fails. It then sends again the renewals of the last minutes. | Nothing. |
+| The renewing replica cannot send the notification | It tries 3 times. Other replicas can miss the renewal if all tries fail. | Nothing. The clients get the renewal at the next reconcile (each hour), or when the stream connects again. |
 | A name waits after a failed order | No replica orders it, also not the automatic renewals. | Use **Try now** on the Insights page, or `intercert admin resume`, when you have corrected the fault. |
 | A machine asks for a certificate during a renewal on another replica | CertMagic saves the certificate and the key with separate writes. A load in between can see the new certificate and the old key. The server loads again up to 5 times, over 1.5 seconds. | Nothing. |
 | A machine stops waiting during an ACME order | The order continues for the other machines that wait for the same name. It stops after 10 minutes. | Nothing. |

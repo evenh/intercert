@@ -286,7 +286,7 @@ func TestStorageLocks(t *testing.T) {
 		if channel == ChannelUnlock {
 			second.Unlocked(payload)
 		}
-	})
+	}, nil)
 	time.Sleep(200 * time.Millisecond) // The listener must run before the Unlock.
 	locked := make(chan error, 1)
 	go func() { locked <- second.Lock(ctx, "issue_cert_a") }()

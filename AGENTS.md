@@ -207,6 +207,12 @@ each DNS name.
   - A metric label must never be a serial number, a fingerprint, a machine ID or another value
     with many members. Use a DNS name or a fixed state. `dbCollector` reads the database at most each
     30 seconds.
+- Notifications are not reliable. Postgres does not keep a notification for a connection that is
+  down. Do not use a notification as the only way to tell a replica or a client about a change.
+  `Listen` pings its connection and calls `gap` after a new connection, so that the replica sends
+  again what changed. The client asks for each certificate after each new renewal stream.
+- A claim in the database that a replica holds for a long time must have a lease that the
+  holder extends (`renew_claims`, `certmagic_locks`). A claim without a lease stays after a crash.
 - Concurrency tests: `pkg/server/chaos_test.go` runs three replicas on one database with a fake CA.
   Each change to the issuance path, to the storage locks or to a limit must pass it with
   `-race`. When you find a concurrency bug, add a case there.

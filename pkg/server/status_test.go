@@ -46,7 +46,7 @@ func TestCheckOnMachine(t *testing.T) {
 		c := &machineChecks{streams: r, notify: func(ctx context.Context, channel, payload string) error {
 			return store.Notify(ctx, db, channel, payload)
 		}}
-		wg.Go(func() { store.Listen(ctx, db, logger, c.handle) })
+		wg.Go(func() { store.Listen(ctx, db, logger, c.handle, nil) })
 		p := allowAll()
 		p.Rules = []config.Rule{{Names: []string{"denied.example.com"}, Action: config.ActionDeny}}
 		return &IssuerService{renewals: r, checks: c, db: db, logger: logger, policy: p}
