@@ -186,7 +186,7 @@ func (s *AdminService) DeleteMachine(ctx context.Context, req *api.DeleteMachine
 	}
 	id := req.GetMachineId()
 	err = store.InTx(ctx, s.db, func(tx *sql.Tx) error {
-		// Lock the row, so that a call of the machine cannot come between the checks and the delete.
+		// Lock the row, so that a call of the machine cannot come between the lookup and the delete.
 		m, lookupErr := store.LockMachine(ctx, tx, id)
 		if lookupErr != nil {
 			return lookupErr
@@ -344,7 +344,7 @@ func (s *AdminService) RenewCertificate(ctx context.Context, req *api.RenewCerti
 	if why, blockErr := acmeBlocked(ctx, s.db, name); blockErr != nil {
 		return nil, s.unavailable(ctx, blockErr)
 	} else if why != "" {
-		return nil, status.Errorf(codes.ResourceExhausted, "a renewal of %s would break a rate limit of the CA: %s", name, why)
+		return nil, status.Errorf(codes.ResourceExhausted, "a renewal of %s will break a rate limit of the CA: %s", name, why)
 	}
 	// The claim is in the database, so that all replicas share the limit, and only one replica
 	// renews a name at a time.
@@ -527,8 +527,8 @@ func (s *AdminService) holdClaim(ctx context.Context, name string) func() {
 }
 
 // finishClaim ends the lease of the claim of name. A failure only logs. Then the claim looks like
-// one of a stopped replica, so the name can have the next forced renewal after the lease and not
-// after the interval. ponytail: the interval limit is lost only if the database fails at this point.
+// the claim of a stopped replica. The name can then have the next forced renewal after the lease
+// and not after the interval. ponytail: the interval limit is lost only if the database fails at this point.
 func (s *AdminService) finishClaim(ctx context.Context, name string) {
 	if err := store.FinishRenewal(context.WithoutCancel(ctx), s.db, name); err != nil {
 		s.logger.ErrorContext(ctx, "cannot finish the renewal claim", "dns_name", name, "error", err)

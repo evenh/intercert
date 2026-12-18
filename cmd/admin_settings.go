@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -39,7 +40,7 @@ var settingsSetCmd = &cobra.Command{
 	RunE: func(cmd *cobra.Command, _ []string) error {
 		interval, _ := cmd.Flags().GetDuration("reconcile-interval")
 		if interval == 0 {
-			return fmt.Errorf("--reconcile-interval is required")
+			return errors.New("--reconcile-interval is required")
 		}
 		return withAdmin(cmd, func(ctx context.Context, c api.AdminServiceClient) error {
 			_, err := c.UpdateSettings(ctx, &api.UpdateSettingsRequest{

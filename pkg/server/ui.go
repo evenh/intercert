@@ -394,7 +394,7 @@ func (u *ui) login(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, u.oauth.AuthCodeURL(l.State, oauth2.S256ChallengeOption(l.Verifier), oidc.Nonce(l.Nonce)), http.StatusFound)
 }
 
-// callback exchanges the code for tokens, verifies the ID token and starts the session.
+// callback exchanges the code for tokens, validates the ID token and starts the session.
 func (u *ui) callback(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	var l loginState
@@ -415,7 +415,7 @@ func (u *ui) callback(w http.ResponseWriter, r *http.Request) {
 	raw, _ := token.Extra("id_token").(string)
 	idToken, err := u.idVerifier.Verify(ctx, raw)
 	if err != nil {
-		u.loginFailed(w, r, fmt.Errorf("verify the ID token: %w", err))
+		u.loginFailed(w, r, fmt.Errorf("validate the ID token: %w", err))
 		return
 	}
 	if idToken.Nonce != l.Nonce {
@@ -456,7 +456,7 @@ func localPath(p string) string {
 func (u *ui) loginFailed(w http.ResponseWriter, r *http.Request, err error) {
 	u.logger.WarnContext(r.Context(), "a web login failed", "error", err)
 	u.render(w, r, http.StatusUnauthorized, "error", page{Title: loginFailed, Data: message{
-		loginFailed, "The provider did not confirm the login. Open the UI again.",
+		loginFailed, "The provider did not accept the login. Open the UI again.",
 	}})
 }
 

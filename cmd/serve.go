@@ -138,10 +138,10 @@ var serveCmd = &cobra.Command{
 			}
 			c.DNSResolver = proxy.Addr
 			if c.DNSPropagationDelay == 0 {
-				// The resolver caches a "not found" answer for the SOA minimum time of the zone, so a
-				// check before the DNS provider has the record can fail for a long time.
+				// The resolver keeps a "not found" answer for the SOA minimum time of the zone. A query
+				// before the DNS provider has the record can then fail for a long time.
 				c.DNSPropagationDelay = defaultResolverPropagationDelay
-				logger.Info("the server waits before it checks the DNS-01 record, because it uses a DNS over HTTPS resolver",
+				logger.Info("the server waits before it queries the DNS-01 record, because it uses a DNS over HTTPS resolver",
 					"dns_propagation_delay", c.DNSPropagationDelay.String())
 			}
 		}

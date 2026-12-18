@@ -146,8 +146,8 @@ func (u *ui) keys(w http.ResponseWriter, r *http.Request, p principal) {
 	u.render(w, r, http.StatusOK, "keys", u.page(p, "Enrollment keys", "keys", res.GetKeys()))
 }
 
-// createKey makes a key and shows it. The server does not keep the key, so the page that shows
-// it must not stay in a cache or in the history of the browser.
+// createKey makes a key and shows it. The server does not keep the key. The page that shows it
+// must not stay in a cache or in the history of the browser.
 func (u *ui) createKey(w http.ResponseWriter, r *http.Request, p principal) {
 	req := &api.CreateEnrollmentKeyRequest{Name: r.PostFormValue("name")}
 	var err error
