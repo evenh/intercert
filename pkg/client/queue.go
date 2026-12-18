@@ -142,11 +142,8 @@ func processCertRequest(
 	cancel()
 	d.metrics.requests.WithLabelValues(status.Code(err).String()).Inc()
 	if err == nil {
-		r.reset(job.DNSName)
 		log.InfoContext(ctx, "received the certificate from the server", "duration", time.Since(start).Round(time.Millisecond))
-		if deliverErr := d.deliver(ctx, job.DNSName, response); deliverErr != nil {
-			log.WarnContext(ctx, "cannot deliver the certificate", "error", deliverErr)
-		}
+		deliverOrRetry(ctx, job, response, d, r, log)
 		reportStatus(ctx, client, d, job.DNSName, "", log)
 		return
 	}
@@ -166,6 +163,25 @@ func processCertRequest(
 		return
 	}
 	log.WarnContext(ctx, "the certificate request failed, the client will try again", "next_attempt", next.Round(time.Second), "error", err)
+}
+
+// deliverOrRetry delivers the certificate. If the delivery fails, for example because a file is
+// not writable or a hook fails, it schedules a retry with the same delay as a failed request.
+// The retry asks the server again, which gives the stored certificate. A success starts a new
+// retry period.
+func deliverOrRetry(ctx context.Context, job certReq, response *api.IssueCertResponse, d *delivery, r *retries, log *slog.Logger) {
+	deliverErr := d.deliver(ctx, job.DNSName, response)
+	if deliverErr == nil {
+		r.reset(job.DNSName)
+		return
+	}
+	next, ok := r.schedule(ctx, job)
+	if !ok {
+		log.WarnContext(ctx, "cannot deliver the certificate and the retry period has ended, the reconcile asks again",
+			"retry_period", r.period, "error", deliverErr)
+		return
+	}
+	log.WarnContext(ctx, "cannot deliver the certificate, the client will try again", "next_attempt", next.Round(time.Second), "error", deliverErr)
 }
 
 // reportStatus checks the certificate for name and reports its state to the server. checkID is

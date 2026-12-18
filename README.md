@@ -286,8 +286,10 @@ shell. A hook gets these environment variables:
   `INTERCERT_PFX_PATH` and `INTERCERT_STORE`.
 
 If a hook fails, the client logs the first 1024 bytes of its output, and does not run the next
-hooks. It runs them again on the next reconcile, also after a restart, until they succeed once
-for the certificate. If an output fails, the hooks do not run. Hooks come only from the local
+hooks. A failed output or a failed hook gets the same retries as a failed request: the first
+retry comes after 1 second, and the delay doubles up to 1 hour. After `--retry-period`, only the
+reconcile tries again. The client also runs the hooks again after a restart, until they succeed
+once for the certificate. If an output fails, the hooks do not run. Hooks come only from the local
 configuration file, never from the server. [docs/hooks/bind-iis.ps1](docs/hooks/bind-iis.ps1)
 binds the certificate to an IIS site.
 

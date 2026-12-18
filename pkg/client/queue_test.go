@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"os"
+	"path/filepath"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
+	"github.com/evenh/intercert/pkg/config"
 )
 
 // startWorker starts a worker with a failing issuer and a retry period of period. It returns
@@ -86,6 +89,74 @@ func TestWorkerDoesNotRetryPolicyDecisions(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestWorkerRetriesAFailedDelivery makes sure that a failed delivery gets the same retries as a
+// failed request, that the delay does not start again at each retry, and that a success stops
+// the retries.
+func TestWorkerRetriesAFailedDelivery(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		// The output directory is below a file, so the first deliveries fail.
+		blocker := filepath.Join(t.TempDir(), "blocker")
+		if err := os.WriteFile(blocker, nil, 0o600); err != nil {
+			t.Fatal(err)
+		}
+		d := newTestDelivery(t, &config.ClientConfig{Storage: t.TempDir(), Certificates: []config.Certificate{
+			pemCertificate(filepath.Join(blocker, "out"), "example.com", "example.com"),
+		}})
+		now := time.Now()
+		calls := make(chan issueCall)
+		issuer := &issuingIssuer{calls: calls, response: testCertificate(t, now, now.Add(48*time.Hour))}
+		jobs := make(chan certReq, certificateQueueSize)
+		go runCertWorker(ctx, jobs, issuer, d, newRetries(time.Hour, jobs), slog.New(slog.DiscardHandler))
+
+		start := time.Now()
+		jobs <- certReq{DNSName: "example.com"}
+		// The calls come at 0, 1 and 3 s. The first two deliveries fail. After the second failure,
+		// the writes work again, so the third delivery works.
+		for i, at := range []time.Duration{0, time.Second, 3 * time.Second} {
+			call := <-calls
+			if call.at.Sub(start) != at {
+				t.Fatalf("call %d at %s, want %s", i, call.at.Sub(start), at)
+			}
+			if i == 1 {
+				synctest.Wait() // The worker has finished the failed delivery.
+				if err := os.Remove(blocker); err != nil {
+					t.Fatal(err)
+				}
+			}
+		}
+		synctest.Wait()
+		select {
+		case call := <-calls:
+			t.Fatalf("a retry came at %s after the delivery worked", call.at.Sub(start))
+		case <-time.After(time.Hour):
+		}
+	})
+}
+
+// issuingIssuer gives the same certificate for each request.
+type issuingIssuer struct {
+	api.CertificateIssuerServiceClient
+
+	calls    chan<- issueCall
+	response *api.IssueCertResponse
+}
+
+func (i *issuingIssuer) IssueCert(ctx context.Context, req *api.IssueCertRequest, _ ...grpc.CallOption) (*api.IssueCertResponse, error) {
+	select {
+	case i.calls <- issueCall{name: req.GetDnsName(), at: time.Now()}:
+	case <-ctx.Done():
+		return nil, ctx.Err()
+	}
+	return i.response, nil
+}
+
+func (*issuingIssuer) ReportStatus(context.Context, *api.ReportStatusRequest, ...grpc.CallOption) (*api.ReportStatusResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "no status reports in this test")
 }
 
 type issueCall struct {
