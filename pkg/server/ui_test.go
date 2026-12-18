@@ -186,6 +186,13 @@ func TestUIActions(t *testing.T) {
 	if res.StatusCode != http.StatusSeeOther {
 		t.Errorf("deny a name = %d", res.StatusCode)
 	}
+	if res, _ = u.request(http.MethodPost, "/machines/m1/delete", viewer, url.Values{}); res.StatusCode != http.StatusForbidden {
+		t.Errorf("delete as viewer = %d, want 403", res.StatusCode)
+	}
+	// m1 enrolled a moment ago, so it is online and the delete must fail.
+	if res, _ = u.request(http.MethodPost, "/machines/m1/delete", admin, url.Values{}); res.StatusCode == http.StatusSeeOther {
+		t.Errorf("delete of an online machine = %d, want an error page", res.StatusCode)
+	}
 	res, body = u.request(http.MethodGet, "/audit", viewer, nil)
 	if res.StatusCode != http.StatusOK || !strings.Contains(body, "approve_machine") ||
 		!strings.Contains(body, "deny_names") {

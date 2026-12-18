@@ -37,7 +37,8 @@ type AdminAction struct {
 	Action    string
 	MachineID string
 	DNSNames  []string
-	// Detail tells what the action changed, for an action that has no machine and no DNS name.
+	// Detail tells what the action changed, for an action that has no machine and no DNS name,
+	// and for an action that deletes the machine.
 	Detail string
 }
 

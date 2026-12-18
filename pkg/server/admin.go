@@ -105,7 +105,33 @@ func (s *AdminService) ListMachines(ctx context.Context, _ *api.ListMachinesRequ
 	for _, m := range machines {
 		res.Machines = append(res.Machines, toAPIMachine(m, names))
 	}
+	markSuperseded(res.GetMachines())
 	return res, nil
+}
+
+// markSuperseded sets SupersededBy on each machine that is not online and that has a newer
+// machine with the same hostname and the same enrollment key. A machine that enrolled again
+// with a new key file looks like this. The newer machine is the one that was seen last. A
+// machine without a key, and a machine that an administrator denied or revoked, never
+// supersedes another machine.
+func markSuperseded(machines []*api.Machine) {
+	type group struct{ hostname, key string }
+	newest := map[group]*api.Machine{}
+	for _, m := range machines {
+		if m.GetEnrollmentKey() == "" || m.GetState() != api.EnrollmentState_ENROLLMENT_STATE_APPROVED {
+			continue
+		}
+		g := group{m.GetHostname(), m.GetEnrollmentKey()}
+		if n, ok := newest[g]; !ok || m.GetLastSeen() > n.GetLastSeen() {
+			newest[g] = m
+		}
+	}
+	for _, m := range machines {
+		n, ok := newest[group{m.GetHostname(), m.GetEnrollmentKey()}]
+		if ok && n != m && !m.GetOnline() && n.GetLastSeen() > m.GetLastSeen() {
+			m.SupersededBy = n.GetId()
+		}
+	}
 }
 
 // GetMachine returns one machine with its names.
@@ -146,6 +172,54 @@ func (s *AdminService) RevokeMachine(ctx context.Context, req *api.RevokeMachine
 		return nil, err
 	}
 	return &api.RevokeMachineResponse{Machine: m}, nil
+}
+
+// DeleteMachine removes a machine that is not online. A revoked machine stays, because its
+// record stops the machine from enrolling again with the same key. A machine that is deleted
+// can enroll again.
+func (s *AdminService) DeleteMachine(ctx context.Context, req *api.DeleteMachineRequest) (*api.DeleteMachineResponse, error) {
+	p, err := require(ctx, roleAdmin)
+	if err != nil {
+		return nil, err
+	}
+	id := req.GetMachineId()
+	err = store.InTx(ctx, s.db, func(tx *sql.Tx) error {
+		// Lock the row, so that a call of the machine cannot come between the checks and the delete.
+		m, lookupErr := store.LockMachine(ctx, tx, id)
+		if lookupErr != nil {
+			return lookupErr
+		}
+		if refuse := machineDeletable(m); refuse != nil {
+			return refuse
+		}
+		if delErr := store.DeleteMachine(ctx, tx, id); delErr != nil {
+			return delErr
+		}
+		return store.RecordAdminAction(ctx, tx, store.AdminAction{
+			Actor: p.actor(), Action: "delete_machine", MachineID: id, Detail: "hostname " + m.Hostname,
+		})
+	})
+	if errors.Is(err, store.ErrMachineNotFound) {
+		return nil, status.Errorf(codes.NotFound, "no machine %s", id)
+	}
+	if st, ok := status.FromError(err); ok && st.Code() == codes.FailedPrecondition {
+		return nil, st.Err()
+	}
+	if err != nil {
+		return nil, s.unavailable(ctx, err)
+	}
+	return &api.DeleteMachineResponse{}, nil
+}
+
+// machineDeletable returns FailedPrecondition if m must stay.
+func machineDeletable(m store.Machine) error {
+	if m.State == store.MachineRevoked {
+		return status.Error(codes.FailedPrecondition, "a revoked machine stays, so that it cannot enroll again with the same key")
+	}
+	if !m.LastSeen.IsZero() && time.Since(m.LastSeen) <= onlineWindow {
+		return status.Error(codes.FailedPrecondition, "the machine is online")
+	}
+	return nil
 }
 
 // DecideNames records the decision for names of a machine.
@@ -320,6 +394,9 @@ func (s *AdminService) machine(ctx context.Context, id string) (*api.Machine, er
 		return nil, s.unavailable(ctx, err)
 	}
 	out := toAPIMachine(m, names)
+	if err = s.markSupersededOne(ctx, out); err != nil {
+		return nil, err
+	}
 	statuses, err := store.ListStatus(ctx, s.db, id)
 	if err != nil {
 		return nil, s.unavailable(ctx, err)
@@ -334,6 +411,22 @@ func (s *AdminService) machine(ctx context.Context, id string) (*api.Machine, er
 		out.Certificates = append(out.Certificates, a)
 	}
 	return out, nil
+}
+
+// markSupersededOne sets SupersededBy of m. It reads the other machines.
+func (s *AdminService) markSupersededOne(ctx context.Context, m *api.Machine) error {
+	all, err := store.ListMachines(ctx, s.db)
+	if err != nil {
+		return s.unavailable(ctx, err)
+	}
+	machines := []*api.Machine{m}
+	for _, o := range all {
+		if o.ID != m.GetId() && o.Hostname == m.GetHostname() {
+			machines = append(machines, toAPIMachine(o, nil))
+		}
+	}
+	markSuperseded(machines)
+	return nil
 }
 
 func (s *AdminService) unavailable(ctx context.Context, err error) error {

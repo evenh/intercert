@@ -23,7 +23,7 @@
     {{range .Data.Machines}}
       <tr{{if not .GetOnline}} class="offline"{{end}}>
         <td class="text-nowrap">{{template "presence" .}} {{if .GetOnline}}<span class="text-success-emphasis">Online</span>{{else}}<span class="text-secondary">Offline</span>{{end}}</td>
-        <td><a href="/machines/{{.GetId}}" class="fw-medium">{{.GetHostname}}</a></td>
+        <td><a href="/machines/{{.GetId}}" class="fw-medium">{{.GetHostname}}</a>{{if .GetSupersededBy}} <span class="badge state {{badge "pending"}}" title="A newer machine has the same hostname and enrollment key">replaced</span>{{end}}</td>
         <td>{{template "id" .GetId}}</td>
         <td>{{template "state" (machineState .)}}</td>
         <td>{{with pendingNames .}}<span class="badge state {{badge "pending"}}">{{.}} pending</span>{{else}}<span class="text-secondary">{{len .GetNames}}</span>{{end}}</td>
@@ -33,6 +33,9 @@
           {{if eq (machineState .) "pending"}}
           <form method="post" action="/machines/{{.GetId}}/approve" class="d-inline"><button class="btn btn-sm btn-primary">Approve</button></form>
           <form method="post" action="/machines/{{.GetId}}/deny" class="d-inline" data-confirm="Deny {{.GetHostname}}?"><button class="btn btn-sm btn-outline-danger">Deny</button></form>
+          {{end}}
+          {{if and (not .GetOnline) (ne (machineState .) "revoked") (or .GetSupersededBy (eq (machineState .) "denied"))}}
+          <form method="post" action="/machines/{{.GetId}}/delete" class="d-inline" data-confirm="Delete {{.GetHostname}}? The server forgets the machine and its names. The machine can enroll again."><button class="btn btn-sm btn-outline-secondary">Delete</button></form>
           {{end}}
         </td>{{end}}
       </tr>

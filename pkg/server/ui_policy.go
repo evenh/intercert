@@ -106,7 +106,7 @@ func (u *ui) ruleAction(w http.ResponseWriter, r *http.Request, p principal) {
 	}
 	action := r.PathValue("action")
 	switch action {
-	case "delete":
+	case actionDelete:
 		_, err = u.admin.DeletePolicyRule(ctx, &api.DeletePolicyRuleRequest{Id: id})
 	case "up", "down":
 		_, err = u.admin.MovePolicyRule(ctx, &api.MovePolicyRuleRequest{Id: id, Up: action == "up"})

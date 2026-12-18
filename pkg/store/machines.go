@@ -62,6 +62,19 @@ func LookupMachine(ctx context.Context, db *sql.DB, id string) (Machine, error) 
 	return m, nil
 }
 
+// LockMachine returns the machine with the ID id and locks its row until the end of the
+// transaction. If there is no such machine, the error wraps ErrMachineNotFound.
+func LockMachine(ctx context.Context, tx Querier, id string) (Machine, error) {
+	m, err := scanMachine(tx.QueryRowContext(ctx, "SELECT "+machineColumns+" FROM machines WHERE id = $1 FOR UPDATE", id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Machine{}, fmt.Errorf("lock machine %s: %w", id, ErrMachineNotFound)
+	}
+	if err != nil {
+		return Machine{}, fmt.Errorf("lock machine %s: %w", id, err)
+	}
+	return m, nil
+}
+
 // CountMachines returns the number of machines in the state.
 func CountMachines(ctx context.Context, db *sql.DB, state MachineState) (int, error) {
 	var n int
@@ -143,6 +156,20 @@ func SetMachineState(ctx context.Context, db Execer, id string, state MachineSta
 	}
 	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("set the state of machine %s: %w", id, ErrMachineNotFound)
+	}
+	return nil
+}
+
+// DeleteMachine removes the machine with the ID id. The database removes its names and the
+// status of its certificates with it. If there is no such machine, the error wraps
+// ErrMachineNotFound.
+func DeleteMachine(ctx context.Context, db Execer, id string) error {
+	res, err := db.ExecContext(ctx, "DELETE FROM machines WHERE id = $1", id)
+	if err != nil {
+		return fmt.Errorf("delete machine %s: %w", id, err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("delete machine %s: %w", id, ErrMachineNotFound)
 	}
 	return nil
 }

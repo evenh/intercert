@@ -43,6 +43,9 @@ import (
 //go:embed web
 var webFiles embed.FS
 
+// actionDelete is the action of a form that deletes an item.
+const actionDelete = "delete"
+
 const (
 	sessionCookie   = "intercert_session"
 	loginCookie     = "intercert_login"
@@ -676,6 +679,8 @@ func (u *ui) decide(w http.ResponseWriter, r *http.Request, p principal) {
 		_, err = u.admin.DenyMachine(ctx, &api.DenyMachineRequest{MachineId: id})
 	case "revoke":
 		_, err = u.admin.RevokeMachine(ctx, &api.RevokeMachineRequest{MachineId: id})
+	case actionDelete:
+		_, err = u.admin.DeleteMachine(ctx, &api.DeleteMachineRequest{MachineId: id})
 	case "names":
 		state := api.NameState_NAME_STATE_ALLOWED
 		if r.PostFormValue("state") == "denied" {
@@ -698,6 +703,11 @@ func (u *ui) decide(w http.ResponseWriter, r *http.Request, p principal) {
 		"actor", p.actor(), "machine_id", id, "dns_names", names, logCode, status.Code(err).String())
 	if err != nil {
 		u.fail(w, r, p, err)
+		return
+	}
+	if action == actionDelete {
+		// The machine does not exist any more.
+		http.Redirect(w, r, "/machines", http.StatusSeeOther)
 		return
 	}
 	http.Redirect(w, r, "/machines/"+url.PathEscape(id), http.StatusSeeOther)

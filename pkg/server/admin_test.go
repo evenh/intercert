@@ -201,3 +201,84 @@ func TestRenewCertificate(t *testing.T) {
 		t.Errorf("audit = %v, want %v", got, want)
 	}
 }
+
+// TestMarkSuperseded makes sure that an offline machine points at the newer machine with the same
+// hostname and enrollment key, and that other machines stay unmarked.
+func TestMarkSuperseded(t *testing.T) {
+	t.Parallel()
+	approved := api.EnrollmentState_ENROLLMENT_STATE_APPROVED
+	machine := func(id, host, key string, seen int64, online bool, state api.EnrollmentState) *api.Machine {
+		return &api.Machine{Id: id, Hostname: host, EnrollmentKey: key, LastSeen: seen, Online: online, State: state}
+	}
+	machines := []*api.Machine{
+		machine("new", "w1", "k", 300, true, approved),
+		machine("old", "w1", "k", 200, false, approved),
+		machine("older", "w1", "k", 100, false, approved),
+		machine("other-key", "w1", "k2", 50, false, approved),
+		machine("other-host", "w2", "k", 50, false, approved),
+		machine("no-key", "w3", "", 50, false, approved),
+		machine("no-key2", "w3", "", 60, false, approved),
+		machine("revoked", "w1", "k", 10, false, api.EnrollmentState_ENROLLMENT_STATE_REVOKED),
+	}
+	markSuperseded(machines)
+	want := map[string]string{"old": "new", "older": "new", "revoked": "new"}
+	for _, m := range machines {
+		if got := m.GetSupersededBy(); got != want[m.GetId()] {
+			t.Errorf("%s: superseded_by = %q, want %q", m.GetId(), got, want[m.GetId()])
+		}
+	}
+}
+
+// TestDeleteMachine makes sure that only an admin deletes, that an online or a revoked machine
+// stays, that the audit has the delete, and that the names go with the machine.
+func TestDeleteMachine(t *testing.T) {
+	t.Parallel()
+	ctx, db := t.Context(), storetest.OpenDB(t)
+	s := NewAdminService(db, nil, nil, nil, slog.New(slog.DiscardHandler))
+	viewer, admin := withPrincipal(ctx, roleViewer), withPrincipal(ctx, roleAdmin)
+	for _, id := range []string{"idle", "online", "revoked"} {
+		if _, err := store.EnrollMachine(ctx, db, store.Machine{ID: id, Hostname: id, State: store.MachineApproved, PublicKey: []byte(id)}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// EnrollMachine sets last_seen to now, so make "idle" and "revoked" old.
+	if _, err := db.ExecContext(ctx, "UPDATE machines SET last_seen = now() - interval '1 hour' WHERE id <> 'online'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetMachineState(ctx, db, "revoked", store.MachineRevoked); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.DecideNames(ctx, db, "idle", store.NameAllowed, []string{"a.example.com"}); err != nil {
+		t.Fatal(err)
+	}
+
+	for _, tt := range []struct {
+		name string
+		ctx  context.Context //nolint:containedctx // The test table holds the caller of each case.
+		id   string
+		want codes.Code
+	}{
+		{"viewer", viewer, "idle", codes.PermissionDenied},
+		{"unknown", admin, "none", codes.NotFound},
+		{"online", admin, "online", codes.FailedPrecondition},
+		{"revoked", admin, "revoked", codes.FailedPrecondition},
+		{"idle", admin, "idle", codes.OK},
+		{"idle again", admin, "idle", codes.NotFound},
+	} {
+		if _, err := s.DeleteMachine(tt.ctx, &api.DeleteMachineRequest{MachineId: tt.id}); status.Code(err) != tt.want {
+			t.Errorf("%s: DeleteMachine = %v, want %v", tt.name, err, tt.want)
+		}
+	}
+	machines, err := store.ListMachines(ctx, db)
+	if err != nil || len(machines) != 2 {
+		t.Fatalf("ListMachines = %v, %v, want 2 machines", machines, err)
+	}
+	if names, listErr := store.ListNames(ctx, db); listErr != nil || len(names) != 0 {
+		t.Errorf("ListNames = %v, %v, want no names", names, listErr)
+	}
+	actions, err := store.ListAdminActions(ctx, db, 10)
+	if err != nil || len(actions) == 0 || actions[0].Action != "delete_machine" || actions[0].MachineID != "idle" ||
+		actions[0].Detail != "hostname idle" {
+		t.Errorf("audit = %v, %v, want delete_machine of idle first", actions, err)
+	}
+}

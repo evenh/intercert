@@ -455,6 +455,7 @@ intercert admin approve <machine ID> web.example.com      # approve the machine 
 intercert admin deny <machine ID> other.example.com       # deny only the name
 intercert admin deny <machine ID>                         # deny the machine
 intercert admin revoke <machine ID>                       # revoke the machine
+intercert admin delete <machine ID>                       # delete a machine that is not online
 intercert admin audit                                     # the newest decisions
 intercert admin check web.example.com [port]              # the server checks the host
 intercert admin check web.example.com --machine <ID>      # the machine checks its check address
@@ -471,6 +472,14 @@ intercert admin policy-defaults --with-key manual --without-key manual
 intercert admin settings                                  # the settings of the server
 intercert admin settings-set --reconcile-interval 30m     # change a setting (see "Settings")
 ```
+
+The machine ID is the hash of the key in `key.pem`. If the storage directory or the user of the
+client changes, the machine enrolls again as a new machine. If a newer machine has the same
+hostname and the same enrollment key, the server marks the old machine as `replaced`. This
+applies only if the old machine is not online. To remove such a machine, delete it in the web UI or
+with `intercert admin delete`. A delete also removes the names of the machine and the status of its
+certificates. The server refuses to delete a machine that is online. It keeps a revoked machine,
+so that the machine cannot enroll again with the same key.
 
 A revoke or a deny of a machine applies on all replicas in not more than 30 seconds. A change of a
 rule, a key or a name applies at the next request. Each decision goes to the
@@ -500,7 +509,7 @@ A user with a role from `server.oidc.admin-roles` has the `admin` role, and a us
 | Role | Calls |
 |---|---|
 | `viewer` | `ListMachines`, `GetMachine`, `ListAudit`, `GetPolicy`, `ListEnrollmentKeys`, `GetInsights`, `CheckCertificate`, `GetSettings` |
-| `admin` | All calls of `viewer`, and `ApproveMachine`, `DenyMachine`, `RevokeMachine`, `DecideNames`, `RenewCertificate`, `CreateEnrollmentKey`, `DeleteEnrollmentKey`, `CreatePolicyRule`, `UpdatePolicyRule`, `DeletePolicyRule`, `MovePolicyRule`, `SetPolicyDefaults`, `ClearAcmePause`, `UpdateSettings` |
+| `admin` | All calls of `viewer`, and `ApproveMachine`, `DenyMachine`, `RevokeMachine`, `DeleteMachine`, `DecideNames`, `RenewCertificate`, `CreateEnrollmentKey`, `DeleteEnrollmentKey`, `CreatePolicyRule`, `UpdatePolicyRule`, `DeletePolicyRule`, `MovePolicyRule`, `SetPolicyDefaults`, `ClearAcmePause`, `UpdateSettings` |
 | any token | `WhoAmI` |
 
 ### Audit of the administrators
@@ -512,6 +521,7 @@ the DNS names and a detail. The server removes entries after `server.history-ret
 | Action | Meaning |
 |---|---|
 | `approve_machine`, `deny_machine`, `revoke_machine` | An administrator decided a machine. |
+| `delete_machine` | An administrator deleted a machine. The detail has its hostname. |
 | `allow_names`, `deny_names` | An administrator decided DNS names of a machine. |
 | `create_enrollment_key`, `delete_enrollment_key` | A key. The detail has the name of the key, never the key. |
 | `create_policy_rule`, `update_policy_rule`, `delete_policy_rule`, `move_policy_rule` | A rule. The detail tells the rule. |

@@ -39,7 +39,7 @@ func init() {
 		"OAuth scopes. For Entra ID, add the scope of the API, for example api://<client ID>/admin")
 	bindPrefixedFlags(adminCmd, "admin", "server", "server-ca-file", "issuer", "client-id", "scopes")
 	checkCmd.Flags().String("machine", "", "ID of the machine that checks the address in its configuration. Without it, the server checks")
-	adminCmd.AddCommand(machinesCmd, approveCmd, denyCmd, revokeCmd, whoamiCmd, auditCmd, checkCmd, renewCmd)
+	adminCmd.AddCommand(machinesCmd, approveCmd, denyCmd, revokeCmd, deleteCmd, whoamiCmd, auditCmd, checkCmd, renewCmd)
 }
 
 var adminCmd = &cobra.Command{
@@ -129,6 +129,21 @@ var revokeCmd = &cobra.Command{
 				return err
 			}
 			return printMachines(cmd.OutOrStdout(), []*api.Machine{res.GetMachine()})
+		})
+	},
+}
+
+var deleteCmd = &cobra.Command{
+	Use:   "delete <machine ID>",
+	Short: "Delete a machine that is not online. A revoked machine stays",
+	Args:  cobra.ExactArgs(1),
+	RunE: func(cmd *cobra.Command, args []string) error {
+		return withAdmin(cmd, func(ctx context.Context, c api.AdminServiceClient) error {
+			if _, err := c.DeleteMachine(ctx, &api.DeleteMachineRequest{MachineId: args[0]}); err != nil {
+				return err
+			}
+			_, err := fmt.Fprintf(cmd.OutOrStdout(), "deleted %s\n", args[0])
+			return err
 		})
 	},
 }
