@@ -3,7 +3,7 @@
 The intercert client can run as a systemd service. The service starts at boot, gets the
 certificates, writes them to the outputs and runs the hooks. The release has a `.deb` package and
 an `.rpm` package for amd64. Each package has the binary, the unit and an example
-configuration. For arm64, use the archive and copy [the unit](../packaging/intercert.service).
+configuration. For arm64, use the archive and copy [the unit](../hack/packaging/intercert.service).
 To install with Ansible, see [ansible.md](ansible.md).
 
 ## What you need
@@ -38,7 +38,7 @@ have no rpm signature, so `rpm -i` refuses them.
 
 The package makes the system user `intercert`. It does not enable or start the service, because
 the service needs your configuration first. If you do not use a package, make the user, copy
-[the unit](../packaging/intercert.service) to `/etc/systemd/system`, and put the binary in
+[the unit](../hack/packaging/intercert.service) to `/etc/systemd/system`, and put the binary in
 `/usr/bin`. Make `/etc/intercert` with the owner `root`, the group `intercert` and the mode `0750`.
 
 ## 2. Write the configuration

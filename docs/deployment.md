@@ -2,7 +2,7 @@
 
 The server is one binary in one container image. It runs on each platform that can run a
 container or a process: Kubernetes, Docker Compose, systemd or a VM. This page gives what the
-platform must supply. [deploy/compose](../deploy/compose) and [deploy/skiperator](../deploy/skiperator)
+platform must supply. [hack/deploy/compose](../hack/deploy/compose) and [hack/deploy/skiperator](../hack/deploy/skiperator)
 are two examples.
 
 ## What the server needs
@@ -65,7 +65,7 @@ machine. Use one of these methods:
 |---|---|
 | HAProxy | `send-proxy-v2` on each `server` line. |
 | Envoy | The `envoy.transport_sockets.upstream_proxy_protocol` transport socket with `version: V2`. |
-| Istio | A `DestinationRule` with `trafficPolicy.proxyProtocol.version: V2`. The rule applies to all ports of the host, so use a Service with only port 6300. See [deploy/skiperator/istio.yaml](../deploy/skiperator/istio.yaml). |
+| Istio | A `DestinationRule` with `trafficPolicy.proxyProtocol.version: V2`. The rule applies to all ports of the host, so use a Service with only port 6300. See [hack/deploy/skiperator/istio.yaml](../hack/deploy/skiperator/istio.yaml). |
 | Traefik | `proxyProtocol` with version 2 on the TCP service. |
 | AWS Network Load Balancer | The target group attribute `proxy_protocol_v2.enabled`. |
 | nginx (`stream`) | nginx sends only v1, and the server does not read v1. Do not set `proxy_protocol on`. |

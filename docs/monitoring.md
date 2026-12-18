@@ -1,7 +1,7 @@
 # Monitoring and alerts
 
 The server and the client give Prometheus metrics. The rules in
-[deploy/prometheus/alerts.yaml](../deploy/prometheus/alerts.yaml) follow the alerts of cert-manager. This page tells what
+[hack/deploy/prometheus/alerts.yaml](../hack/deploy/prometheus/alerts.yaml) follow the alerts of cert-manager. This page tells what
 the metrics mean and how to load the rules.
 
 ## Cardinality

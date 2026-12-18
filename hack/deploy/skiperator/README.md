@@ -2,7 +2,7 @@
 
 These files are an example. They deploy the intercert server on a cluster with
 [Skiperator](https://github.com/kartverket/skiperator) and Istio. For other platforms, read
-[docs/deployment.md](../../docs/deployment.md).
+[docs/deployment.md](../../../docs/deployment.md).
 
 | File | Contents |
 |---|---|

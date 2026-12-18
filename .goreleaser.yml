@@ -73,14 +73,14 @@ nfpms:
     section: admin
     bindir: /usr/bin
     contents:
-      - src: packaging/intercert.service
+      - src: hack/packaging/intercert.service
         dst: /usr/lib/systemd/system/intercert.service
-      - src: packaging/sysusers.conf
+      - src: hack/packaging/sysusers.conf
         dst: /usr/lib/sysusers.d/intercert.conf
-      - src: packaging/tmpfiles.conf
+      - src: hack/packaging/tmpfiles.conf
         dst: /usr/lib/tmpfiles.d/intercert.conf
       # The group of these two items is intercert, and postinstall.sh sets it.
-      - src: packaging/config.yaml
+      - src: hack/packaging/config.yaml
         dst: /etc/intercert/config.yaml
         type: config|noreplace
         file_info:
@@ -90,9 +90,9 @@ nfpms:
         file_info:
           mode: 0750
     scripts:
-      postinstall: packaging/postinstall.sh
-      preremove: packaging/preremove.sh
-      postremove: packaging/postremove.sh
+      postinstall: hack/packaging/postinstall.sh
+      preremove: hack/packaging/preremove.sh
+      postremove: hack/packaging/postremove.sh
 
 dockers_v2:
   - images:

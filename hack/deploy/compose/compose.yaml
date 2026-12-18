@@ -18,7 +18,7 @@ services:
     restart: unless-stopped
 
   intercert:
-    build: ../..
+    build: ../../..
     command: ["serve", "--config", "/etc/intercert/config.yaml"]
     depends_on:
       postgres:

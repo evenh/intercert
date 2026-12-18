@@ -147,7 +147,7 @@ stops the gRPC listener. The calls in progress then have 20 seconds to complete.
 each certificate, the state of the machines and of the certificates on them, the use of the rate
 limits of the CA, and the names that wait after a failed order. No label has a serial number.
 [docs/monitoring.md](docs/monitoring.md) lists all metrics of the server and of the client. The file
-[deploy/prometheus/alerts.yaml](deploy/prometheus/alerts.yaml) has alert rules for the lifetime of the certificates and for
+[hack/deploy/prometheus/alerts.yaml](hack/deploy/prometheus/alerts.yaml) has alert rules for the lifetime of the certificates and for
 the other faults, in the style of cert-manager. The client serves `/metrics` if you set
 `--metrics-addr`, for example `127.0.0.1:6302`.
 
@@ -647,15 +647,15 @@ INSERT INTO admin_audit (actor, action, machine_id) VALUES ('<your name> (SQL)',
 
 - [docs/deployment.md](docs/deployment.md) tells what each platform must supply: Postgres, the
   ports, the load balancer, the PROXY header and the reverse proxy of the web UI.
-- [deploy/compose](deploy/compose) starts the server and Postgres with Docker Compose.
-- [deploy/skiperator](deploy/skiperator) is an example for Kubernetes with
+- [hack/deploy/compose](hack/deploy/compose) starts the server and Postgres with Docker Compose.
+- [hack/deploy/skiperator](hack/deploy/skiperator) is an example for Kubernetes with
   [Skiperator](https://github.com/kartverket/skiperator) and Istio. Skiperator is not necessary.
 - [docs/ansible.md](docs/ansible.md) installs the client on Linux and Windows with Ansible.
 - [docs/webservers.md](docs/webservers.md) configures the client for nginx, Apache and HAProxy, with a
   reload that keeps the connections.
 - [docs/windows.md](docs/windows.md) runs the client as a Windows service, with IIS as the example.
 - [docs/systemd.md](docs/systemd.md) installs the client from a `.deb` or `.rpm` package and runs it with systemd.
-- [docs/monitoring.md](docs/monitoring.md) lists the metrics, and [deploy/prometheus/alerts.yaml](deploy/prometheus/alerts.yaml) has the alert rules.
+- [docs/monitoring.md](docs/monitoring.md) lists the metrics, and [hack/deploy/prometheus/alerts.yaml](hack/deploy/prometheus/alerts.yaml) has the alert rules.
 - [docs/configuration.md](docs/configuration.md) gives all configuration keys.
 
 ### Deployment diagram
