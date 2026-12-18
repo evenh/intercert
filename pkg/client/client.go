@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
-	"runtime"
 	"sync"
 	"time"
 
@@ -33,6 +32,10 @@ const (
 	minReconcileInterval     = 5 * time.Minute
 	maxReconcileInterval     = 24 * time.Hour
 	certificateQueueSize     = 10
+	// certificateWorkers is the number of certificate requests at the same time. A request waits
+	// for the server and not for the CPU, and a DNS-01 order can need minutes, so the number does
+	// not depend on the CPU count.
+	certificateWorkers = 4
 )
 
 // Run connects to the server and keeps the certificates of config up to date until ctx is canceled.
@@ -52,7 +55,7 @@ func Run(ctx context.Context, config *config.ClientConfig, userAgent string, log
 	if err != nil {
 		return err
 	}
-	reg.MustRegister(identityExpiry(id))
+	reg.MustRegister(identityGauges(id)...)
 	var wg sync.WaitGroup
 	defer wg.Wait()
 	ctx, cancel := context.WithCancel(ctx) // Stops the metrics listener if Run returns early.
@@ -88,11 +91,21 @@ func Run(ctx context.Context, config *config.ClientConfig, userAgent string, log
 		return fmt.Errorf("ping intercert at %s: %w", addr, err)
 	}
 	logger.InfoContext(ctx, "the client is running", "address", addr)
+	wg.Go(func() { reloadOnSignal(ctx, schedule, logger) })
+	identityErr := make(chan error, 1)
 	wg.Go(func() {
-		renewIdentity(ctx, api.NewEnrollmentServiceClient(conn), id, logger.With("subsystem", "identity"))
+		if renewErr := renewIdentity(ctx, api.NewEnrollmentServiceClient(conn), id, logger.With("subsystem", "identity")); renewErr != nil {
+			identityErr <- renewErr
+			cancel() // The client cannot work without an identity. The service manager starts it again.
+		}
 	})
 	runClient(ctx, client, d, schedule, config.RetryPeriod, logger)
-	return nil
+	select {
+	case err = <-identityErr:
+		return err
+	default:
+		return nil
+	}
 }
 
 // dial returns a connection to the server with mTLS and the identity of the machine. The client
@@ -147,20 +160,38 @@ func validateConfig(c *config.ClientConfig) error {
 func runClient(ctx context.Context, client api.CertificateIssuerServiceClient, d *delivery, schedule *reconcileSchedule, retryPeriod time.Duration, logger *slog.Logger) {
 	domains := d.names()
 	jobs := make(chan certReq, certificateQueueSize)
+	checks := make(chan certReq, certificateQueueSize) // Check requests do not wait for a certificate request.
 	r := newRetries(retryPeriod, jobs)
 	var workers sync.WaitGroup
-	for id := range runtime.NumCPU() {
+	for id := range certificateWorkers {
 		workers.Go(func() {
 			runCertWorker(ctx, jobs, client, d, r, logger.With("subsystem", "queue.worker", "worker_id", id+1))
 		})
 	}
 	workers.Go(func() {
-		watchRenewals(ctx, domains, client, jobs, d.metrics.stream, logger.With("subsystem", "tasks.renewal"))
+		runCertWorker(ctx, checks, client, d, r, logger.With("subsystem", "queue.check"))
 	})
+	workers.Go(func() {
+		watchRenewals(ctx, domains, client, jobs, checks, d.metrics.stream, logger.With("subsystem", "tasks.renewal"))
+	})
+	// The first reconcile starts at once, so that a slow stream does not delay it. The stream
+	// also reconciles after the server has the subscription, so that no renewal falls between.
 	workers.Go(func() {
 		reconcile := func() { reconcileCertificates(ctx, domains, jobs) }
 		reconcile()
 		schedule.run(ctx, reconcile)
+	})
+	workers.Go(func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-schedule.kicks:
+				logger.InfoContext(ctx, "reconcile now")
+				r.resetAll()
+				reconcileCertificates(ctx, domains, jobs)
+			}
+		}
 	})
 	workers.Go(func() {
 		runPeriodically(ctx, pingInterval, func() {

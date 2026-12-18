@@ -11,6 +11,8 @@ Type=simple
 User=intercert
 Group=intercert
 ExecStart=/usr/bin/intercert client --config /etc/intercert/config.yaml
+# `systemctl reload intercert` sends SIGHUP. The client then asks for all certificates now.
+ExecReload=/bin/kill -HUP $MAINPID
 Restart=on-failure
 RestartSec=10s
 # The client stops when it gets SIGTERM. A hook that runs at that time can take some seconds.

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -65,16 +66,20 @@ func TestPingHasDeadline(t *testing.T) {
 type shutdownTestClient struct {
 	api.CertificateIssuerServiceClient
 
+	// The startup reconcile and the reconcile of the stream both ask for the name, so IssueCert
+	// runs more than once. Each channel closes once.
 	issueStarted  chan struct{}
 	issueStopped  chan struct{}
 	streamStarted chan struct{}
 	streamStopped chan struct{}
+	started       sync.Once
+	stopped       sync.Once
 }
 
 func (c *shutdownTestClient) IssueCert(ctx context.Context, _ *api.IssueCertRequest, _ ...grpc.CallOption) (*api.IssueCertResponse, error) {
-	close(c.issueStarted)
+	c.started.Do(func() { close(c.issueStarted) })
 	<-ctx.Done()
-	close(c.issueStopped)
+	c.stopped.Do(func() { close(c.issueStopped) })
 	return nil, ctx.Err()
 }
 

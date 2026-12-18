@@ -25,7 +25,7 @@ const (
 	// enrollPollFirst and enrollPollLongest limit the time between two calls of GetEnrollment while
 	// the machine is pending.
 	enrollPollFirst   = 5 * time.Second
-	enrollPollLongest = 5 * time.Minute
+	enrollPollLongest = 30 * time.Second
 	// identityRetryInterval is the time before the client tries to renew its identity again.
 	identityRetryInterval = time.Hour
 )
@@ -136,13 +136,18 @@ func enroll(ctx context.Context, client api.EnrollmentServiceClient, id *machine
 	return nil
 }
 
-// renewIdentity renews the identity certificate at 2/3 of its lifetime until ctx is canceled.
-// ponytail: if the identity expires, for example after a long outage, restart the client.
-// The client then enrolls again with the same key.
-func renewIdentity(ctx context.Context, client api.EnrollmentServiceClient, id *machineIdentity, logger *slog.Logger) {
+// minIdentityRetry is the shortest wait before a new try to renew the identity.
+const minIdentityRetry = time.Minute
+
+// renewIdentity renews the identity certificate at 2/3 of its lifetime until ctx is canceled. If
+// a renewal fails, it tries again after a tenth of the remaining lifetime, but not later than
+// identityRetryInterval. If the identity expires, it returns an error, because each call of the
+// client fails then. The service manager starts the client again, and the client enrolls again
+// with the same key.
+func renewIdentity(ctx context.Context, client api.EnrollmentServiceClient, id *machineIdentity, logger *slog.Logger) error {
 	for {
 		if !waitForRetry(ctx, time.Until(id.renewAt())) {
-			return
+			return nil
 		}
 		res, err := withTimeout(ctx, func(ctx context.Context) (*api.RenewIdentityResponse, error) {
 			return client.RenewIdentity(ctx, &api.RenewIdentityRequest{})
@@ -150,14 +155,19 @@ func renewIdentity(ctx context.Context, client api.EnrollmentServiceClient, id *
 		if err == nil {
 			err = id.setCertificate(res.GetIdentityCertificate())
 		}
-		if err != nil {
-			logger.WarnContext(ctx, "cannot renew the identity", "machine_id", id.id, "error", err)
-			if !waitForRetry(ctx, identityRetryInterval) {
-				return
-			}
+		if err == nil {
+			logger.InfoContext(ctx, "renewed the identity", id.attrs()...)
 			continue
 		}
-		logger.InfoContext(ctx, "renewed the identity", id.attrs()...)
+		remaining := time.Until(id.cert.Load().Leaf.NotAfter)
+		if remaining <= 0 {
+			return fmt.Errorf("the identity expired and the renewal failed: %w", err)
+		}
+		retry := min(identityRetryInterval, max(remaining/10, minIdentityRetry)) //nolint:mnd // A tenth of the time left.
+		logger.WarnContext(ctx, "cannot renew the identity", "machine_id", id.id, "error", err, "retry_in", retry)
+		if !waitForRetry(ctx, retry) {
+			return nil
+		}
 	}
 }
 

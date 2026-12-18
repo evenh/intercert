@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"crypto/x509"
+	"errors"
 	"log/slog"
 	"os"
 	"path/filepath"
@@ -27,6 +28,7 @@ type fakeEnrollment struct {
 	csr        *x509.CertificateRequest
 	authHeader []string
 	gets       int
+	renewErr   error // If set, RenewIdentity returns it.
 }
 
 func (f *fakeEnrollment) next() (*api.Enrollment, error) {
@@ -62,6 +64,9 @@ func (f *fakeEnrollment) GetEnrollment(context.Context, *api.GetEnrollmentReques
 }
 
 func (f *fakeEnrollment) RenewIdentity(context.Context, *api.RenewIdentityRequest, ...grpc.CallOption) (*api.RenewIdentityResponse, error) {
+	if f.renewErr != nil {
+		return nil, f.renewErr
+	}
 	der, err := f.ca.Sign(f.csr.PublicKey, f.csr.Subject.CommonName, 30*24*time.Hour)
 	return &api.RenewIdentityResponse{IdentityCertificate: der}, err
 }
@@ -215,5 +220,27 @@ func TestRenewIdentity(t *testing.T) {
 		}
 		cancel()
 		<-done
+	})
+}
+
+// TestRenewIdentityStopsWhenExpired makes sure that the client stops when its identity expired
+// and the renewal fails, because it cannot call the server then.
+func TestRenewIdentityStopsWhenExpired(t *testing.T) {
+	t.Parallel()
+	ca := testIdentityCA(t)
+	synctest.Test(t, func(t *testing.T) {
+		id, err := loadIdentity(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		fake := &fakeEnrollment{ca: ca, states: []api.EnrollmentState{api.EnrollmentState_ENROLLMENT_STATE_APPROVED}}
+		if err = enroll(t.Context(), fake, id, enrollment{hostname: "web1"}, slog.New(slog.DiscardHandler)); err != nil {
+			t.Fatal(err)
+		}
+		fake.renewErr = errors.New("server down")
+		time.Sleep(time.Until(id.cert.Load().Leaf.NotAfter) + time.Hour)
+		if err = renewIdentity(t.Context(), fake, id, slog.New(slog.DiscardHandler)); err == nil {
+			t.Fatal("renewIdentity returned nil for an expired identity")
+		}
 	})
 }

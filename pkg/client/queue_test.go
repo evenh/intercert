@@ -72,6 +72,25 @@ func TestScheduledRetrySkipsOtherJobs(t *testing.T) {
 	})
 }
 
+// TestRenewalEventSkipsTheBackoff makes sure that an event from the server runs at once and
+// does not wait for a scheduled retry, and that it starts the delay again.
+func TestRenewalEventSkipsTheBackoff(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		jobs, calls := startWorker(ctx, time.Hour, nil)
+		start := time.Now()
+		jobs <- certReq{DNSName: "example.com"}
+		<-calls
+		synctest.Wait()
+		jobs <- certReq{DNSName: "example.com", Renewal: true}
+		if call := <-calls; call.at != start {
+			t.Fatalf("the event ran at %s, want at once", call.at.Sub(start))
+		}
+	})
+}
+
 // TestWorkerDoesNotRetryPolicyDecisions makes sure that the worker goes to the next job at once
 // when the policy keeps a name pending or denies it.
 func TestWorkerDoesNotRetryPolicyDecisions(t *testing.T) {

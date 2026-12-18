@@ -47,7 +47,9 @@ func newRetries(period time.Duration, jobs chan<- certReq) *retries {
 	return &retries{period: period, jobs: jobs, names: map[string]*retryState{}}
 }
 
-// skip tells if job must not run, because a retry of its name is scheduled.
+// skip tells if job must not run, because a retry of its name is scheduled. Only a reconcile
+// waits for the retry. An event from the server has new data and runs at once. It also starts
+// the delay again, because the cause of the failure can be gone.
 func (r *retries) skip(job certReq) bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -58,9 +60,20 @@ func (r *retries) skip(job certReq) bool {
 	case job.retry:
 		s.scheduled = false
 		return false
+	case job.Renewal:
+		s.delay = issueRetryDelay
+		return false
 	default:
 		return s.scheduled
 	}
+}
+
+// resetAll forgets all retry periods, so that a manual reconcile asks again with the shortest
+// delay also for a name whose retry period has ended.
+func (r *retries) resetAll() {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	clear(r.names)
 }
 
 // reset starts a new retry period for name after a success or a policy decision.

@@ -2,6 +2,7 @@ package client
 
 import (
 	"context"
+	"crypto/x509"
 	"errors"
 	"log/slog"
 	"net"
@@ -23,6 +24,7 @@ const (
 // metrics are the Prometheus metrics of the client.
 type metrics struct {
 	expiry      *prometheus.GaugeVec
+	start       *prometheus.GaugeVec
 	requests    *prometheus.CounterVec
 	hooks       *prometheus.CounterVec
 	stream      prometheus.Gauge
@@ -30,11 +32,16 @@ type metrics struct {
 }
 
 func newMetrics(reg prometheus.Registerer) *metrics {
+	certLabels := []string{"name"} // The label of the metrics of a certificate.
 	m := &metrics{
 		expiry: prometheus.NewGaugeVec(prometheus.GaugeOpts{
 			Name: "intercert_client_certificate_expiry_timestamp_seconds",
 			Help: "End of validity of the certificate that the client delivered last, by DNS name.",
-		}, []string{"name"}),
+		}, certLabels),
+		start: prometheus.NewGaugeVec(prometheus.GaugeOpts{
+			Name: "intercert_client_certificate_start_timestamp_seconds",
+			Help: "Start of validity of the certificate that the client delivered last, by DNS name.",
+		}, certLabels),
 		requests: prometheus.NewCounterVec(prometheus.CounterOpts{
 			Name: "intercert_client_requests_total",
 			Help: "Certificate requests by gRPC status code.",
@@ -52,21 +59,26 @@ func newMetrics(reg prometheus.Registerer) *metrics {
 			Help: "Time of the last certificate that the client delivered to all outputs.",
 		}),
 	}
-	reg.MustRegister(m.expiry, m.requests, m.hooks, m.stream, m.lastSuccess)
+	reg.MustRegister(m.expiry, m.start, m.requests, m.hooks, m.stream, m.lastSuccess)
 	return m
 }
 
-// identityExpiry returns a gauge for the end of validity of the machine identity.
-func identityExpiry(id *machineIdentity) prometheus.Collector {
-	return prometheus.NewGaugeFunc(prometheus.GaugeOpts{
-		Name: "intercert_client_identity_expiry_timestamp_seconds",
-		Help: "End of validity of the identity certificate of the machine.",
-	}, func() float64 {
-		if c := id.cert.Load(); c != nil && c.Leaf != nil {
-			return float64(c.Leaf.NotAfter.Unix())
-		}
-		return 0
-	})
+// identityGauges returns gauges for the start and the end of validity of the machine identity.
+func identityGauges(id *machineIdentity) []prometheus.Collector {
+	gauge := func(name, help string, t func(*x509.Certificate) time.Time) prometheus.Collector {
+		return prometheus.NewGaugeFunc(prometheus.GaugeOpts{Name: name, Help: help}, func() float64 {
+			if c := id.cert.Load(); c != nil && c.Leaf != nil {
+				return float64(t(c.Leaf).Unix())
+			}
+			return 0
+		})
+	}
+	return []prometheus.Collector{
+		gauge("intercert_client_identity_start_timestamp_seconds", "Start of validity of the identity certificate of the machine.",
+			func(c *x509.Certificate) time.Time { return c.NotBefore }),
+		gauge("intercert_client_identity_expiry_timestamp_seconds", "End of validity of the identity certificate of the machine.",
+			func(c *x509.Certificate) time.Time { return c.NotAfter }),
+	}
 }
 
 // serveMetrics serves /metrics of reg on addr until ctx is canceled.

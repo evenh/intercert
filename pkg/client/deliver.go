@@ -166,6 +166,7 @@ func (d *delivery) deliver(ctx context.Context, name string, response *api.Issue
 	}
 	cert.delivered = tlscheck.Info(b.Leaf())
 	d.metrics.expiry.WithLabelValues(cert.name).Set(float64(b.Leaf().NotAfter.Unix()))
+	d.metrics.start.WithLabelValues(cert.name).Set(float64(b.Leaf().NotBefore.Unix()))
 	if err = d.runHooks(ctx, cert, serial, env); err != nil {
 		return err
 	}

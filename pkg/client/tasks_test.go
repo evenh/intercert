@@ -27,21 +27,24 @@ func TestWatchRenewalsReconnectsAfterEOF(t *testing.T) {
 			[]string{"example.com"},
 			client,
 			jobs,
+			make(chan certReq, 4),
 			emptyDelivery().metrics.stream,
 			slog.New(slog.DiscardHandler),
 		)
 		synctest.Wait()
-		if client.calls.Load() != 1 || len(jobs) != 0 {
-			t.Fatalf("expected disconnect on first subscription, got %d calls and %d jobs", client.calls.Load(), len(jobs))
+		// The first connection also reconciles, so that no renewal falls between a reconcile and
+		// the subscription.
+		if client.calls.Load() != 1 || len(jobs) != 1 {
+			t.Fatalf("expected a reconcile on the first subscription, got %d calls and %d jobs", client.calls.Load(), len(jobs))
 		}
-		time.Sleep(renewalReconnectDelay)
+		time.Sleep(renewalReconnectFirst)
 		synctest.Wait()
-		if client.calls.Load() != 2 || len(jobs) != 2 {
+		if client.calls.Load() != 2 || len(jobs) != 3 {
 			t.Fatalf("expected a reconcile and a renewal after reconnect, got %d calls and %d jobs", client.calls.Load(), len(jobs))
 		}
 		// The reconcile gets a certificate that the server renewed while the stream was down.
 		renewals := 0
-		for range 2 {
+		for range 3 {
 			job := <-jobs
 			if job.DNSName != "example.com" {
 				t.Fatalf("unexpected job %+v", job)
@@ -51,7 +54,7 @@ func TestWatchRenewalsReconnectsAfterEOF(t *testing.T) {
 			}
 		}
 		if renewals != 1 {
-			t.Fatalf("got %d renewal jobs, want 1 and one reconcile job", renewals)
+			t.Fatalf("got %d renewal jobs, want 1 and two reconcile jobs", renewals)
 		}
 	})
 }

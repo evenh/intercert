@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"log/slog"
+	"math/rand/v2"
 	"sync"
 	"time"
 
@@ -14,8 +15,17 @@ import (
 )
 
 const (
-	renewalReconnectDelay = 5 * time.Second
+	// renewalReconnectFirst and renewalReconnectLongest limit the wait before the client opens
+	// the renewal stream again. The wait has jitter, so that the machines do not all come back at
+	// the same time after a restart of the server.
+	renewalReconnectFirst   = time.Second
+	renewalReconnectLongest = 30 * time.Second
 )
+
+// jitter returns a random duration from d/2 to d.
+func jitter(d time.Duration) time.Duration {
+	return d/2 + rand.N(d/2+1) //nolint:gosec // The jitter needs no crypto random.
+}
 
 // pingServer pings the server and takes the reconcile interval from the response.
 func pingServer(ctx context.Context, client api.CertificateIssuerServiceClient, schedule *reconcileSchedule) error {
@@ -35,10 +45,21 @@ type reconcileSchedule struct {
 	mu       sync.Mutex
 	interval time.Duration
 	changed  chan struct{} // Has one value when the interval changed.
+	kicks    chan struct{} // Has one value when an operator asked for a reconcile now.
 }
 
 func newReconcileSchedule() *reconcileSchedule {
-	return &reconcileSchedule{interval: defaultReconcileInterval, changed: make(chan struct{}, 1)}
+	return &reconcileSchedule{
+		interval: defaultReconcileInterval, changed: make(chan struct{}, 1), kicks: make(chan struct{}, 1),
+	}
+}
+
+// kick asks for a reconcile now. Many kicks before the reconcile start make one.
+func (r *reconcileSchedule) kick() {
+	select {
+	case r.kicks <- struct{}{}:
+	default:
+	}
 }
 
 // set uses the interval of the server. 0 means that the server did not tell, and the client keeps
@@ -89,60 +110,70 @@ func watchRenewals(
 	ctx context.Context,
 	domains []string,
 	client api.CertificateIssuerServiceClient,
-	jobs chan<- certReq,
+	jobs, checks chan<- certReq,
 	connected prometheus.Gauge,
 	log *slog.Logger,
 ) {
-	for reconnect := false; ctx.Err() == nil; reconnect = true {
-		err := receiveRenewals(ctx, domains, reconnect, client, jobs, connected, log)
+	delay := renewalReconnectFirst
+	for ctx.Err() == nil {
+		subscribed, err := receiveRenewals(ctx, domains, client, jobs, checks, connected, log)
 		if ctx.Err() != nil {
 			return
 		}
 		if err != nil && !errors.Is(err, io.EOF) {
 			log.WarnContext(ctx, "the renewal stream stopped with an error", "error", err)
 		}
-		if !waitForRetry(ctx, renewalReconnectDelay) {
+		if subscribed {
+			delay = renewalReconnectFirst // The stream worked, so the next try is fast.
+		}
+		if !waitForRetry(ctx, jitter(delay)) {
 			return
 		}
+		delay = min(delay*2, renewalReconnectLongest) //nolint:mnd // Exponential backoff.
 	}
 }
 
+// receiveRenewals opens the stream and sends its events to the queues. A check request goes to
+// checks, so that a long certificate request does not block it. It returns true if the server
+// accepted the subscription.
 func receiveRenewals(
 	ctx context.Context,
 	domains []string,
-	reconnect bool,
 	client api.CertificateIssuerServiceClient,
-	jobs chan<- certReq,
+	jobs, checks chan<- certReq,
 	connected prometheus.Gauge,
 	log *slog.Logger,
-) error {
+) (bool, error) {
 	parent := ctx // The reconcile of a new connection must not stop when this stream ends.
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	stream, err := client.OnCertificateRenewal(ctx, &api.OnCertificateRenewalRequest{DnsNames: domains})
 	if err != nil {
-		return err
+		return false, err
 	}
 	// The server sends the header after it has the subscription. A renewal after the header
-	// comes as an event. A renewal before it is in the reconcile of a new connection.
+	// comes as an event. A renewal before it is in the reconcile that starts now. The first
+	// connection also reconciles, so that no renewal falls between a reconcile and the subscription.
 	if _, err = stream.Header(); err != nil {
-		return err
+		return false, err
 	}
-	if reconnect {
-		go reconcileCertificates(parent, domains, jobs)
-	}
+	go reconcileCertificates(parent, domains, jobs)
 	log.InfoContext(ctx, "waiting for renewal events")
 	connected.Set(1)
 	defer connected.Set(0)
 	for {
 		event, recvErr := stream.Recv()
 		if recvErr != nil {
-			return recvErr
+			return true, recvErr
+		}
+		queue := jobs
+		if event.GetCheckId() != "" {
+			queue = checks
 		}
 		select {
-		case jobs <- certReq{DNSName: event.GetDnsName(), Renewal: event.GetCheckId() == "", CheckID: event.GetCheckId()}:
+		case queue <- certReq{DNSName: event.GetDnsName(), Renewal: event.GetCheckId() == "", CheckID: event.GetCheckId()}:
 		case <-ctx.Done():
-			return ctx.Err()
+			return true, ctx.Err()
 		}
 	}
 }
