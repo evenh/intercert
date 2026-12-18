@@ -7,20 +7,28 @@ groups:
   - name: intercert-certificates
     rules:
       - alert: IntercertCertificateExpiresSoon
-        # intercert renews when a third of the lifetime is left. For a certificate of 90 days, this
-        # is 30 days before the expiry. 21 days means that the renewals failed for 9 days.
-        expr: max by (name) (intercert_certificate_expiry_timestamp_seconds) - time() < 21 * 86400
+        # intercert renews when a third of the lifetime is left. Less than 20% left means that the
+        # renewals failed for more than a third of the time before the renewal. This works for each
+        # lifetime: 18 days of 90, 9 days of 45, 1 day of 6.
+        expr: |
+          (max by (name) (intercert_certificate_expiry_timestamp_seconds) - time())
+            / (max by (name) (intercert_certificate_expiry_timestamp_seconds)
+               - max by (name) (intercert_certificate_start_timestamp_seconds)) < 0.2
         for: 1h
         labels: {severity: warning}
         annotations:
-          summary: The certificate of {{ $labels.name }} expires in less than 21 days.
+          summary: The certificate of {{ $labels.name }} has less than 20% of its lifetime left.
           description: intercert did not renew the certificate. Look at the Insights page for a wait after a failed order.
       - alert: IntercertCertificateExpiresVerySoon
-        expr: max by (name) (intercert_certificate_expiry_timestamp_seconds) - time() < 7 * 86400
+        # 8% of 90 days is 7 days. A certificate of 6 days or less must expire in less than 12 hours.
+        expr: |
+          (max by (name) (intercert_certificate_expiry_timestamp_seconds) - time())
+            / (max by (name) (intercert_certificate_expiry_timestamp_seconds)
+               - max by (name) (intercert_certificate_start_timestamp_seconds)) < 0.08
         for: 15m
         labels: {severity: critical}
         annotations:
-          summary: The certificate of {{ $labels.name }} expires in less than 7 days.
+          summary: The certificate of {{ $labels.name }} has less than 8% of its lifetime left.
       - alert: IntercertCertificateExpired
         expr: max by (name) (intercert_certificate_expiry_timestamp_seconds) - time() < 0
         labels: {severity: critical}
@@ -98,18 +106,26 @@ groups:
   - name: intercert-client
     rules:
       - alert: IntercertClientCertificateExpiresSoon
-        expr: min by (instance, name) (intercert_client_certificate_expiry_timestamp_seconds) - time() < 14 * 86400
+        # The same rule as IntercertCertificateExpiresSoon: less than 20% of the lifetime left.
+        expr: |
+          (min by (instance, name) (intercert_client_certificate_expiry_timestamp_seconds) - time())
+            / (min by (instance, name) (intercert_client_certificate_expiry_timestamp_seconds)
+               - min by (instance, name) (intercert_client_certificate_start_timestamp_seconds)) < 0.2
         for: 1h
         labels: {severity: warning}
         annotations:
-          summary: "The certificate of {{ $labels.name }} on {{ $labels.instance }} expires in less than 14 days."
+          summary: "The certificate of {{ $labels.name }} on {{ $labels.instance }} has less than 20% of its lifetime left."
       - alert: IntercertClientIdentityExpiresSoon
-        # The identity certificate is valid for 30 days. The client renews it before it expires.
-        expr: min by (instance) (intercert_client_identity_expiry_timestamp_seconds) - time() < 7 * 86400
+        # The client renews the identity with a third of the lifetime left. The lifetime is
+        # server.identity-lifetime, so the rule uses the part that is left.
+        expr: |
+          (min by (instance) (intercert_client_identity_expiry_timestamp_seconds) - time())
+            / (min by (instance) (intercert_client_identity_expiry_timestamp_seconds)
+               - min by (instance) (intercert_client_identity_start_timestamp_seconds)) < 0.2
         for: 1h
         labels: {severity: warning}
         annotations:
-          summary: The identity certificate of the client on {{ $labels.instance }} expires in less than 7 days.
+          summary: The identity certificate of the client on {{ $labels.instance }} has less than 20% of its lifetime left.
       - alert: IntercertClientStale
         # The client asks for all its names each hour.
         expr: time() - max by (instance) (intercert_client_last_success_timestamp_seconds) > 2 * 86400

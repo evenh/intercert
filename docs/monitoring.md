@@ -20,6 +20,7 @@ at most each 30 seconds, also if you scrape more often.
 | Metric | Labels | Meaning |
 |---|---|---|
 | `intercert_certificate_expiry_timestamp_seconds` | `name` | End of validity of the certificate of each allowed DNS name. |
+| `intercert_certificate_start_timestamp_seconds` | `name` | Start of validity of the certificate of each allowed DNS name. The alerts use it to find the part of the lifetime that is left. |
 | `intercert_certificate_renewal_timestamp_seconds` | `name` | The time when CertMagic starts to renew: one third of the lifetime before the end. The CA can ask for an earlier renewal with ARI. |
 | `intercert_certificates` | `state` | Allowed DNS names by the state of the certificate: `valid`, `expired` or `missing`. |
 | `intercert_machine_certificates` | `state` | Certificates on machines: `current`, `delivered`, `outdated`, `check_failed` or `unknown`. |
@@ -43,7 +44,9 @@ The client serves `/metrics` if you set `--metrics-addr`, for example `127.0.0.1
 | Metric | Labels | Meaning |
 |---|---|---|
 | `intercert_client_certificate_expiry_timestamp_seconds` | `name` | End of validity of the certificate that the outputs have. |
+| `intercert_client_certificate_start_timestamp_seconds` | `name` | Start of validity of the certificate that the outputs have. |
 | `intercert_client_identity_expiry_timestamp_seconds` | | End of validity of the identity certificate. |
+| `intercert_client_identity_start_timestamp_seconds` | | Start of validity of the identity certificate. |
 | `intercert_client_requests_total` | `code` | Certificate requests by gRPC status code. |
 | `intercert_client_hook_runs_total` | `name`, `result` | Runs of the hooks. The result is `ok` or `error`. |
 | `intercert_client_renewal_stream_connected` | | 1 if the renewal stream is open. |
@@ -55,8 +58,8 @@ The alerts are in four groups. They have a severity label: `critical`, `warning`
 
 | Alert | Fires if | Compare with cert-manager |
 |---|---|---|
-| `IntercertCertificateExpiresSoon` | A certificate has less than 21 days left, for 1 hour. | `CertManagerCertExpirySoon` |
-| `IntercertCertificateExpiresVerySoon` | A certificate has less than 7 days left. | |
+| `IntercertCertificateExpiresSoon` | A certificate has less than 20% of its lifetime left, for 1 hour. | `CertManagerCertExpirySoon` |
+| `IntercertCertificateExpiresVerySoon` | A certificate has less than 8% of its lifetime left. | |
 | `IntercertCertificateExpired` | A certificate has expired. | |
 | `IntercertRenewalOverdue` | The renewal time is more than 1 day ago. | `CertManagerCertNotReady` |
 | `IntercertCertificateMissing` | An allowed name has no certificate for 1 day. | |
@@ -69,9 +72,10 @@ The alerts are in four groups. They have a severity label: `critical`, `warning`
 | `IntercertDecisionsWaiting` | A machine or a name waits for an administrator for 1 day. | |
 | `IntercertClient*` | A client has an old or an expiring certificate, no stream, or a failing hook. | |
 
-Let's Encrypt certificates are valid for 90 days at the time of writing, and intercert renews with
-30 days left. Change the 21 days if your CA gives shorter certificates. The limit must be less
-than the renewal window, or the alert fires before a normal renewal.
+The expiry alerts use the part of the lifetime that is left, so they work for each lifetime. For
+a certificate of 90 days, 20% is 18 days and 8% is about 7 days. intercert renews with a third of
+the lifetime left. The limit of 20% must stay less than this, or the alert fires before a normal
+renewal.
 
 ### Load the rules
 

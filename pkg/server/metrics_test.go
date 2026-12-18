@@ -115,6 +115,7 @@ func TestCertMetrics(t *testing.T) {
 	body := rec.Body.String()
 	for _, want := range []string{
 		fmt.Sprintf(`intercert_certificate_expiry_timestamp_seconds{name="a.example.com"} %s`, promFloat(certs["a.example.com"].NotAfter.Unix())),
+		fmt.Sprintf(`intercert_certificate_start_timestamp_seconds{name="a.example.com"} %s`, promFloat(certs["a.example.com"].NotBefore.Unix())),
 		fmt.Sprintf(`intercert_certificate_renewal_timestamp_seconds{name="a.example.com"} %s`,
 			promFloat(certs["a.example.com"].NotAfter.Add(-certs["a.example.com"].NotAfter.Sub(certs["a.example.com"].NotBefore)/renewalRatio).Unix())),
 		`intercert_certificates{state="valid"} 1`,

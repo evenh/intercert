@@ -35,6 +35,7 @@ const (
 // has a serial number or a fingerprint, so the cardinality is the number of DNS names.
 type certMetrics struct {
 	expiry   map[string]time.Time // The end of validity of the certificate of each allowed name.
+	start    map[string]time.Time // The start of validity of the certificate of each allowed name.
 	renewal  map[string]time.Time // The time when CertMagic starts to renew.
 	states   map[string]float64
 	machines map[string]float64
@@ -73,6 +74,7 @@ func newDBCollector(
 			"online":    d("machines_online", "Machines that the server saw in the last minute."),
 			"names":     d("policy_names", "DNS names that wait for or have a decision of an administrator, by state.", "state"),
 			"expiry":    d("certificate_expiry_timestamp_seconds", "End of validity of the certificate of each allowed DNS name.", "name"),
+			"start":     d("certificate_start_timestamp_seconds", "Start of validity of the certificate of each allowed DNS name.", "name"),
 			"renewal":   d("certificate_renewal_timestamp_seconds", "Time when CertMagic starts to renew the certificate of each allowed DNS name.", "name"),
 			"states":    d("certificates", "Allowed DNS names by the state of their certificate: valid, expired or missing.", "state"),
 			"statuses":  d("machine_certificates", "Certificates on machines by state: current, delivered, outdated, check_failed or unknown.", "state"),
@@ -110,6 +112,9 @@ func (c *dbCollector) Collect(ch chan<- prometheus.Metric) {
 	}
 	for name, t := range m.expiry {
 		gauge("expiry", float64(t.Unix()), name)
+	}
+	for name, t := range m.start {
+		gauge("start", float64(t.Unix()), name)
 	}
 	for name, t := range m.renewal {
 		gauge("renewal", float64(t.Unix()), name)
@@ -161,7 +166,7 @@ func (c *dbCollector) read(ctx context.Context) (*certMetrics, error) {
 		names:    map[string]float64{string(store.NamePending): 0},
 		states:   map[string]float64{certValid: 0, certExpired: 0, certMissing: 0},
 		statuses: map[string]float64{},
-		expiry:   map[string]time.Time{}, renewal: map[string]time.Time{}, pauses: map[string]time.Time{},
+		expiry:   map[string]time.Time{}, start: map[string]time.Time{}, renewal: map[string]time.Time{}, pauses: map[string]time.Time{},
 	}
 	for _, mc := range machines {
 		m.machines[string(mc.State)]++
@@ -214,6 +219,7 @@ func (c *dbCollector) readCertificates(ctx context.Context, names []store.Machin
 		}
 		certs[name] = cert
 		m.expiry[name] = cert.NotAfter
+		m.start[name] = cert.NotBefore
 		// CertMagic renews when a third of the lifetime is left (RenewalWindowRatio). A renewal
 		// that the CA asks for with ARI can come earlier.
 		m.renewal[name] = cert.NotAfter.Add(-cert.NotAfter.Sub(cert.NotBefore) / renewalRatio)
