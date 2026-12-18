@@ -12,7 +12,7 @@ import (
 // The limits and the default of the reconcile interval.
 const (
 	DefaultReconcileInterval = time.Hour
-	MinReconcileInterval     = time.Minute
+	MinReconcileInterval     = 5 * time.Minute
 	MaxReconcileInterval     = 24 * time.Hour
 
 	reconcileKey = "reconcile_interval_seconds"

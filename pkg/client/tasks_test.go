@@ -120,7 +120,7 @@ func TestReconcileScheduleFollowsServer(t *testing.T) {
 		if runs.Load() != 2 {
 			t.Fatalf("%d runs, want 2", runs.Load())
 		}
-		s.set(1) // One second is less than the limit.
+		s.set(1) // One second is less than the limit of 5 minutes.
 		if got := s.get(); got != minReconcileInterval {
 			t.Errorf("interval = %v, want the lower limit %v", got, minReconcileInterval)
 		}

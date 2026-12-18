@@ -11,7 +11,7 @@ import (
 )
 
 func init() {
-	settingsSetCmd.Flags().Duration("reconcile-interval", 0, "The time between two reconciles of a client, for example 30m (from 1m to 24h)")
+	settingsSetCmd.Flags().Duration("reconcile-interval", 0, "The time between two reconciles of a client, for example 30m (from 5m to 24h)")
 	adminCmd.AddCommand(settingsCmd, settingsSetCmd)
 }
 

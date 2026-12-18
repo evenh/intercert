@@ -30,7 +30,7 @@ const (
 	// defaultReconcileInterval is the time between two reconciles until the server tells another
 	// time. The server has the setting. The limits are the same as in the server.
 	defaultReconcileInterval = time.Hour
-	minReconcileInterval     = time.Minute
+	minReconcileInterval     = 5 * time.Minute
 	maxReconcileInterval     = 24 * time.Hour
 	certificateQueueSize     = 10
 )

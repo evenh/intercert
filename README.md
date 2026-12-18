@@ -483,7 +483,7 @@ them. Use the Settings page of the web UI or `intercert admin settings-set`.
 
 | Setting | Default | Description |
 |---|---|---|
-| Reconcile interval | `1h` | The time between two times that a client asks for each certificate. The limits are 1 minute and 24 hours. |
+| Reconcile interval | `1h` | The time between two times that a client asks for each certificate. The limits are 5 minutes and 24 hours. |
 
 A client gets the settings in the response of each ping, so a change reaches it within 10 minutes.
 The reconcile is the second protection for a renewal that the client did not get as an event. The

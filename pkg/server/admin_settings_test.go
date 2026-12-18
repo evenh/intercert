@@ -38,7 +38,7 @@ func TestSettings(t *testing.T) {
 
 	_, err = s.UpdateSettings(viewer, &api.UpdateSettingsRequest{Settings: &api.Settings{ReconcileIntervalSeconds: 600}})
 	wantCode(t, "update as viewer", err, codes.PermissionDenied)
-	wantCode(t, "too short", update(30), codes.InvalidArgument)
+	wantCode(t, "too short", update(299), codes.InvalidArgument)
 	wantCode(t, "too long", update(48*3600), codes.InvalidArgument)
 	wantCode(t, "no value", update(0), codes.InvalidArgument)
 	if err = update(900); err != nil {
