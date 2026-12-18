@@ -4,6 +4,7 @@ on:
   push:
     branches: [master]
   pull_request:
+  workflow_call: # The release workflow runs the same jobs before it publishes.
 
 permissions:
   contents: read
@@ -28,6 +29,8 @@ jobs:
         with:
           go-version-file: go.mod
       - run: go vet ./...
+      - name: Vet the Windows code
+        run: GOOS=windows go vet ./...
       - run: go test -race ./...
       - name: No Kubernetes dependencies (direct or transitive)
         run: "! go list -deps ./... | grep -E '^(k8s\\.io|sigs\\.k8s\\.io)/'"

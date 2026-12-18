@@ -4,7 +4,7 @@ project_name: intercert
 
 before:
   hooks:
-    - go mod tidy
+    - go mod verify
 
 builds:
   - id: intercert
@@ -101,7 +101,8 @@ dockers_v2:
       - ghcr.io/evenh/intercert
     tags:
       - "{{ .Tag }}"
-      - latest
+      # A prerelease, for example v1.0.0-rc1, does not move latest.
+      - "{{ if not .Prerelease }}latest{{ end }}"
     platforms:
       - linux/amd64
       - linux/arm64

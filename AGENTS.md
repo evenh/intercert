@@ -38,8 +38,8 @@ TLS-ALPN-01 challenges.
 | `docs/webservers.md`, `docs/windows.md`, `docs/systemd.md`, `docs/monitoring.md` | The client with nginx, Apache and HAProxy, the client as a Windows service, the client from a package with systemd, and the metrics and alerts. |
 | `hack/packaging/` | The systemd unit, the example configuration and the scripts of the `.deb` and `.rpm` packages of the client (`nfpms` in `.goreleaser.yml`, amd64 only, from the build `intercert-linux-amd64`). The unit runs the client as the user `intercert`, not as root. `polkit.rules` lets this user reload only web server units. The unit name and the paths must match `docs/ansible.md` and `docs/systemd.md`. The server has no package. |
 | `hack/deploy/prometheus/alerts.yaml` | Alert rules. Add a rule when you add a metric that an administrator must watch. |
-| `.github/workflows/ci.yml` | CI: vet, race tests, golangci-lint, buf lint, the Kubernetes check, cross-builds. |
-| `.goreleaser.yml`, `.github/workflows/release.yml` | Release on a `v*` tag: archives, images on ghcr.io for amd64 and arm64, cosign signatures and SBOMs. Run `goreleaser release --snapshot --clean --skip=sign,sbom,publish` to make sure that a change works. |
+| `.github/workflows/ci.yml` | CI: vet (also for Windows), race tests, golangci-lint, buf lint, the Kubernetes check, cross-builds. The release workflow runs it first. |
+| `.goreleaser.yml`, `.github/workflows/release.yml` | Release on a `v*` tag, after CI passes: archives, images on ghcr.io for amd64 and arm64, cosign signatures and SBOMs. A prerelease does not move the `latest` image tag. Run `goreleaser release --snapshot --clean --skip=sign,sbom,publish` to make sure that a change works. |
 
 `cmd/` owns the logger of the process and calls `slog.SetDefault`. All other packages get a
 `*slog.Logger` as a parameter.

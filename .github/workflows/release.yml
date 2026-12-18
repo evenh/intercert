@@ -11,7 +11,14 @@ permissions:
   id-token: write # Sign with the OIDC token of the workflow.
 
 jobs:
+  ci:
+    # A tag does not publish a release that fails the tests or the lint.
+    uses: ./.github/workflows/ci.yml
+    permissions:
+      contents: read
+
   goreleaser:
+    needs: ci
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
