@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math/rand/v2"
 	"net"
 	"sync"
 	"time"
@@ -190,7 +191,20 @@ func runClient(ctx context.Context, client api.CertificateIssuerServiceClient, d
 				logger.InfoContext(ctx, "reconcile now")
 				r.resetAll()
 				reconcileCertificates(ctx, domains, jobs)
+			}
+		}
+	})
+	// The reconcile after a new renewal stream waits a random time, so that the machines of a
+	// replica that restarted do not all ask at the same time.
+	workers.Go(func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
 			case <-schedule.syncs:
+				if !waitForRetry(ctx, rand.N(syncSpread)) { //nolint:gosec // The spread needs no crypto random.
+					return
+				}
 				reconcileCertificates(ctx, domains, jobs)
 			}
 		}

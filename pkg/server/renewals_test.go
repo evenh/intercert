@@ -58,6 +58,7 @@ func TestRenewalsReachAllMatchingSubscribers(t *testing.T) {
 		if err := s.renewals.publish(ctx, "cert_obtained", data); err != nil {
 			t.Fatal(err)
 		}
+		time.Sleep(2 * spreadPerStream) // Two streams get the event with a spread delay.
 		synctest.Wait()
 		if len(first) != 1 || len(second) != 1 || len(unrelated) != 0 {
 			t.Fatal("renewal did not reach exactly the matching subscribers")
@@ -262,20 +263,57 @@ func TestFullQueueClosesTheStream(t *testing.T) {
 }
 
 // TestReconcileReachesTheMachine makes sure that a reconcile gives each name of the machine an
-// event, and that an empty machine ID means all machines.
+// event at once, and that an empty machine ID means all machines, with the spread delay.
 func TestReconcileReachesTheMachine(t *testing.T) {
 	t.Parallel()
-	s := &renewalSubscriptions{}
-	one, stopOne := s.subscribe("m1", []string{"a.example.com", "b.example.com"})
-	defer stopOne()
-	two, stopTwo := s.subscribe("m2", []string{"c.example.com"})
-	defer stopTwo()
-	s.deliverReconcile("m1")
-	if len(one) != 2 || len(two) != 0 {
-		t.Fatalf("got %d and %d events, want 2 and 0", len(one), len(two))
+	synctest.Test(t, func(t *testing.T) {
+		s := &renewalSubscriptions{}
+		one, stopOne := s.subscribe("m1", []string{"a.example.com", "b.example.com"})
+		defer stopOne()
+		two, stopTwo := s.subscribe("m2", []string{"c.example.com"})
+		defer stopTwo()
+		s.deliverReconcile("m1")
+		if len(one) != 2 || len(two) != 0 {
+			t.Fatalf("got %d and %d events, want 2 and 0", len(one), len(two))
+		}
+		s.deliverReconcile("")
+		time.Sleep(2 * spreadPerStream)
+		synctest.Wait()
+		if len(one) != 4 || len(two) != 1 {
+			t.Fatalf("got %d and %d events after a reconcile of all, want 4 and 1", len(one), len(two))
+		}
+	})
+}
+
+// TestSpreadGrowsWithStreams makes sure that one stream gets no delay, and that the longest
+// delay grows with the number of streams up to its limit.
+func TestSpreadGrowsWithStreams(t *testing.T) {
+	t.Parallel()
+	if d := spread(1); d != 0 {
+		t.Errorf("spread(1) = %v, want 0", d)
 	}
-	s.deliverReconcile("")
-	if len(one) != 4 || len(two) != 1 {
-		t.Fatalf("got %d and %d events after a reconcile of all, want 4 and 1", len(one), len(two))
+	for _, n := range []int{2, 100, 100000} {
+		limit := min(time.Duration(n)*spreadPerStream, spreadLongest)
+		for range 100 {
+			if d := spread(n); d < 0 || d >= limit {
+				t.Fatalf("spread(%d) = %v, want below %v", n, d, limit)
+			}
+		}
+	}
+}
+
+// TestReconcileStopsAtFullQueue makes sure that a reconcile does not send to a stream that a full
+// queue closed. A send on the closed channel panics.
+func TestReconcileStopsAtFullQueue(t *testing.T) {
+	t.Parallel()
+	s := &renewalSubscriptions{}
+	events, stop := s.subscribe("m1", []string{"a.example.com", "b.example.com"})
+	defer stop()
+	for range cap(events) {
+		s.deliver("a.example.com")
+	}
+	s.deliverReconcile("m1") // Panics if it sends again after the close.
+	if s.count() != 0 {
+		t.Errorf("streams = %d, want 0 after a full queue", s.count())
 	}
 }

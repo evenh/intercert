@@ -26,6 +26,15 @@ const (
 	renewalStableAfter = time.Minute
 )
 
+// syncSpread is the longest random wait before the reconcile after a new renewal stream. After a
+// restart of a replica, all of its machines connect again at the same time. Without the wait,
+// they all ask for their certificates at the same time.
+const syncSpread = 30 * time.Second
+
+// reconcileJitter is the part of the reconcile interval that is random, so that machines that
+// started together do not reconcile together.
+const reconcileJitter = 10
+
 // jitter returns a random duration from d/2 to d.
 func jitter(d time.Duration) time.Duration {
 	return d/2 + rand.N(d/2+1) //nolint:gosec // The jitter needs no crypto random.
@@ -106,17 +115,21 @@ func (r *reconcileSchedule) get() time.Duration {
 // run calls f after each interval until ctx ends. If the interval changes, the wait starts again
 // with the new value.
 func (r *reconcileSchedule) run(ctx context.Context, f func()) {
-	timer := time.NewTimer(r.get())
+	next := func() time.Duration {
+		d := r.get()
+		return d - rand.N(d/reconcileJitter+1) //nolint:gosec // The jitter needs no crypto random.
+	}
+	timer := time.NewTimer(next())
 	defer timer.Stop()
 	for {
 		select {
 		case <-ctx.Done():
 			return
 		case <-r.changed:
-			timer.Reset(r.get())
+			timer.Reset(next())
 		case <-timer.C:
 			f()
-			timer.Reset(r.get())
+			timer.Reset(next())
 		}
 	}
 }

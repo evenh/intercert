@@ -255,6 +255,10 @@ each DNS name.
   or the key. Add each new history table to `store.Prune`.
 - Operations must reach the client at once, and a manual retry must be possible.
   - An event from the server runs at once and does not wait for a scheduled retry.
+  - Prevent a thundering herd before you make an event fast. An event for more than one stream
+    goes to each stream after a random delay (`spread`). The client waits a random time before
+    the reconcile after a new stream (`syncSpread`), and its reconcile interval has jitter. An
+    event for one machine, for example `ReconcileMachine`, has no delay.
   - Do not drop an event without a sign. If a stream cannot take an event, end the stream
     (`renewalSubscriptions.send`). The client then connects again and reconciles.
   - A change that can allow a name must call `reconcileNow` (`DecideNames`, the policy methods).

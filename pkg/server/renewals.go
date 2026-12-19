@@ -4,6 +4,9 @@ import (
 	"context"
 	"database/sql"
 	"log/slog"
+	"maps"
+	"math/rand/v2"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -113,42 +116,94 @@ const (
 	notifyRetryDelay = time.Second
 )
 
+// Many streams that get an event at the same time make their machines ask for certificates at
+// the same time. To prevent this thundering herd, an event for more than one stream goes to each
+// stream after a random delay. The longest delay grows with the number of streams.
+const (
+	spreadPerStream = 50 * time.Millisecond
+	spreadLongest   = 2 * time.Minute
+)
+
+// spread returns a random delay for one of n streams that get the same event. One stream gets no
+// delay.
+func spread(n int) time.Duration {
+	if n <= 1 {
+		return 0
+	}
+	return rand.N(min(time.Duration(n)*spreadPerStream, spreadLongest)) //nolint:gosec // The spread needs no crypto random.
+}
+
 // deliver sends a renewal event for dnsName to each stream of this replica that wants it.
 func (s *renewalSubscriptions) deliver(dnsName string) {
 	name := renewalName(dnsName)
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	var streams []chan *api.OnCertificateRenewalResponse
 	for events, sub := range s.subscribers {
 		if _, ok := sub.names[name]; ok {
-			s.send(events, &api.OnCertificateRenewalResponse{DnsName: name})
+			streams = append(streams, events)
 		}
+	}
+	for _, events := range streams {
+		s.sendAfter(spread(len(streams)), events, []string{name})
 	}
 }
 
+// sendAfter sends a renewal event for each name to the stream after delay, if the stream is still
+// open then. The caller holds s.mu.
+func (s *renewalSubscriptions) sendAfter(delay time.Duration, events chan *api.OnCertificateRenewalResponse, names []string) {
+	sendAll := func() {
+		for _, name := range names {
+			if !s.send(events, &api.OnCertificateRenewalResponse{DnsName: name}) {
+				return
+			}
+		}
+	}
+	if delay == 0 {
+		sendAll()
+		return
+	}
+	time.AfterFunc(delay, func() {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if _, ok := s.subscribers[events]; ok {
+			sendAll()
+		}
+	})
+}
+
 // send gives event to a stream. The caller holds s.mu. If the queue of the stream is full, send
-// closes it and removes the stream. The handler then ends the call, the client connects again,
-// and its reconcile gets what the stream lost.
-func (s *renewalSubscriptions) send(events chan *api.OnCertificateRenewalResponse, event *api.OnCertificateRenewalResponse) {
+// closes it, removes the stream and returns false. Then the caller must not send to it again. The
+// handler ends the call, the client connects again, and its reconcile gets what the stream lost.
+func (s *renewalSubscriptions) send(events chan *api.OnCertificateRenewalResponse, event *api.OnCertificateRenewalResponse) bool {
 	select {
 	case events <- event:
+		return true
 	default:
 		close(events)
 		delete(s.subscribers, events)
+		return false
 	}
 }
 
 // deliverReconcile tells the streams of the machine to ask for all of their certificates again. An
-// empty machineID means all machines. The client gets a renewal event for each of its names.
+// empty machineID means all machines. The client gets a renewal event for each of its names. The
+// streams of all machines get the events with the spread delay.
 func (s *renewalSubscriptions) deliverReconcile(machineID string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+	targets := map[chan *api.OnCertificateRenewalResponse][]string{}
 	for events, sub := range s.subscribers {
-		if machineID != "" && sub.machineID != machineID {
-			continue
+		if machineID == "" || sub.machineID == machineID {
+			targets[events] = slices.Collect(maps.Keys(sub.names))
 		}
-		for name := range sub.names {
-			s.send(events, &api.OnCertificateRenewalResponse{DnsName: name})
+	}
+	for events, names := range targets {
+		delay := time.Duration(0)
+		if machineID == "" {
+			delay = spread(len(targets))
 		}
+		s.sendAfter(delay, events, names)
 	}
 }
 
