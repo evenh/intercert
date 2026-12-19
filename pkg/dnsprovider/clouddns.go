@@ -1,6 +1,7 @@
 package dnsprovider
 
 import (
+	"cmp"
 	"errors"
 	"os"
 
@@ -13,10 +14,7 @@ import (
 // Credentials: GOOGLE_APPLICATION_CREDENTIALS, or the service account of the platform
 // (Workload Identity).
 func newCloudDNS() (certmagic.DNSProvider, error) {
-	project := os.Getenv("GCP_PROJECT")
-	if project == "" {
-		project = os.Getenv("GOOGLE_CLOUD_PROJECT")
-	}
+	project := cmp.Or(os.Getenv("GCP_PROJECT"), os.Getenv("GOOGLE_CLOUD_PROJECT"))
 	if project == "" {
 		return nil, errors.New("GCP_PROJECT environment variable not found")
 	}

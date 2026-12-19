@@ -9,8 +9,8 @@ import (
 )
 
 func newDigitalOcean() (certmagic.DNSProvider, error) {
-	token, found := os.LookupEnv("DO_AUTH_TOKEN")
-	if !found {
+	token := os.Getenv("DO_AUTH_TOKEN")
+	if token == "" {
 		return nil, errors.New("DO_AUTH_TOKEN environment variable not found")
 	}
 	return &digitalocean.Provider{APIToken: token}, nil

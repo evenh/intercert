@@ -27,4 +27,8 @@ func TestNew(t *testing.T) {
 	if p, err := New("digitalocean"); err == nil {
 		t.Errorf("digitalocean without a token = %v, want an error", p)
 	}
+	t.Setenv("DO_AUTH_TOKEN", "")
+	if p, err := New("digitalocean"); err == nil {
+		t.Errorf("digitalocean with an empty token = %v, want an error", p)
+	}
 }
