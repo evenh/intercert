@@ -21,7 +21,7 @@ func newPEM(fields map[string]any) (Output, error) {
 	if o.Cert == "" || o.Key == "" {
 		return nil, errors.New("cert and key must be set")
 	}
-	return &o, o.resolve()
+	return &o, nil
 }
 
 func (o *pemFiles) Write(b Bundle) (bool, []string, error) {

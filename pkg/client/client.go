@@ -112,7 +112,7 @@ func Run(ctx context.Context, cfg *config.ClientConfig, userAgent string, logger
 // dial returns a connection to the server with mTLS and the identity of the machine. The client
 // trusts the CA certificates in ServerCAFile, or the system roots if ServerCAFile is empty. Each
 // TLS handshake logs the certificate of the server, so the log shows who controls the server.
-func dial(ctx *config.ClientConfig, id *machineIdentity, userAgent string, logger *slog.Logger) (*grpc.ClientConn, error) {
+func dial(cfg *config.ClientConfig, id *machineIdentity, userAgent string, logger *slog.Logger) (*grpc.ClientConn, error) {
 	tlsConfig := identity.TLSConfig()
 	tlsConfig.GetClientCertificate = id.clientCertificate
 	tlsConfig.VerifyConnection = func(cs tls.ConnectionState) error {
@@ -123,14 +123,14 @@ func dial(ctx *config.ClientConfig, id *machineIdentity, userAgent string, logge
 			"sha256", hex.EncodeToString(fingerprint[:]), "not_after", leaf.NotAfter)
 		return nil
 	}
-	if ctx.ServerCAFile != "" {
+	if cfg.ServerCAFile != "" {
 		var err error
-		if tlsConfig.RootCAs, err = identity.LoadRoots(ctx.ServerCAFile); err != nil {
+		if tlsConfig.RootCAs, err = identity.LoadRoots(cfg.ServerCAFile); err != nil {
 			return nil, err
 		}
 	}
-	addr := ctx.DialAddr()
-	conn, err := grpc.NewClient(ctx.DialTarget(),
+	addr := cfg.DialAddr()
+	conn, err := grpc.NewClient(cfg.DialTarget(),
 		grpc.WithConnectParams(grpc.ConnectParams{Backoff: backoff.DefaultConfig}),
 		grpc.WithKeepaliveParams(keepalive.ClientParameters{
 			Time:    identity.KeepaliveInterval,
@@ -145,12 +145,15 @@ func dial(ctx *config.ClientConfig, id *machineIdentity, userAgent string, logge
 	return conn, nil
 }
 
+// errNoHostname tells that the configuration has no hostname of the server.
+var errNoHostname = errors.New("the server hostname is empty")
+
 func validateConfig(c *config.ClientConfig) error {
 	if len(c.Certificates) == 0 {
 		return errors.New("the configuration has no certificates")
 	}
 	if c.Hostname == "" {
-		return errors.New("the host of the server is empty")
+		return errNoHostname
 	}
 	if c.RetryPeriod <= 0 {
 		return errors.New("the retry period must be positive")
@@ -180,19 +183,11 @@ func runClient(ctx context.Context, client api.CertificateIssuerServiceClient, d
 	workers.Go(func() {
 		reconcile := func() { reconcileCertificates(ctx, domains, jobs) }
 		reconcile()
-		schedule.run(ctx, reconcile)
-	})
-	workers.Go(func() {
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-schedule.kicks:
-				logger.InfoContext(ctx, "reconcile now")
-				r.resetAll()
-				reconcileCertificates(ctx, domains, jobs)
-			}
-		}
+		schedule.run(ctx, reconcile, func() {
+			logger.InfoContext(ctx, "reconcile now")
+			r.resetAll()
+			reconcile()
+		})
 	})
 	// The reconcile after a new renewal stream waits a random time, so that the machines of a
 	// replica that restarted do not all ask at the same time.

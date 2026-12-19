@@ -123,7 +123,7 @@ func (m *machineIdentity) valid(now time.Time) bool {
 func (m *machineIdentity) renewAt() time.Time {
 	leaf := m.cert.Load().Leaf
 	lifetime := leaf.NotAfter.Sub(leaf.NotBefore)
-	return leaf.NotBefore.Add(lifetime * 2 / 3) //nolint:mnd // Two thirds of the lifetime.
+	return leaf.NotBefore.Add(lifetime * 2 / 3)
 }
 
 // clientCertificate is the tls.Config.GetClientCertificate function. Each new connection uses

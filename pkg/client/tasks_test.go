@@ -100,7 +100,7 @@ func TestReconcileScheduleFollowsServer(t *testing.T) {
 		s := newReconcileSchedule()
 		var runs atomic.Int32
 		done := make(chan struct{})
-		go func() { defer close(done); s.run(ctx, func() { runs.Add(1) }) }()
+		go func() { defer close(done); s.run(ctx, func() { runs.Add(1) }, func() {}) }()
 
 		time.Sleep(defaultReconcileInterval*9/10 - time.Second)
 		synctest.Wait()

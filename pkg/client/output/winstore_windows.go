@@ -12,8 +12,8 @@ import (
 )
 
 // platformFactories returns the output types that only Windows has.
-func platformFactories() map[string]Factory {
-	return map[string]Factory{"windows-store": newWinStore}
+func platformFactories() map[string]factory {
+	return map[string]factory{"windows-store": newWinStore}
 }
 
 // winStore imports the certificate and the private key into a store of the local machine, for

@@ -59,7 +59,7 @@ func TestOutputs(t *testing.T) {
 			skip:   "changes the certificate store of the machine",
 		},
 	}
-	for _, typ := range Types() {
+	for _, typ := range types() {
 		if !slices.ContainsFunc(tests, func(tt outputCase) bool { return tt.typ == typ }) {
 			t.Errorf("type %s has no row in TestOutputs", typ)
 		}
@@ -84,7 +84,7 @@ type outputCase struct {
 // testOutput writes three times with the output of tt and makes sure of the results.
 func testOutput(t *testing.T, tt outputCase) {
 	t.Helper()
-	if !slices.Contains(Types(), tt.typ) {
+	if !slices.Contains(types(), tt.typ) {
 		t.Skip("not registered on " + runtime.GOOS)
 	}
 	if tt.skip != "" {

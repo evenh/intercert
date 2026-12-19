@@ -6,7 +6,6 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/hex"
-	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -40,7 +39,7 @@ const (
 // enrollment and waits until the server approves the machine. A second call does nothing.
 func Enroll(ctx context.Context, cfg *config.ClientConfig, userAgent string, logger *slog.Logger) error {
 	if cfg.Hostname == "" {
-		return errors.New("the server hostname is empty")
+		return errNoHostname
 	}
 	if err := makeStorage(cfg.Storage); err != nil {
 		return err
@@ -120,7 +119,7 @@ func enroll(ctx context.Context, client api.EnrollmentServiceClient, id *machine
 		if !waitForRetry(ctx, delay) {
 			return ctx.Err()
 		}
-		delay = min(delay*2, enrollPollLongest) //nolint:mnd // Exponential backoff.
+		delay = min(delay*2, enrollPollLongest)
 		next, getErr := withTimeout(ctx, func(ctx context.Context) (*api.Enrollment, error) {
 			r, getErr := client.GetEnrollment(ctx, &api.GetEnrollmentRequest{MachineId: id.id})
 			return r.GetEnrollment(), getErr
@@ -185,7 +184,7 @@ func renewIdentity(ctx context.Context, client api.EnrollmentServiceClient, id *
 		if remaining <= 0 {
 			return fmt.Errorf("the identity expired and the renewal failed: %w", err)
 		}
-		retry := min(identityRetryInterval, max(remaining/10, minIdentityRetry)) //nolint:mnd // A tenth of the time left.
+		retry := min(identityRetryInterval, max(remaining/10, minIdentityRetry))
 		logger.WarnContext(ctx, "cannot renew the identity", "machine_id", id.id, "error", err, "retry_in", retry)
 		if !waitForRetry(ctx, retry) {
 			return nil

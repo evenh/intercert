@@ -31,10 +31,6 @@ const (
 // they all ask for their certificates at the same time.
 const syncSpread = 30 * time.Second
 
-// reconcileJitter is the part of the reconcile interval that is random, so that machines that
-// started together do not reconcile together.
-const reconcileJitter = 10
-
 // jitter returns a random duration from d/2 to d.
 func jitter(d time.Duration) time.Duration {
 	return d/2 + rand.N(d/2+1) //nolint:gosec // The jitter needs no crypto random.
@@ -113,11 +109,13 @@ func (r *reconcileSchedule) get() time.Duration {
 }
 
 // run calls f after each interval until ctx ends. If the interval changes, the wait starts again
-// with the new value.
-func (r *reconcileSchedule) run(ctx context.Context, f func()) {
+// with the new value. After a kick, run calls kick and starts the wait again.
+func (r *reconcileSchedule) run(ctx context.Context, f, kick func()) {
+	// The last tenth of the interval is random, so that machines that started together do not
+	// reconcile together.
 	next := func() time.Duration {
 		d := r.get()
-		return d - rand.N(d/reconcileJitter+1) //nolint:gosec // The jitter needs no crypto random.
+		return d - rand.N(d/10+1) //nolint:gosec // The jitter needs no crypto random.
 	}
 	timer := time.NewTimer(next())
 	defer timer.Stop()
@@ -126,6 +124,9 @@ func (r *reconcileSchedule) run(ctx context.Context, f func()) {
 		case <-ctx.Done():
 			return
 		case <-r.changed:
+			timer.Reset(next())
+		case <-r.kicks:
+			kick()
 			timer.Reset(next())
 		case <-timer.C:
 			f()
@@ -159,7 +160,7 @@ func watchRenewals(
 		if !waitForRetry(ctx, jitter(delay)) {
 			return
 		}
-		delay = min(delay*2, renewalReconnectLongest) //nolint:mnd // Exponential backoff.
+		delay = min(delay*2, renewalReconnectLongest)
 	}
 }
 

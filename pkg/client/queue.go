@@ -137,10 +137,7 @@ func runCertWorker(
 		select {
 		case <-ctx.Done():
 			return
-		case job, ok := <-jobs:
-			if !ok {
-				return
-			}
+		case job := <-jobs:
 			processCertRequest(ctx, job, client, d, r, log.With("dns_name", job.DNSName, "renewal", job.Renewal))
 		}
 	}
@@ -227,8 +224,6 @@ func reportStatus(ctx context.Context, client api.CertificateIssuerServiceClient
 		Statuses: []*api.CertificateStatus{st}, CheckId: checkID,
 	})
 	switch {
-	case status.Code(err) == codes.Unimplemented:
-		log.DebugContext(ctx, "the server does not take status reports")
 	case err != nil:
 		log.WarnContext(ctx, "cannot report the status of the certificate", "error", err)
 	case st.GetCheckError() != "":

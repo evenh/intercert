@@ -9,18 +9,18 @@ import (
 	"crypto/x509"
 	"encoding/hex"
 	"encoding/pem"
-	"errors"
 	"fmt"
 	"maps"
 	"os"
 	"os/user"
-	"path/filepath"
 	"runtime"
 	"slices"
 	"strconv"
 	"strings"
 
 	"github.com/go-viper/mapstructure/v2"
+
+	"github.com/evenh/intercert/pkg/identity"
 )
 
 // Bundle is the certificate that each output gets.
@@ -67,12 +67,12 @@ type Output interface {
 	Write(b Bundle) (changed bool, env []string, err error)
 }
 
-// Factory makes an output from the fields of its configuration.
-type Factory func(fields map[string]any) (Output, error)
+// factory makes an output from the fields of its configuration.
+type factory func(fields map[string]any) (Output, error)
 
-// factories returns the output types. To add a type, add a file with its Factory and a line here.
-func factories() map[string]Factory {
-	f := map[string]Factory{
+// factories returns the output types. To add a type, add a file with its factory and a line here.
+func factories() map[string]factory {
+	f := map[string]factory{
 		"pem":        newPEM,
 		"pem-bundle": newPEMBundle,
 		"pkcs12":     newPKCS12,
@@ -81,8 +81,8 @@ func factories() map[string]Factory {
 	return f
 }
 
-// Types returns the sorted names of the output types on this operating system.
-func Types() []string {
+// types returns the sorted names of the output types on this operating system.
+func types() []string {
 	return slices.Sorted(maps.Keys(factories()))
 }
 
@@ -91,7 +91,7 @@ func Types() []string {
 func New(typ string, fields map[string]any) (Output, error) {
 	f, ok := factories()[typ]
 	if !ok {
-		return nil, fmt.Errorf("unknown output type %q, the types are %s", typ, strings.Join(Types(), ", "))
+		return nil, fmt.Errorf("unknown output type %q, the types are %s", typ, strings.Join(types(), ", "))
 	}
 	o, err := f(fields)
 	if err != nil {
@@ -100,7 +100,8 @@ func New(typ string, fields map[string]any) (Output, error) {
 	return o, nil
 }
 
-// decode puts fields into the struct that target points to. Unknown fields are an error.
+// decode puts fields into the struct that target points to. Unknown fields are an error. If the
+// struct embeds Perms, decode also makes sure that the mode and the group are valid.
 func decode(fields map[string]any, target any) error {
 	d, err := mapstructure.NewDecoder(&mapstructure.DecoderConfig{
 		ErrorUnused: true,
@@ -110,7 +111,13 @@ func decode(fields map[string]any, target any) error {
 	if err != nil {
 		return err
 	}
-	return d.Decode(fields)
+	if err = d.Decode(fields); err != nil {
+		return err
+	}
+	if p, ok := target.(interface{ resolve() error }); ok {
+		return p.resolve()
+	}
+	return nil
 }
 
 // Perms is the access configuration of an output that writes files. It is exported only so that
@@ -164,35 +171,9 @@ func memberOf(gid int) bool {
 	return err != nil || slices.Contains(groups, gid) // If the groups are not known, the write tells.
 }
 
-// write replaces path with data. It writes a temporary file in the same directory, sets the mode
-// and the group, and renames it. Thus a reader never sees a partial file.
+// write replaces path with data, the mode and the group, without a partial file for a reader.
 func (f *Perms) write(path string, data []byte) error {
-	dir := filepath.Dir(path)
-	if err := os.MkdirAll(dir, 0o750); err != nil {
-		return fmt.Errorf("create %s: %w", dir, err)
-	}
-	tmp, err := os.CreateTemp(dir, ".intercert-*")
-	if err != nil {
-		return fmt.Errorf("create a temporary file in %s: %w", dir, err)
-	}
-	defer func() { _ = os.Remove(tmp.Name()) }()
-	_, err = tmp.Write(data)
-	if err == nil {
-		err = tmp.Chmod(f.mode)
-	}
-	if err == nil && f.gid >= 0 {
-		err = tmp.Chown(-1, f.gid)
-	}
-	if err == nil {
-		err = tmp.Sync()
-	}
-	if err = errors.Join(err, tmp.Close()); err != nil {
-		return fmt.Errorf("write %s: %w", path, err)
-	}
-	if err = os.Rename(tmp.Name(), path); err != nil {
-		return fmt.Errorf("replace %s: %w", path, err)
-	}
-	return nil
+	return identity.WriteFileAtomicPerm(path, data, 0o750, f.mode, f.gid)
 }
 
 // isLeaf reports whether c is the leaf certificate of b.

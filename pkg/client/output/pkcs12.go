@@ -38,7 +38,7 @@ func newPKCS12(fields map[string]any) (Output, error) {
 		}
 		o.password = strings.TrimSpace(string(data))
 	}
-	return &o, o.resolve()
+	return &o, nil
 }
 
 func (o *pkcs12File) Write(b Bundle) (bool, []string, error) {

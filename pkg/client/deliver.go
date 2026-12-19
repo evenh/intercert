@@ -11,6 +11,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"net"
 	"os"
 	"os/exec"
@@ -24,6 +25,7 @@ import (
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 	"github.com/evenh/intercert/pkg/client/output"
 	"github.com/evenh/intercert/pkg/config"
+	"github.com/evenh/intercert/pkg/identity"
 	"github.com/evenh/intercert/pkg/tlscheck"
 )
 
@@ -45,6 +47,7 @@ func settleDelays() []time.Duration {
 // certificate is a DNS name of the client with its outputs, hooks and check address.
 type certificate struct {
 	name    string
+	file    string // The base of the file names. See fileName.
 	outputs []output.Output
 	hooks   []config.Hook
 	check   string // The host:port address of the check. Empty if none.
@@ -83,23 +86,26 @@ func newDelivery(c *config.ClientConfig, m *metrics, logger *slog.Logger) (*deli
 
 // newCertificate makes the outputs of cc and makes sure that its hooks have a command.
 func newCertificate(cc config.Certificate) (*certificate, error) {
-	cert := &certificate{name: strings.ToLower(cc.Name), hooks: cc.Hooks, check: cc.Check}
-	if _, err := fileName(cert.name); err != nil {
+	file, err := fileName(cc.Name)
+	if err != nil {
 		return nil, err
 	}
+	cert := &certificate{name: strings.ToLower(cc.Name), file: file, hooks: cc.Hooks, check: cc.Check}
 	if len(cc.Outputs) == 0 {
 		return nil, fmt.Errorf("certificate %s has no outputs", cc.Name)
 	}
 	if cc.Check != "" {
-		if _, _, err := net.SplitHostPort(cc.Check); err != nil {
+		if _, _, err = net.SplitHostPort(cc.Check); err != nil {
 			return nil, fmt.Errorf("certificate %s: the check address %q is not host:port", cc.Name, cc.Check)
 		}
 	}
 	for i, fields := range cc.Outputs {
 		typ, _ := fields["type"].(string)
-		o, err := output.New(typ, withoutType(fields))
-		if err != nil {
-			return nil, fmt.Errorf("certificate %s, output %d: %w", cc.Name, i+1, err)
+		fields = maps.Clone(fields)
+		delete(fields, "type")
+		o, newErr := output.New(typ, fields)
+		if newErr != nil {
+			return nil, fmt.Errorf("certificate %s, output %d: %w", cc.Name, i+1, newErr)
 		}
 		cert.outputs = append(cert.outputs, o)
 	}
@@ -111,24 +117,9 @@ func newCertificate(cc config.Certificate) (*certificate, error) {
 	return cert, nil
 }
 
-func withoutType(fields map[string]any) map[string]any {
-	out := make(map[string]any, len(fields))
-	for k, v := range fields {
-		if k != "type" {
-			out[k] = v
-		}
-	}
-	return out
-}
-
 // names returns the sorted DNS names.
 func (d *delivery) names() []string {
-	names := make([]string, 0, len(d.certs))
-	for name := range d.certs {
-		names = append(names, name)
-	}
-	slices.Sort(names)
-	return names
+	return slices.Sorted(maps.Keys(d.certs))
 }
 
 // deliver writes the certificate in response to all outputs of name. Then it runs the hooks if
@@ -146,7 +137,7 @@ func (d *delivery) deliver(ctx context.Context, name string, response *api.Issue
 	cert.mu.Lock()
 	defer cert.mu.Unlock()
 
-	serial := b.Leaf().SerialNumber.Text(16) //nolint:mnd // Hexadecimal, as in tools.
+	serial := b.Leaf().SerialNumber.Text(16)
 	env := []string{
 		"INTERCERT_NAME=" + cert.name,
 		"INTERCERT_SERIAL=" + serial,
@@ -225,11 +216,7 @@ func (d *delivery) runHooks(ctx context.Context, cert *certificate, serial strin
 	if len(cert.hooks) == 0 {
 		return nil
 	}
-	file, err := fileName(cert.name)
-	if err != nil {
-		return err
-	}
-	marker := filepath.Join(d.hookDir, file)
+	marker := filepath.Join(d.hookDir, cert.file)
 	// The marker has the serial and the hooks. A new or changed hook runs for the same serial.
 	want := serial + " " + hooksID(cert.hooks)
 	if done, readErr := os.ReadFile(marker); readErr == nil && string(done) == want {
@@ -256,10 +243,7 @@ func (d *delivery) runHooks(ctx context.Context, cert *certificate, serial strin
 		d.metrics.hooks.WithLabelValues(cert.name, "ok").Inc()
 		log.InfoContext(ctx, "the hook succeeded")
 	}
-	if err = os.MkdirAll(d.hookDir, 0o700); err != nil {
-		return fmt.Errorf("create the hook directory: %w", err)
-	}
-	if err = os.WriteFile(marker, []byte(want), 0o600); err != nil {
+	if err := identity.WriteFileAtomic(marker, []byte(want)); err != nil {
 		return fmt.Errorf("record the hooks of %s: %w", cert.name, err)
 	}
 	return nil

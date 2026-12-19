@@ -21,7 +21,7 @@ func newPEMBundle(fields map[string]any) (Output, error) {
 	if o.Path == "" {
 		return nil, errors.New("path must be set")
 	}
-	return &o, o.resolve()
+	return &o, nil
 }
 
 func (o *pemBundle) Write(b Bundle) (bool, []string, error) {

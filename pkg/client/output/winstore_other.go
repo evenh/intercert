@@ -3,6 +3,6 @@
 package output
 
 // platformFactories returns no types. windows-store needs Windows.
-func platformFactories() map[string]Factory {
+func platformFactories() map[string]factory {
 	return nil
 }

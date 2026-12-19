@@ -49,13 +49,9 @@ func Presented(ctx context.Context, address, serverName string) (string, *x509.C
 // Info returns the fields of c that an administrator compares.
 func Info(c *x509.Certificate) *api.CertificateInfo {
 	sum := sha256.Sum256(c.Raw)
-	hex := make([]string, len(sum))
-	for i, b := range sum {
-		hex[i] = fmt.Sprintf("%02X", b)
-	}
 	return &api.CertificateInfo{
 		Serial:    strings.ToUpper(c.SerialNumber.Text(hexBase)),
-		Sha256:    strings.Join(hex, ":"),
+		Sha256:    strings.ReplaceAll(fmt.Sprintf("% X", sum[:]), " ", ":"),
 		NotBefore: c.NotBefore.Unix(),
 		NotAfter:  c.NotAfter.Unix(),
 		DnsNames:  c.DNSNames,
