@@ -14,6 +14,7 @@ func TestSessionDefaults(t *testing.T) {
 	db := testDB(t)
 	for name, want := range map[string]string{
 		"lock_timeout": "10s", "statement_timeout": "1min", "idle_in_transaction_session_timeout": "1min",
+		"client_connection_check_interval": "10s",
 	} {
 		var got string
 		if err := db.QueryRowContext(t.Context(), "SELECT current_setting($1)", name).Scan(&got); err != nil || got != want {

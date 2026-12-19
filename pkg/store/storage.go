@@ -101,6 +101,8 @@ func ReadEncryptionKey(path string) ([]byte, error) {
 
 // Store encrypts value and puts it at key.
 func (s *PostgresStorage) Store(ctx context.Context, key string, value []byte) error {
+	ctx, cancel := bounded(ctx)
+	defer cancel()
 	nonce := make([]byte, s.aead.NonceSize())
 	_, _ = rand.Read(nonce) // rand.Read never returns an error.
 	sealed := s.aead.Seal(nonce, nonce, value, []byte(key))
@@ -116,6 +118,8 @@ func (s *PostgresStorage) Store(ctx context.Context, key string, value []byte) e
 
 // Load decrypts and returns the value at key. If key does not exist, the error wraps [fs.ErrNotExist].
 func (s *PostgresStorage) Load(ctx context.Context, key string) ([]byte, error) {
+	ctx, cancel := bounded(ctx)
+	defer cancel()
 	var sealed []byte
 	err := s.db.QueryRowContext(ctx, "SELECT value FROM certmagic_data WHERE key = $1", key).Scan(&sealed)
 	if errors.Is(err, sql.ErrNoRows) {
@@ -137,6 +141,8 @@ func (s *PostgresStorage) Load(ctx context.Context, key string) ([]byte, error) 
 
 // Delete removes key and all keys below it. A key that does not exist is not an error.
 func (s *PostgresStorage) Delete(ctx context.Context, key string) error {
+	ctx, cancel := bounded(ctx)
+	defer cancel()
 	_, err := s.db.ExecContext(ctx, "DELETE FROM certmagic_data WHERE key = $1 OR starts_with(key, $1 || '/')", key)
 	if err != nil {
 		return fmt.Errorf("delete %s: %w", key, err)
@@ -146,6 +152,8 @@ func (s *PostgresStorage) Delete(ctx context.Context, key string) error {
 
 // Exists reports whether key is a value or a directory (a prefix of other keys).
 func (s *PostgresStorage) Exists(ctx context.Context, key string) bool {
+	ctx, cancel := bounded(ctx)
+	defer cancel()
 	var exists bool
 	err := s.db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM certmagic_data WHERE key = $1 OR starts_with(key, $1 || '/'))", key).Scan(&exists)
 	return err == nil && exists
@@ -155,6 +163,8 @@ func (s *PostgresStorage) Exists(ctx context.Context, key string) bool {
 // Like certmagic.FileStorage, a recursive list includes the directories.
 // If dir has no keys, the error wraps [fs.ErrNotExist].
 func (s *PostgresStorage) List(ctx context.Context, dir string, recursive bool) ([]string, error) {
+	ctx, cancel := bounded(ctx)
+	defer cancel()
 	prefix := ""
 	if dir != "" {
 		prefix = strings.TrimSuffix(dir, "/") + "/"
@@ -196,6 +206,8 @@ func (s *PostgresStorage) List(ctx context.Context, dir string, recursive bool) 
 // Stat returns information about key. A directory has IsTerminal false and the latest Modified
 // time below it. If key does not exist, the error wraps [fs.ErrNotExist].
 func (s *PostgresStorage) Stat(ctx context.Context, key string) (certmagic.KeyInfo, error) {
+	ctx, cancel := bounded(ctx)
+	defer cancel()
 	info := certmagic.KeyInfo{Key: key, IsTerminal: true}
 	err := s.db.QueryRowContext(ctx, "SELECT modified, size FROM certmagic_data WHERE key = $1", key).
 		Scan(&info.Modified, &info.Size)
@@ -276,6 +288,8 @@ func (s *PostgresStorage) Unlocked(name string) {
 // TryLock gets the lock for name if it is free or its lease expired. It does not wait.
 // When it gets the lock, a goroutine refreshes the lease until Unlock.
 func (s *PostgresStorage) TryLock(ctx context.Context, name string) (bool, error) {
+	ctx, cancel := bounded(ctx)
+	defer cancel()
 	// The database clock decides the lease, so the clocks of the replicas do not matter.
 	result, err := s.db.ExecContext(ctx, `
 		INSERT INTO certmagic_locks (name, owner, expires_at)
@@ -349,6 +363,8 @@ func (s *PostgresStorage) RenewLockLease(ctx context.Context, name string, durat
 
 // Unlock stops the lease refresh and releases the lock name.
 func (s *PostgresStorage) Unlock(ctx context.Context, name string) error {
+	ctx, cancel := bounded(ctx)
+	defer cancel()
 	s.mu.Lock()
 	if stop, ok := s.leases[name]; ok {
 		stop()
@@ -365,6 +381,20 @@ func (s *PostgresStorage) Unlock(ctx context.Context, name string) error {
 	}
 	s.Unlocked(name)
 	return nil
+}
+
+// storageTimeout is the longest time of one storage call that has no deadline. CertMagic calls
+// the storage without a deadline in the background. Without a limit, a call on a connection that a
+// failover left half-open waits until the kernel stops it, about 15 minutes, and it holds a
+// connection of the pool for that time.
+const storageTimeout = time.Minute
+
+// bounded returns ctx with a deadline of storageTimeout if ctx has no deadline.
+func bounded(ctx context.Context) (context.Context, context.CancelFunc) {
+	if _, ok := ctx.Deadline(); ok {
+		return ctx, func() {}
+	}
+	return context.WithTimeout(ctx, storageTimeout)
 }
 
 // ChangedCertificates returns the keys of the certificate files in storage that changed at or

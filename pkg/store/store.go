@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"net"
 	"path"
 	"slices"
 	"strconv"
@@ -36,8 +37,18 @@ func sessionDefaults() map[string]string {
 		"statement_timeout":                   "60000",
 		"lock_timeout":                        "10000",
 		"idle_in_transaction_session_timeout": "60000",
+		// The database finds a replica that stopped without a close in about one minute, and
+		// then ends its session and releases its locks.
+		"tcp_keepalives_idle":              "30",
+		"tcp_keepalives_interval":          "10",
+		"tcp_keepalives_count":             "3",
+		"client_connection_check_interval": "10000",
 	}
 }
+
+// keepAlive makes the replica find a connection that a failover left half-open in about one
+// minute. The default of Go is 15 seconds idle and 9 probes, and the kernel default is hours.
+var keepAlive = net.KeepAliveConfig{Enable: true, Idle: 30 * time.Second, Interval: 10 * time.Second, Count: 3} //nolint:gochecknoglobals,mnd // A fixed configuration.
 
 // Open connects to the Postgres database at url and applies the migrations.
 func Open(ctx context.Context, url string) (*sql.DB, error) {
@@ -54,6 +65,7 @@ func openConfig(ctx context.Context, cfg *pgx.ConnConfig) (*sql.DB, error) {
 			cfg.RuntimeParams[name] = value
 		}
 	}
+	cfg.DialFunc = (&net.Dialer{KeepAliveConfig: keepAlive}).DialContext
 	db := stdlib.OpenDB(*cfg)
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
