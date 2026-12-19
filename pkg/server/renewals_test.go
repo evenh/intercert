@@ -214,7 +214,9 @@ func TestDeliverChanged(t *testing.T) {
 		VALUES ('certificates/acme/other.example.com/other.example.com.crt', '\\x00', 1, now() - interval '1 hour')`); err != nil {
 		t.Fatal(err)
 	}
-	r.deliverChanged(ctx, db, time.Now().Add(-time.Minute), slog.New(slog.DiscardHandler))
+	if err := r.deliverChanged(ctx, db, time.Now().Add(-time.Minute), slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatal(err)
+	}
 	got := map[string]bool{}
 	for range 2 {
 		select {

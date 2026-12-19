@@ -153,11 +153,10 @@ func (s *renewalSubscriptions) deliverReconcile(machineID string) {
 // streams that want it. The listener calls it after a new connection, because the notifications of
 // the time without a connection are lost. A client that already has the certificate ignores the
 // event.
-func (s *renewalSubscriptions) deliverChanged(ctx context.Context, db *sql.DB, since time.Time, logger *slog.Logger) {
+func (s *renewalSubscriptions) deliverChanged(ctx context.Context, db *sql.DB, since time.Time, logger *slog.Logger) error {
 	keys, err := store.ChangedCertificates(ctx, db, since)
 	if err != nil {
-		logger.WarnContext(ctx, "cannot find the renewals that the listener missed", "error", err)
-		return
+		return err
 	}
 	for _, key := range keys {
 		name, ok := certificateName(key)
@@ -167,6 +166,7 @@ func (s *renewalSubscriptions) deliverChanged(ctx context.Context, db *sql.DB, s
 		logger.InfoContext(ctx, "sent a renewal that the listener missed", "dns_name", name)
 		s.deliver(name)
 	}
+	return nil
 }
 
 // certificateName returns the DNS name in the storage key certificates/<issuer>/<name>/<name>.crt.

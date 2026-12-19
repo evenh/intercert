@@ -146,8 +146,8 @@ func listen(ctx context.Context, db *sql.DB, storage *store.PostgresStorage, iss
 			return
 		}
 		issuer.checks.handle(channel, payload)
-	}, func(ctx context.Context, since time.Time) {
-		issuer.renewals.deliverChanged(ctx, db, since, logger)
+	}, func(ctx context.Context, since time.Time) error {
+		return issuer.renewals.deliverChanged(ctx, db, since, logger)
 	})
 }
 

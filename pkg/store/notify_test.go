@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net"
 	"strconv"
@@ -15,7 +16,7 @@ import (
 
 // TestListenReconnects makes sure that Listen connects again after the database closes its
 // connection, that it calls gap with a time before the loss, and that it gets the
-// notifications after the new connection.
+// notifications after the new connection. A failed gap must come again with the same time.
 func TestListenReconnects(t *testing.T) {
 	t.Parallel()
 	url := testDatabaseURL(t)
@@ -34,13 +35,20 @@ func TestListenReconnects(t *testing.T) {
 
 	received := make(chan string, 8)
 	gaps := make(chan time.Time, 8)
+	var calls atomic.Int32
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
 	go Listen(ctx, db, slog.New(slog.DiscardHandler), func(channel, payload string) {
 		if channel == ChannelRenewed {
 			received <- payload
 		}
-	}, func(_ context.Context, since time.Time) { gaps <- since })
+	}, func(_ context.Context, since time.Time) error {
+		gaps <- since
+		if calls.Add(1) == 1 {
+			return errors.New("the first gap fails")
+		}
+		return nil
+	})
 
 	notify := func(payload string) {
 		t.Helper()
@@ -80,16 +88,23 @@ func TestListenReconnects(t *testing.T) {
 		WHERE application_name = $1 AND pid <> pg_backend_pid() AND query LIKE 'SELECT clock_timestamp%'`, app); err != nil {
 		t.Fatal(err)
 	}
+	expectGap(t, gaps, before, "after the connection closed")
+	expectGap(t, gaps, before, "again after it failed")
+	notify("second")
+	expect("second")
+}
+
+// expectGap waits for a call of gap with a time before the loss.
+func expectGap(t *testing.T, gaps <-chan time.Time, before time.Time, when string) {
+	t.Helper()
 	select {
 	case since := <-gaps:
 		if since.After(before) {
-			t.Errorf("gap since %v is after the loss at %v", since, before)
+			t.Errorf("gap %s since %v is after the loss at %v", when, since, before)
 		}
 	case <-time.After(10 * time.Second):
-		t.Fatal("gap not called after the connection closed")
+		t.Fatalf("gap not called %s", when)
 	}
-	notify("second")
-	expect("second")
 }
 
 // TestListenKeepsConnectionAfterPing makes sure that the ping of an idle connection does not
@@ -105,7 +120,7 @@ func TestListenKeepsConnectionAfterPing(t *testing.T) { //nolint:paralleltest //
 	go func() {
 		defer close(done)
 		Listen(ctx, db, slog.New(slog.DiscardHandler), func(_, payload string) { received <- payload },
-			func(_ context.Context, since time.Time) { gaps <- since })
+			func(_ context.Context, since time.Time) error { gaps <- since; return nil })
 	}()
 	t.Cleanup(func() { stop(); <-done; pingInterval = old })
 	time.Sleep(time.Second) // About ten pings.
@@ -228,7 +243,7 @@ func TestListenHalfOpenConnection(t *testing.T) { //nolint:paralleltest // It ch
 	go func() {
 		defer close(done)
 		Listen(ctx, listenDB, slog.New(slog.DiscardHandler), func(_, payload string) { received <- payload },
-			func(_ context.Context, since time.Time) { gaps <- since })
+			func(_ context.Context, since time.Time) error { gaps <- since; return nil })
 	}()
 	t.Cleanup(func() { stop(); <-done; pingInterval, pingTimeout = oldInterval, oldTimeout })
 
