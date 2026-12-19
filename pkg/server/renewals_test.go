@@ -184,11 +184,11 @@ func TestDeliverChanged(t *testing.T) {
 		"certificates/acme/wildcard_.wild.example.com/wildcard_.wild.example.com.crt",
 		"certificates/acme/web.example.com/web.example.com.key", // Not a certificate file.
 	} {
-		if _, err := db.ExecContext(ctx, "INSERT INTO certmagic_data (key, value, size) VALUES ($1, '\\x00', 1)", key); err != nil {
+		if _, err := db.ExecContext(ctx, "INSERT INTO certmagic_data (storage_key, ciphertext, plaintext_size) VALUES ($1, '\\x00', 1)", key); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO certmagic_data (key, value, size, modified)
+	if _, err := db.ExecContext(ctx, `INSERT INTO certmagic_data (storage_key, ciphertext, plaintext_size, modified)
 		VALUES ('certificates/acme/other.example.com/other.example.com.crt', '\\x00', 1, now() - interval '1 hour')`); err != nil {
 		t.Fatal(err)
 	}

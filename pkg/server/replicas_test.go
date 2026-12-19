@@ -74,7 +74,7 @@ func assertPositions(t *testing.T, db *sql.DB, n int) {
 	ctx := t.Context()
 	var err error
 	var positions []int
-	rows, err := db.QueryContext(ctx, "SELECT rank FROM policy_rules ORDER BY rank")
+	rows, err := db.QueryContext(ctx, "SELECT sort_order FROM policy_rules ORDER BY sort_order")
 	if err != nil {
 		t.Fatal(err)
 	}

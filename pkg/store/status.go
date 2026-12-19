@@ -57,40 +57,32 @@ func NameInUse(ctx context.Context, db Querier, dnsName string, since time.Time)
 	return used, nil
 }
 
-// statusColumns are the columns that scanStatuses reads, in order.
+// statusColumns are the columns that listStatuses reads, in order.
 const statusColumns = "SELECT machine_id, dns_name, delivered, check_address, served, check_error, reported FROM certificate_status"
 
 // ListStatus returns the statuses of the machine, sorted by DNS name.
 func ListStatus(ctx context.Context, db *sql.DB, machineID string) ([]CertificateStatus, error) {
-	return scanStatuses(db.QueryContext(ctx, statusColumns+" WHERE machine_id = $1 ORDER BY dns_name", machineID))
+	return listStatuses(ctx, db, " WHERE machine_id = $1 ORDER BY dns_name", machineID)
 }
 
 // ListAllStatus returns the current statuses of all approved machines. It leaves out a report
 // that is older than StatusMaxAge, and the reports of a machine that is not approved, so that a
 // dropped name or a revoked machine does not stay in the counts and in the alerts.
 func ListAllStatus(ctx context.Context, db *sql.DB) ([]CertificateStatus, error) {
-	return scanStatuses(db.QueryContext(ctx, statusColumns+`
+	return listStatuses(ctx, db, `
 		WHERE reported > now() - make_interval(secs => $1)
 		AND machine_id IN (SELECT id FROM machines WHERE state = 'approved')
-		ORDER BY machine_id, dns_name`, StatusMaxAge.Seconds()))
+		ORDER BY machine_id, dns_name`, StatusMaxAge.Seconds())
 }
 
-func scanStatuses(rows *sql.Rows, err error) ([]CertificateStatus, error) {
-	if err != nil {
-		return nil, fmt.Errorf("list the statuses: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	var statuses []CertificateStatus
-	for rows.Next() {
+// listStatuses returns the statuses that the condition selects. The condition follows statusColumns.
+func listStatuses(ctx context.Context, db *sql.DB, condition string, args ...any) ([]CertificateStatus, error) {
+	statuses, err := queryAll(ctx, db, func(rows *sql.Rows) (CertificateStatus, error) {
 		var s CertificateStatus
-		var delivered, served []byte
-		if err = rows.Scan(&s.MachineID, &s.DNSName, &delivered, &s.CheckAddress, &served, &s.CheckError, &s.Reported); err != nil {
-			return nil, fmt.Errorf("list the statuses: %w", err)
-		}
-		s.Delivered, s.Served = delivered, served
-		statuses = append(statuses, s)
-	}
-	if err = rows.Err(); err != nil {
+		err := rows.Scan(&s.MachineID, &s.DNSName, (*[]byte)(&s.Delivered), &s.CheckAddress, (*[]byte)(&s.Served), &s.CheckError, &s.Reported)
+		return s, err
+	}, statusColumns+condition, args...)
+	if err != nil {
 		return nil, fmt.Errorf("list the statuses: %w", err)
 	}
 	return statuses, nil

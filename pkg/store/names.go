@@ -97,20 +97,12 @@ func DecideNames(ctx context.Context, db Execer, machineID string, state NameSta
 
 // ListNames returns the DNS names of all machines that have a state.
 func ListNames(ctx context.Context, db *sql.DB) ([]MachineName, error) {
-	rows, err := db.QueryContext(ctx, "SELECT machine_id, dns_name, state FROM machine_names ORDER BY machine_id, dns_name")
-	if err != nil {
-		return nil, fmt.Errorf("list names: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	var names []MachineName
-	for rows.Next() {
+	names, err := queryAll(ctx, db, func(rows *sql.Rows) (MachineName, error) {
 		var n MachineName
-		if err = rows.Scan(&n.MachineID, &n.DNSName, &n.State); err != nil {
-			return nil, fmt.Errorf("list names: %w", err)
-		}
-		names = append(names, n)
-	}
-	if err = rows.Err(); err != nil {
+		err := rows.Scan(&n.MachineID, &n.DNSName, &n.State)
+		return n, err
+	}, "SELECT machine_id, dns_name, state FROM machine_names ORDER BY machine_id, dns_name")
+	if err != nil {
 		return nil, fmt.Errorf("list names: %w", err)
 	}
 	return names, nil

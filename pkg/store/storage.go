@@ -108,8 +108,8 @@ func (s *PostgresStorage) Store(ctx context.Context, key string, value []byte) e
 	_, _ = rand.Read(nonce) // rand.Read never returns an error.
 	sealed := s.aead.Seal(nonce, nonce, value, []byte(key))
 	_, err := s.db.ExecContext(ctx, `
-		INSERT INTO certmagic_data (key, value, size, modified) VALUES ($1, $2, $3, now())
-		ON CONFLICT (key) DO UPDATE SET value = excluded.value, size = excluded.size, modified = now()`,
+		INSERT INTO certmagic_data (storage_key, ciphertext, plaintext_size, modified) VALUES ($1, $2, $3, now())
+		ON CONFLICT (storage_key) DO UPDATE SET ciphertext = excluded.ciphertext, plaintext_size = excluded.plaintext_size, modified = now()`,
 		key, sealed, len(value))
 	if err != nil {
 		return fmt.Errorf("store %s: %w", key, err)
@@ -122,7 +122,7 @@ func (s *PostgresStorage) Load(ctx context.Context, key string) ([]byte, error) 
 	ctx, cancel := bounded(ctx)
 	defer cancel()
 	var sealed []byte
-	err := s.db.QueryRowContext(ctx, "SELECT value FROM certmagic_data WHERE key = $1", key).Scan(&sealed)
+	err := s.db.QueryRowContext(ctx, "SELECT ciphertext FROM certmagic_data WHERE storage_key = $1", key).Scan(&sealed)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, &fs.PathError{Op: "load", Path: key, Err: fs.ErrNotExist}
 	}
@@ -144,7 +144,7 @@ func (s *PostgresStorage) Load(ctx context.Context, key string) ([]byte, error) 
 func (s *PostgresStorage) Delete(ctx context.Context, key string) error {
 	ctx, cancel := bounded(ctx)
 	defer cancel()
-	_, err := s.db.ExecContext(ctx, "DELETE FROM certmagic_data WHERE key = $1 OR starts_with(key, $1 || '/')", key)
+	_, err := s.db.ExecContext(ctx, "DELETE FROM certmagic_data WHERE storage_key = $1 OR starts_with(storage_key, $1 || '/')", key)
 	if err != nil {
 		return fmt.Errorf("delete %s: %w", key, err)
 	}
@@ -156,7 +156,7 @@ func (s *PostgresStorage) Exists(ctx context.Context, key string) bool {
 	ctx, cancel := bounded(ctx)
 	defer cancel()
 	var exists bool
-	err := s.db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM certmagic_data WHERE key = $1 OR starts_with(key, $1 || '/'))", key).Scan(&exists)
+	err := s.db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM certmagic_data WHERE storage_key = $1 OR starts_with(storage_key, $1 || '/'))", key).Scan(&exists)
 	return err == nil && exists
 }
 
@@ -170,18 +170,12 @@ func (s *PostgresStorage) List(ctx context.Context, dir string, recursive bool) 
 	if dir != "" {
 		prefix = strings.TrimSuffix(dir, "/") + "/"
 	}
-	rows, err := s.db.QueryContext(ctx, "SELECT key FROM certmagic_data WHERE starts_with(key, $1)", prefix)
+	keys, err := queryAll(ctx, s.db, scanString, "SELECT storage_key FROM certmagic_data WHERE starts_with(storage_key, $1)", prefix)
 	if err != nil {
 		return nil, fmt.Errorf("list %s: %w", dir, err)
 	}
-	defer rows.Close()
-
 	found := map[string]struct{}{}
-	for rows.Next() {
-		var key string
-		if err = rows.Scan(&key); err != nil {
-			return nil, fmt.Errorf("list %s: %w", dir, err)
-		}
+	for _, key := range keys {
 		parts := strings.Split(strings.TrimPrefix(key, prefix), "/")
 		if !recursive {
 			parts = parts[:1]
@@ -189,9 +183,6 @@ func (s *PostgresStorage) List(ctx context.Context, dir string, recursive bool) 
 		for i := range parts { // each directory on the way, then the key itself
 			found[prefix+strings.Join(parts[:i+1], "/")] = struct{}{}
 		}
-	}
-	if err = rows.Err(); err != nil {
-		return nil, fmt.Errorf("list %s: %w", dir, err)
 	}
 	if len(found) == 0 {
 		return nil, &fs.PathError{Op: "list", Path: dir, Err: fs.ErrNotExist}
@@ -205,7 +196,7 @@ func (s *PostgresStorage) Stat(ctx context.Context, key string) (certmagic.KeyIn
 	ctx, cancel := bounded(ctx)
 	defer cancel()
 	info := certmagic.KeyInfo{Key: key, IsTerminal: true}
-	err := s.db.QueryRowContext(ctx, "SELECT modified, size FROM certmagic_data WHERE key = $1", key).
+	err := s.db.QueryRowContext(ctx, "SELECT modified, plaintext_size FROM certmagic_data WHERE storage_key = $1", key).
 		Scan(&info.Modified, &info.Size)
 	if err == nil {
 		return info, nil
@@ -215,7 +206,7 @@ func (s *PostgresStorage) Stat(ctx context.Context, key string) (certmagic.KeyIn
 	}
 
 	var modified sql.NullTime
-	err = s.db.QueryRowContext(ctx, "SELECT max(modified) FROM certmagic_data WHERE starts_with(key, $1 || '/')", key).Scan(&modified)
+	err = s.db.QueryRowContext(ctx, "SELECT max(modified) FROM certmagic_data WHERE starts_with(storage_key, $1 || '/')", key).Scan(&modified)
 	if err != nil {
 		return certmagic.KeyInfo{}, fmt.Errorf("stat %s: %w", key, err)
 	}
@@ -288,9 +279,9 @@ func (s *PostgresStorage) TryLock(ctx context.Context, name string) (bool, error
 	defer cancel()
 	// The database clock decides the lease, so the clocks of the replicas do not matter.
 	result, err := s.db.ExecContext(ctx, `
-		INSERT INTO certmagic_locks (name, owner, expires_at)
+		INSERT INTO certmagic_locks (lock_name, holder, expires_at)
 		VALUES ($1, $2, now() + make_interval(secs => $3))
-		ON CONFLICT (name) DO UPDATE SET owner = excluded.owner, expires_at = excluded.expires_at
+		ON CONFLICT (lock_name) DO UPDATE SET holder = excluded.holder, expires_at = excluded.expires_at
 		WHERE certmagic_locks.expires_at < now()`,
 		name, s.owner, s.lease.Seconds())
 	if err != nil {
@@ -345,7 +336,7 @@ func (s *PostgresStorage) keepLease(ctx context.Context, name string) {
 func (s *PostgresStorage) RenewLockLease(ctx context.Context, name string, duration time.Duration) error {
 	result, err := s.db.ExecContext(ctx, `
 		UPDATE certmagic_locks SET expires_at = now() + make_interval(secs => $3)
-		WHERE name = $1 AND owner = $2`,
+		WHERE lock_name = $1 AND holder = $2`,
 		name, s.owner, duration.Seconds())
 	if err != nil {
 		return fmt.Errorf("renew the lease of %s: %w", name, err)
@@ -370,8 +361,8 @@ func (s *PostgresStorage) Unlock(ctx context.Context, name string) error {
 
 	// The notification wakes the Lock calls that wait for name, on all replicas.
 	_, err := s.db.ExecContext(ctx, `
-		WITH released AS (DELETE FROM certmagic_locks WHERE name = $1 AND owner = $2 RETURNING name)
-		SELECT pg_notify('`+ChannelUnlock+`', name) FROM released`, name, s.owner)
+		WITH released AS (DELETE FROM certmagic_locks WHERE lock_name = $1 AND holder = $2 RETURNING lock_name)
+		SELECT pg_notify('`+ChannelUnlock+`', lock_name) FROM released`, name, s.owner)
 	if err != nil {
 		return fmt.Errorf("unlock %s: %w", name, err)
 	}
@@ -396,22 +387,16 @@ func bounded(ctx context.Context) (context.Context, context.CancelFunc) {
 // ChangedCertificates returns the keys of the certificate files in storage that changed at or
 // after since. A key looks like certificates/<issuer>/<name>/<name>.crt.
 func ChangedCertificates(ctx context.Context, db *sql.DB, since time.Time) ([]string, error) {
-	rows, err := db.QueryContext(ctx,
-		"SELECT key FROM certmagic_data WHERE modified >= $1 AND key LIKE 'certificates/%.crt'", since)
+	keys, err := queryAll(ctx, db, scanString,
+		"SELECT storage_key FROM certmagic_data WHERE modified >= $1 AND storage_key LIKE 'certificates/%.crt'", since)
 	if err != nil {
 		return nil, fmt.Errorf("list the changed certificates: %w", err)
 	}
-	defer func() { _ = rows.Close() }()
-	var keys []string
-	for rows.Next() {
-		var key string
-		if err = rows.Scan(&key); err != nil {
-			return nil, fmt.Errorf("read a changed certificate: %w", err)
-		}
-		keys = append(keys, key)
-	}
-	if err = rows.Err(); err != nil {
-		return nil, fmt.Errorf("list the changed certificates: %w", err)
-	}
 	return keys, nil
+}
+
+func scanString(rows *sql.Rows) (string, error) {
+	var s string
+	err := rows.Scan(&s)
+	return s, err
 }

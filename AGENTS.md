@@ -138,7 +138,10 @@ go test -race ./pkg/store/
     in its own file. The first line is `-- intercert:no-transaction`. The file has one statement
     that is safe to repeat (`IF NOT EXISTS`).
   - Use `BIGINT GENERATED ALWAYS AS IDENTITY` for a new key, `timestamptz` for a time, and
-    `text` with `CHECK` for an enumeration. Do not use a SQL keyword as a column name.
+    `text` with `CHECK` for an enumeration.
+  - Do not use a PostgreSQL keyword (`pg_get_keywords()`) or a reserved word of the SQL standard
+    as a column name. `TestNoKeywordColumns` makes sure of the PostgreSQL keywords. `id` and
+    `state` are only non-reserved words of the SQL standard, so they are permitted.
   - Do not add an index on a column that a hot update changes (`last_seen`, `reported`). The
     index stops HOT updates.
 - **No Kubernetes dependency.** Do not import `k8s.io/*` or `sigs.k8s.io/*`. Kubernetes

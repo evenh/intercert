@@ -39,6 +39,24 @@ func xactLock(ctx context.Context, tx *sql.Tx, key string) error {
 	return nil
 }
 
+// queryAll runs the query and returns the result of scan for each row.
+func queryAll[T any](ctx context.Context, db Querier, scan func(*sql.Rows) (T, error), query string, args ...any) ([]T, error) {
+	rows, err := db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer func() { _ = rows.Close() }()
+	var all []T
+	for rows.Next() {
+		v, scanErr := scan(rows)
+		if scanErr != nil {
+			return nil, scanErr
+		}
+		all = append(all, v)
+	}
+	return all, rows.Err()
+}
+
 // AdminAction is an action of an administrator.
 type AdminAction struct {
 	Time      time.Time
@@ -54,7 +72,7 @@ type AdminAction struct {
 // RecordAdminAction adds a to the audit table. The database sets the time.
 func RecordAdminAction(ctx context.Context, db Execer, a AdminAction) error {
 	if _, err := db.ExecContext(ctx,
-		"INSERT INTO admin_audit (actor, action, machine_id, dns_names, detail) VALUES ($1, $2, $3, $4, $5)",
+		"INSERT INTO admin_audit (actor, admin_action, machine_id, dns_names, detail) VALUES ($1, $2, $3, $4, $5)",
 		a.Actor, a.Action, a.MachineID, nonNil(a.DNSNames), a.Detail); err != nil {
 		return fmt.Errorf("record the action %s: %w", a.Action, err)
 	}
@@ -63,23 +81,15 @@ func RecordAdminAction(ctx context.Context, db Execer, a AdminAction) error {
 
 // ListAdminActions returns the newest limit actions, the newest first.
 func ListAdminActions(ctx context.Context, db *sql.DB, limit int) ([]AdminAction, error) {
-	rows, err := db.QueryContext(ctx, `
-		SELECT at, actor, action, machine_id, dns_names, detail
-		FROM admin_audit ORDER BY at DESC, id DESC LIMIT $1`, limit)
-	if err != nil {
-		return nil, fmt.Errorf("list the audit: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
 	types := pgtype.NewMap()
-	var actions []AdminAction
-	for rows.Next() {
+	actions, err := queryAll(ctx, db, func(rows *sql.Rows) (AdminAction, error) {
 		var a AdminAction
-		if err = rows.Scan(&a.Time, &a.Actor, &a.Action, &a.MachineID, types.SQLScanner(&a.DNSNames), &a.Detail); err != nil {
-			return nil, fmt.Errorf("list the audit: %w", err)
-		}
-		actions = append(actions, a)
-	}
-	if err = rows.Err(); err != nil {
+		err := rows.Scan(&a.Time, &a.Actor, &a.Action, &a.MachineID, types.SQLScanner(&a.DNSNames), &a.Detail)
+		return a, err
+	}, `
+		SELECT occurred_at, actor, admin_action, machine_id, dns_names, detail
+		FROM admin_audit ORDER BY occurred_at DESC, id DESC LIMIT $1`, limit)
+	if err != nil {
 		return nil, fmt.Errorf("list the audit: %w", err)
 	}
 	return actions, nil

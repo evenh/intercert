@@ -49,7 +49,7 @@ func RecordACMEEvent(ctx context.Context, db *sql.DB, e ACMEEvent) (*ACMEPause, 
 	var pause *ACMEPause
 	err := InTx(ctx, db, func(tx *sql.Tx) error {
 		if _, err := tx.ExecContext(ctx,
-			"INSERT INTO acme_events (dns_name, success, renewal, error, problem) VALUES ($1, $2, $3, $4, $5)",
+			"INSERT INTO acme_events (dns_name, success, renewal, error_message, problem) VALUES ($1, $2, $3, $4, $5)",
 			name, e.Success, e.Renewal, e.Error, e.Problem); err != nil {
 			return fmt.Errorf("record the ACME event of %s: %w", name, err)
 		}
@@ -73,8 +73,8 @@ func RecordACMEEvent(ctx context.Context, db *sql.DB, e ACMEEvent) (*ACMEPause, 
 		}
 		p := ACMEPause{DNSName: name, Failures: failures, Until: until, Reason: e.Error}
 		if _, err = tx.ExecContext(ctx, `
-			INSERT INTO acme_pauses (dns_name, failures, until, reason) VALUES ($1, $2, $3, $4)
-			ON CONFLICT (dns_name) DO UPDATE SET failures = $2, until = $3, reason = $4, updated = now()`,
+			INSERT INTO acme_pauses (dns_name, failures, paused_until, reason) VALUES ($1, $2, $3, $4)
+			ON CONFLICT (dns_name) DO UPDATE SET failures = $2, paused_until = $3, reason = $4, updated = now()`,
 			p.DNSName, p.Failures, p.Until, p.Reason); err != nil {
 			return fmt.Errorf("write the pause of %s: %w", name, err)
 		}
@@ -94,7 +94,7 @@ func minTime(a, b time.Time) time.Time {
 // ACMEPauseOf returns the pause of a DNS name, or nil if the name has no pause now.
 func ACMEPauseOf(ctx context.Context, db Querier, dnsName string) (*ACMEPause, error) {
 	var p ACMEPause
-	err := db.QueryRowContext(ctx, "SELECT dns_name, failures, until, reason FROM acme_pauses WHERE dns_name = $1 AND until > now()",
+	err := db.QueryRowContext(ctx, "SELECT dns_name, failures, paused_until, reason FROM acme_pauses WHERE dns_name = $1 AND paused_until > now()",
 		strings.ToLower(dnsName)).Scan(&p.DNSName, &p.Failures, &p.Until, &p.Reason)
 	if errors.Is(err, sql.ErrNoRows) {
 		return nil, nil //nolint:nilnil // No pause is not an error.
@@ -107,20 +107,12 @@ func ACMEPauseOf(ctx context.Context, db Querier, dnsName string) (*ACMEPause, e
 
 // ListACMEPauses returns the pauses that are not over, the one that ends first at the top.
 func ListACMEPauses(ctx context.Context, db *sql.DB) ([]ACMEPause, error) {
-	rows, err := db.QueryContext(ctx, "SELECT dns_name, failures, until, reason FROM acme_pauses WHERE until > now() ORDER BY until, dns_name")
-	if err != nil {
-		return nil, fmt.Errorf("list the pauses: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	var pauses []ACMEPause
-	for rows.Next() {
+	pauses, err := queryAll(ctx, db, func(rows *sql.Rows) (ACMEPause, error) {
 		var p ACMEPause
-		if err = rows.Scan(&p.DNSName, &p.Failures, &p.Until, &p.Reason); err != nil {
-			return nil, fmt.Errorf("list the pauses: %w", err)
-		}
-		pauses = append(pauses, p)
-	}
-	if err = rows.Err(); err != nil {
+		err := rows.Scan(&p.DNSName, &p.Failures, &p.Until, &p.Reason)
+		return p, err
+	}, "SELECT dns_name, failures, paused_until, reason FROM acme_pauses WHERE paused_until > now() ORDER BY paused_until, dns_name")
+	if err != nil {
 		return nil, fmt.Errorf("list the pauses: %w", err)
 	}
 	return pauses, nil
@@ -158,22 +150,13 @@ func StartOrder(ctx context.Context, db Execer, dnsName string, renewal bool) er
 
 // ListOrders returns the orders that run now, the oldest first.
 func ListOrders(ctx context.Context, db *sql.DB) ([]ACMEOrder, error) {
-	rows, err := db.QueryContext(ctx,
-		"SELECT dns_name, renewal, started FROM acme_orders WHERE started > now() - make_interval(secs => $1) ORDER BY started, dns_name",
+	orders, err := queryAll(ctx, db, func(rows *sql.Rows) (ACMEOrder, error) {
+		var o ACMEOrder
+		err := rows.Scan(&o.DNSName, &o.Renewal, &o.Started)
+		return o, err
+	}, "SELECT dns_name, renewal, started FROM acme_orders WHERE started > now() - make_interval(secs => $1) ORDER BY started, dns_name",
 		MaxOrderAge.Seconds())
 	if err != nil {
-		return nil, fmt.Errorf("list the orders: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	var orders []ACMEOrder
-	for rows.Next() {
-		var o ACMEOrder
-		if err = rows.Scan(&o.DNSName, &o.Renewal, &o.Started); err != nil {
-			return nil, fmt.Errorf("list the orders: %w", err)
-		}
-		orders = append(orders, o)
-	}
-	if err = rows.Err(); err != nil {
 		return nil, fmt.Errorf("list the orders: %w", err)
 	}
 	return orders, nil
@@ -202,23 +185,12 @@ func RecordCertificate(ctx context.Context, db Execer, c CertificateRecord) erro
 
 // ListCertificateHistory returns the certificates in the history, the newest first.
 func ListCertificateHistory(ctx context.Context, db *sql.DB) ([]CertificateRecord, error) {
-	rows, err := db.QueryContext(ctx,
-		"SELECT dns_name, sha256, info, renewal, obtained FROM certificate_history ORDER BY obtained DESC, id DESC")
-	if err != nil {
-		return nil, fmt.Errorf("list the certificate history: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	var records []CertificateRecord
-	for rows.Next() {
+	records, err := queryAll(ctx, db, func(rows *sql.Rows) (CertificateRecord, error) {
 		var c CertificateRecord
-		var info []byte
-		if err = rows.Scan(&c.DNSName, &c.SHA256, &info, &c.Renewal, &c.Obtained); err != nil {
-			return nil, fmt.Errorf("list the certificate history: %w", err)
-		}
-		c.Info = info
-		records = append(records, c)
-	}
-	if err = rows.Err(); err != nil {
+		err := rows.Scan(&c.DNSName, &c.SHA256, (*[]byte)(&c.Info), &c.Renewal, &c.Obtained)
+		return c, err
+	}, "SELECT dns_name, sha256, info, renewal, obtained FROM certificate_history ORDER BY obtained DESC, id DESC")
+	if err != nil {
 		return nil, fmt.Errorf("list the certificate history: %w", err)
 	}
 	return records, nil
@@ -226,21 +198,12 @@ func ListCertificateHistory(ctx context.Context, db *sql.DB) ([]CertificateRecor
 
 // ListACMEEvents returns the events since the time, the newest first.
 func ListACMEEvents(ctx context.Context, db *sql.DB, since time.Time) ([]ACMEEvent, error) {
-	rows, err := db.QueryContext(ctx,
-		"SELECT at, dns_name, success, renewal, error, problem FROM acme_events WHERE at >= $1 ORDER BY at DESC", since)
-	if err != nil {
-		return nil, fmt.Errorf("list ACME events: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	var events []ACMEEvent
-	for rows.Next() {
+	events, err := queryAll(ctx, db, func(rows *sql.Rows) (ACMEEvent, error) {
 		var e ACMEEvent
-		if err = rows.Scan(&e.Time, &e.DNSName, &e.Success, &e.Renewal, &e.Error, &e.Problem); err != nil {
-			return nil, fmt.Errorf("list ACME events: %w", err)
-		}
-		events = append(events, e)
-	}
-	if err = rows.Err(); err != nil {
+		err := rows.Scan(&e.Time, &e.DNSName, &e.Success, &e.Renewal, &e.Error, &e.Problem)
+		return e, err
+	}, "SELECT occurred_at, dns_name, success, renewal, error_message, problem FROM acme_events WHERE occurred_at >= $1 ORDER BY occurred_at DESC", since)
+	if err != nil {
 		return nil, fmt.Errorf("list ACME events: %w", err)
 	}
 	return events, nil
@@ -263,7 +226,7 @@ func AllowOrder(ctx context.Context, db *sql.DB, machineID, dnsName string, limi
 		var again bool
 		if err := tx.QueryRowContext(ctx, `
 			SELECT count(*), coalesce(bool_or(dns_name = $3), false) FROM machine_orders
-			WHERE machine_id = $1 AND at > now() - make_interval(secs => $2)`,
+			WHERE machine_id = $1 AND ordered_at > now() - make_interval(secs => $2)`,
 			machineID, window.Seconds(), dnsName).Scan(&n, &again); err != nil {
 			return fmt.Errorf("count the orders of machine %s: %w", machineID, err)
 		}
@@ -294,11 +257,11 @@ func Prune(ctx context.Context, db *sql.DB, retention time.Duration) (int64, err
 	var total int64
 	var errs []error
 	for _, q := range []string{
-		"DELETE FROM admin_audit WHERE at < now() - make_interval(secs => $1)",
-		"DELETE FROM acme_events WHERE at < now() - make_interval(secs => $1)",
-		"DELETE FROM machine_orders WHERE at < now() - make_interval(secs => $1)",
+		"DELETE FROM admin_audit WHERE occurred_at < now() - make_interval(secs => $1)",
+		"DELETE FROM acme_events WHERE occurred_at < now() - make_interval(secs => $1)",
+		"DELETE FROM machine_orders WHERE ordered_at < now() - make_interval(secs => $1)",
 		"DELETE FROM renew_claims WHERE claimed < now() - make_interval(secs => $1)",
-		"DELETE FROM acme_pauses WHERE until < now() - make_interval(secs => $1)",
+		"DELETE FROM acme_pauses WHERE paused_until < now() - make_interval(secs => $1)",
 		"DELETE FROM acme_orders WHERE started < now() - make_interval(secs => $1)",
 		"DELETE FROM certificate_status WHERE reported < now() - make_interval(secs => $1)",
 		"DELETE FROM certificate_history WHERE obtained < now() - make_interval(secs => $1)",

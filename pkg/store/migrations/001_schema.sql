@@ -4,16 +4,16 @@
 -- CertMagic storage. Each value is AES-256-GCM ciphertext: nonce || sealed data. Compression
 -- cannot make ciphertext smaller, so the TOAST table stores the value without the attempt.
 CREATE TABLE certmagic_data (
-    key      text PRIMARY KEY,
-    value    bytea STORAGE EXTERNAL NOT NULL,
-    size     bigint NOT NULL, -- length of the plaintext, for Stat
-    modified timestamptz NOT NULL DEFAULT now()
+    storage_key    text PRIMARY KEY,
+    ciphertext     bytea STORAGE EXTERNAL NOT NULL,
+    plaintext_size bigint NOT NULL, -- The length of the plaintext, for Stat.
+    modified       timestamptz NOT NULL DEFAULT now()
 );
 
 -- Distributed locks with a lease. A lock is free when expires_at is in the past.
 CREATE TABLE certmagic_locks (
-    name       text PRIMARY KEY,
-    owner      text NOT NULL,
+    lock_name  text PRIMARY KEY,
+    holder     text NOT NULL, -- The replica that holds the lock.
     expires_at timestamptz NOT NULL
 );
 
@@ -44,16 +44,16 @@ CREATE TABLE machine_names (
 -- The actions of administrators through the admin API. The calls of machines go only to the
 -- audit log on stdout.
 CREATE TABLE admin_audit (
-    id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    at         timestamptz NOT NULL DEFAULT now(),
-    actor      text NOT NULL, -- The subject and the name from the token.
-    action     text NOT NULL,
-    machine_id text NOT NULL,
-    dns_names  text[] NOT NULL DEFAULT '{}',
-    detail     text NOT NULL DEFAULT '' -- What an action changed, for an action with no machine and no DNS name.
+    id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    occurred_at  timestamptz NOT NULL DEFAULT now(),
+    actor        text NOT NULL, -- The subject and the name from the token.
+    admin_action text NOT NULL,
+    machine_id   text NOT NULL,
+    dns_names    text[] NOT NULL DEFAULT '{}',
+    detail       text NOT NULL DEFAULT '' -- What an action changed, for an action with no machine and no DNS name.
 );
 -- The newest actions come first, with the ID as the tie breaker. The query needs no sort.
-CREATE INDEX admin_audit_at ON admin_audit (at DESC, id DESC);
+CREATE INDEX admin_audit_occurred_at ON admin_audit (occurred_at DESC, id DESC);
 
 -- The state of each certificate on a machine, as the machine reports it. Each report replaces
 -- the row of the name, so the table has the same free space as machines.
@@ -71,24 +71,25 @@ CREATE TABLE certificate_status (
 -- Enrollment keys. The database holds only the hash. The administrator sees the key once, when
 -- the server makes it.
 CREATE TABLE enrollment_keys (
-    name       text PRIMARY KEY,
+    key_name   text PRIMARY KEY,
     sha256     text NOT NULL UNIQUE, -- Hex SHA-256 of the key.
     expires    timestamptz, -- NULL means that the key does not expire.
     created    timestamptz NOT NULL DEFAULT now(),
     created_by text NOT NULL
 );
 
--- The policy rules. The first rule that matches decides. The order is the rank. Two rules cannot
--- have the same rank. The constraint is deferred, so a swap of two ranks in one statement works.
+-- The policy rules. The first rule that matches decides. sort_order gives the order. Two rules
+-- cannot have the same sort_order. The constraint is deferred, so a swap of two values in one
+-- statement works.
 CREATE TABLE policy_rules (
-    id        bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    rank      integer NOT NULL UNIQUE DEFERRABLE INITIALLY DEFERRED,
-    action    text NOT NULL CHECK (action IN ('allow', 'manual', 'deny')),
-    names     text[] NOT NULL DEFAULT '{}',
-    hostnames text[] NOT NULL DEFAULT '{}',
-    cidrs     text[] NOT NULL DEFAULT '{}',
-    keys      text[] NOT NULL DEFAULT '{}', -- Names of enrollment keys.
-    note      text NOT NULL DEFAULT ''
+    id            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    sort_order    integer NOT NULL UNIQUE DEFERRABLE INITIALLY DEFERRED,
+    decision      text NOT NULL CHECK (decision IN ('allow', 'manual', 'deny')),
+    name_patterns text[] NOT NULL DEFAULT '{}',
+    hostnames     text[] NOT NULL DEFAULT '{}',
+    cidrs         text[] NOT NULL DEFAULT '{}',
+    key_names     text[] NOT NULL DEFAULT '{}', -- Names of enrollment keys.
+    note          text NOT NULL DEFAULT ''
 );
 
 -- The actions when no rule matches. The table has one row.
@@ -102,17 +103,17 @@ INSERT INTO policy_defaults DEFAULT VALUES;
 -- The result of each ACME order of the server. The Insights page counts them against the rate
 -- limits of the CA. The server removes old rows (see Prune).
 CREATE TABLE acme_events (
-    id       bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    at       timestamptz NOT NULL DEFAULT now(),
-    dns_name text NOT NULL CHECK (dns_name = lower(dns_name)),
-    success  boolean NOT NULL,
-    renewal  boolean NOT NULL,
-    error    text NOT NULL DEFAULT '',
+    id            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    occurred_at   timestamptz NOT NULL DEFAULT now(),
+    dns_name      text NOT NULL CHECK (dns_name = lower(dns_name)),
+    success       boolean NOT NULL,
+    renewal       boolean NOT NULL,
+    error_message text NOT NULL DEFAULT '',
     -- The ACME problem type, if the CA answered with an error. A failure without it never reached
     -- the CA, so it does not count against the rate limits.
-    problem  text NOT NULL DEFAULT ''
+    problem       text NOT NULL DEFAULT ''
 );
-CREATE INDEX acme_events_at ON acme_events (at);
+CREATE INDEX acme_events_occurred_at ON acme_events (occurred_at);
 
 -- The new ACME orders that each machine started, one row for each name. The server limits them
 -- for each machine.
@@ -120,20 +121,20 @@ CREATE TABLE machine_orders (
     id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     machine_id text NOT NULL,
     dns_name   text NOT NULL CHECK (dns_name = lower(dns_name)),
-    at         timestamptz NOT NULL DEFAULT now()
+    ordered_at timestamptz NOT NULL DEFAULT now()
 );
-CREATE INDEX machine_orders_machine ON machine_orders (machine_id, at);
-CREATE INDEX machine_orders_at ON machine_orders (at);
+CREATE INDEX machine_orders_machine ON machine_orders (machine_id, ordered_at);
+CREATE INDEX machine_orders_ordered_at ON machine_orders (ordered_at);
 
 -- A DNS name that the server does not order a certificate for, until the time. A failed order
 -- starts the pause. The time grows with each failure and with the Retry-After hint of the CA.
 -- A success or an administrator removes the pause.
 CREATE TABLE acme_pauses (
-    dns_name text PRIMARY KEY CHECK (dns_name = lower(dns_name)),
-    failures integer NOT NULL,
-    until    timestamptz NOT NULL,
-    reason   text NOT NULL DEFAULT '',
-    updated  timestamptz NOT NULL DEFAULT now()
+    dns_name     text PRIMARY KEY CHECK (dns_name = lower(dns_name)),
+    failures     integer NOT NULL,
+    paused_until timestamptz NOT NULL,
+    reason       text NOT NULL DEFAULT '',
+    updated      timestamptz NOT NULL DEFAULT now()
 );
 
 -- The last forced renewal of each DNS name. All replicas share it, so that the limit of one
@@ -148,9 +149,9 @@ CREATE TABLE renew_claims (
 -- Settings that an administrator changes at run time. All replicas read them. A missing row means
 -- the default of the server.
 CREATE TABLE settings (
-    key     text PRIMARY KEY,
-    value   text NOT NULL,
-    updated timestamptz NOT NULL DEFAULT now()
+    setting_key   text PRIMARY KEY,
+    setting_value text NOT NULL,
+    updated       timestamptz NOT NULL DEFAULT now()
 );
 
 -- The ACME orders that run now. A replica writes a row when CertMagic starts an order, and the

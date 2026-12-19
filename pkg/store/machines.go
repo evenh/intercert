@@ -172,20 +172,9 @@ func EnrollPendingMachine(ctx context.Context, db *sql.DB, m Machine, limit int)
 
 // ListMachines returns all machines, the most recently seen first.
 func ListMachines(ctx context.Context, db *sql.DB) ([]Machine, error) {
-	rows, err := db.QueryContext(ctx, "SELECT "+machineColumns+" FROM machines ORDER BY last_seen DESC NULLS LAST, id")
+	machines, err := queryAll(ctx, db, func(rows *sql.Rows) (Machine, error) { return scanMachine(rows) },
+		"SELECT "+machineColumns+" FROM machines ORDER BY last_seen DESC NULLS LAST, id")
 	if err != nil {
-		return nil, fmt.Errorf("list machines: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	var machines []Machine
-	for rows.Next() {
-		m, scanErr := scanMachine(rows)
-		if scanErr != nil {
-			return nil, fmt.Errorf("list machines: %w", scanErr)
-		}
-		machines = append(machines, m)
-	}
-	if err = rows.Err(); err != nil {
 		return nil, fmt.Errorf("list machines: %w", err)
 	}
 	return machines, nil

@@ -45,7 +45,7 @@ func TestMigrationWithoutTransaction(t *testing.T) {
 	var indexes, versions int
 	if err = db.QueryRowContext(ctx, `
 		SELECT (SELECT count(*) FROM pg_indexes WHERE schemaname = current_schema() AND indexname = 'settings_updated'),
-			(SELECT count(*) FROM schema_version WHERE version = 999)`).Scan(&indexes, &versions); err != nil || indexes != 1 || versions != 1 {
+			(SELECT count(*) FROM schema_version WHERE migration_version = 999)`).Scan(&indexes, &versions); err != nil || indexes != 1 || versions != 1 {
 		t.Fatalf("index %d, version %d, %v, want 1 and 1", indexes, versions, err)
 	}
 }
@@ -56,6 +56,21 @@ func TestDNSNamesAreLowercase(t *testing.T) {
 	db := testDB(t)
 	if _, err := db.ExecContext(t.Context(), "INSERT INTO renew_claims (dns_name, claimed) VALUES ('Example.com', now())"); err == nil {
 		t.Fatal("the database accepted a DNS name with a capital letter")
+	}
+}
+
+// TestNoKeywordColumns makes sure that no column of the schema is a PostgreSQL keyword.
+func TestNoKeywordColumns(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	columns, err := queryAll(t.Context(), db, scanString, `
+		SELECT table_name || '.' || column_name FROM information_schema.columns
+		WHERE table_schema = current_schema() AND column_name IN (SELECT word FROM pg_get_keywords())`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(columns) > 0 {
+		t.Errorf("columns with a keyword as name: %v", columns)
 	}
 }
 

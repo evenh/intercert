@@ -35,29 +35,22 @@ type PolicyRule struct {
 	Comment string
 }
 
-// Querier runs a query that returns one row. [*sql.DB] and [*sql.Tx] implement it.
+// Querier runs a query. [*sql.DB] and [*sql.Tx] implement it.
 type Querier interface {
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
 	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
 }
 
 // ListEnrollmentKeys returns all enrollment keys, the oldest first.
-func ListEnrollmentKeys(ctx context.Context, db *sql.DB) ([]EnrollmentKey, error) {
-	rows, err := db.QueryContext(ctx, "SELECT name, sha256, expires, created, created_by FROM enrollment_keys ORDER BY created, name")
-	if err != nil {
-		return nil, fmt.Errorf("list the enrollment keys: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
-	var keys []EnrollmentKey
-	for rows.Next() {
+func ListEnrollmentKeys(ctx context.Context, db Querier) ([]EnrollmentKey, error) {
+	keys, err := queryAll(ctx, db, func(rows *sql.Rows) (EnrollmentKey, error) {
 		var k EnrollmentKey
 		var expires sql.NullTime
-		if err = rows.Scan(&k.Name, &k.SHA256, &expires, &k.Created, &k.CreatedBy); err != nil {
-			return nil, fmt.Errorf("list the enrollment keys: %w", err)
-		}
+		err := rows.Scan(&k.Name, &k.SHA256, &expires, &k.Created, &k.CreatedBy)
 		k.Expires = expires.Time
-		keys = append(keys, k)
-	}
-	if err = rows.Err(); err != nil {
+		return k, err
+	}, "SELECT key_name, sha256, expires, created, created_by FROM enrollment_keys ORDER BY created, key_name")
+	if err != nil {
 		return nil, fmt.Errorf("list the enrollment keys: %w", err)
 	}
 	return keys, nil
@@ -67,7 +60,7 @@ func ListEnrollmentKeys(ctx context.Context, db *sql.DB) ([]EnrollmentKey, error
 // ErrKeyExists.
 func AddEnrollmentKey(ctx context.Context, db Execer, k EnrollmentKey) error {
 	res, err := db.ExecContext(ctx, `
-		INSERT INTO enrollment_keys (name, sha256, expires, created_by)
+		INSERT INTO enrollment_keys (key_name, sha256, expires, created_by)
 		VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
 		k.Name, k.SHA256, nullTime(k.Expires), k.CreatedBy)
 	if err != nil {
@@ -82,7 +75,7 @@ func AddEnrollmentKey(ctx context.Context, db Execer, k EnrollmentKey) error {
 // DeleteEnrollmentKey deletes the key with the name. Machines that enrolled with it keep their
 // identity. If there is no such key, the error wraps ErrKeyNotFound.
 func DeleteEnrollmentKey(ctx context.Context, db Execer, name string) error {
-	res, err := db.ExecContext(ctx, "DELETE FROM enrollment_keys WHERE name = $1", name)
+	res, err := db.ExecContext(ctx, "DELETE FROM enrollment_keys WHERE key_name = $1", name)
 	if err != nil {
 		return fmt.Errorf("delete the enrollment key %s: %w", name, err)
 	}
@@ -95,40 +88,34 @@ func DeleteEnrollmentKey(ctx context.Context, db Execer, name string) error {
 // KeyInUse reports whether a policy rule has the enrollment key in its keys.
 func KeyInUse(ctx context.Context, db Querier, name string) (bool, error) {
 	var used bool
-	if err := db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM policy_rules WHERE $1 = ANY (keys))", name).Scan(&used); err != nil {
+	if err := db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM policy_rules WHERE $1 = ANY (key_names))", name).Scan(&used); err != nil {
 		return false, fmt.Errorf("look for rules with the enrollment key %s: %w", name, err)
 	}
 	return used, nil
 }
 
 // ListPolicyRules returns the rules in the order of evaluation.
-func ListPolicyRules(ctx context.Context, db *sql.DB) ([]PolicyRule, error) {
-	rows, err := db.QueryContext(ctx, `
-		SELECT id, action, names, hostnames, cidrs, keys, note
-		FROM policy_rules ORDER BY rank, id`)
-	if err != nil {
-		return nil, fmt.Errorf("list the policy rules: %w", err)
-	}
-	defer func() { _ = rows.Close() }()
+func ListPolicyRules(ctx context.Context, db Querier) ([]PolicyRule, error) {
 	types := pgtype.NewMap()
-	var rules []PolicyRule
-	for rows.Next() {
+	rules, err := queryAll(ctx, db, func(rows *sql.Rows) (PolicyRule, error) {
 		var r PolicyRule
 		var cidrs []string
-		if err = rows.Scan(&r.ID, &r.Rule.Action, types.SQLScanner(&r.Rule.Names), types.SQLScanner(&r.Rule.Hostnames),
+		if err := rows.Scan(&r.ID, &r.Rule.Action, types.SQLScanner(&r.Rule.Names), types.SQLScanner(&r.Rule.Hostnames),
 			types.SQLScanner(&cidrs), types.SQLScanner(&r.Rule.Keys), &r.Comment); err != nil {
-			return nil, fmt.Errorf("list the policy rules: %w", err)
+			return r, err
 		}
 		for _, c := range cidrs {
-			prefix, parseErr := netip.ParsePrefix(c)
-			if parseErr != nil {
-				return nil, fmt.Errorf("list the policy rules: the rule %d has the address range %q: %w", r.ID, c, parseErr)
+			prefix, err := netip.ParsePrefix(c)
+			if err != nil {
+				return r, fmt.Errorf("the rule %d has the address range %q: %w", r.ID, c, err)
 			}
 			r.Rule.CIDRs = append(r.Rule.CIDRs, prefix)
 		}
-		rules = append(rules, r)
-	}
-	if err = rows.Err(); err != nil {
+		return r, nil
+	}, `
+		SELECT id, decision, name_patterns, hostnames, cidrs, key_names, note
+		FROM policy_rules ORDER BY sort_order, id`)
+	if err != nil {
 		return nil, fmt.Errorf("list the policy rules: %w", err)
 	}
 	return rules, nil
@@ -157,8 +144,8 @@ func AddPolicyRule(ctx context.Context, tx *sql.Tx, r PolicyRule) (int64, error)
 	}
 	var id int64
 	err := tx.QueryRowContext(ctx, `
-		INSERT INTO policy_rules (rank, action, names, hostnames, cidrs, keys, note)
-		VALUES ((SELECT coalesce(max(rank), 0) + 1 FROM policy_rules), $1, $2, $3, $4, $5, $6)
+		INSERT INTO policy_rules (sort_order, decision, name_patterns, hostnames, cidrs, key_names, note)
+		VALUES ((SELECT coalesce(max(sort_order), 0) + 1 FROM policy_rules), $1, $2, $3, $4, $5, $6)
 		RETURNING id`,
 		string(r.Rule.Action), nonNil(r.Rule.Names), nonNil(r.Rule.Hostnames), cidrStrings(r.Rule.CIDRs),
 		nonNil(r.Rule.Keys), r.Comment).Scan(&id)
@@ -172,7 +159,7 @@ func AddPolicyRule(ctx context.Context, tx *sql.Tx, r PolicyRule) (int64, error)
 // rule, the error wraps ErrRuleNotFound.
 func UpdatePolicyRule(ctx context.Context, db Execer, r PolicyRule) error {
 	res, err := db.ExecContext(ctx, `
-		UPDATE policy_rules SET action = $2, names = $3, hostnames = $4, cidrs = $5, keys = $6, note = $7
+		UPDATE policy_rules SET decision = $2, name_patterns = $3, hostnames = $4, cidrs = $5, key_names = $6, note = $7
 		WHERE id = $1`,
 		r.ID, string(r.Rule.Action), nonNil(r.Rule.Names), nonNil(r.Rule.Hostnames), cidrStrings(r.Rule.CIDRs),
 		nonNil(r.Rule.Keys), r.Comment)
@@ -209,7 +196,7 @@ func MovePolicyRule(ctx context.Context, tx *sql.Tx, id int64, up bool) (bool, e
 		cmpOp, order = "<", "DESC"
 	}
 	var position int
-	err := tx.QueryRowContext(ctx, "SELECT rank FROM policy_rules WHERE id = $1 FOR UPDATE", id).Scan(&position)
+	err := tx.QueryRowContext(ctx, "SELECT sort_order FROM policy_rules WHERE id = $1 FOR UPDATE", id).Scan(&position)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, fmt.Errorf("move the policy rule %d: %w", id, ErrRuleNotFound)
 	}
@@ -218,15 +205,15 @@ func MovePolicyRule(ctx context.Context, tx *sql.Tx, id int64, up bool) (bool, e
 	}
 	var otherID int64
 	var otherPosition int
-	err = tx.QueryRowContext(ctx, "SELECT id, rank FROM policy_rules WHERE rank "+cmpOp+
-		" $1 ORDER BY rank "+order+" LIMIT 1 FOR UPDATE", position).Scan(&otherID, &otherPosition)
+	err = tx.QueryRowContext(ctx, "SELECT id, sort_order FROM policy_rules WHERE sort_order "+cmpOp+
+		" $1 ORDER BY sort_order "+order+" LIMIT 1 FOR UPDATE", position).Scan(&otherID, &otherPosition)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
 	}
 	if err != nil {
 		return false, fmt.Errorf("move the policy rule %d: %w", id, err)
 	}
-	if _, err = tx.ExecContext(ctx, "UPDATE policy_rules SET rank = CASE id WHEN $1 THEN $2::integer ELSE $3::integer END WHERE id IN ($1, $4)",
+	if _, err = tx.ExecContext(ctx, "UPDATE policy_rules SET sort_order = CASE id WHEN $1 THEN $2::integer ELSE $3::integer END WHERE id IN ($1, $4)",
 		id, otherPosition, position, otherID); err != nil {
 		return false, fmt.Errorf("move the policy rule %d: %w", id, err)
 	}
@@ -251,18 +238,24 @@ func SetPolicyDefaults(ctx context.Context, db Execer, withKey, withoutKey confi
 	return nil
 }
 
-// LoadPolicy returns the policy that the database has now.
+// LoadPolicy returns the policy that the database has now. It reads the keys, the rules and the
+// defaults in one snapshot, so that each rule agrees with the key list.
 func LoadPolicy(ctx context.Context, db *sql.DB) (config.Policy, error) {
-	keys, err := ListEnrollmentKeys(ctx, db)
+	tx, err := db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return config.Policy{}, fmt.Errorf("begin a transaction: %w", err)
+	}
+	defer func() { _ = tx.Rollback() }() // The transaction only reads.
+	keys, err := ListEnrollmentKeys(ctx, tx)
 	if err != nil {
 		return config.Policy{}, err
 	}
-	rules, err := ListPolicyRules(ctx, db)
+	rules, err := ListPolicyRules(ctx, tx)
 	if err != nil {
 		return config.Policy{}, err
 	}
 	var p config.Policy
-	if p.DefaultWithKey, p.DefaultWithoutKey, err = PolicyDefaults(ctx, db); err != nil {
+	if p.DefaultWithKey, p.DefaultWithoutKey, err = PolicyDefaults(ctx, tx); err != nil {
 		return config.Policy{}, err
 	}
 	for _, k := range keys {

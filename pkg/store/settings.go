@@ -28,7 +28,7 @@ type Settings struct {
 func LoadSettings(ctx context.Context, db Querier) (Settings, error) {
 	s := Settings{ReconcileInterval: DefaultReconcileInterval}
 	var value string
-	err := db.QueryRowContext(ctx, "SELECT value FROM settings WHERE key = $1", reconcileKey).Scan(&value)
+	err := db.QueryRowContext(ctx, "SELECT setting_value FROM settings WHERE setting_key = $1", reconcileKey).Scan(&value)
 	if errors.Is(err, sql.ErrNoRows) {
 		return s, nil
 	}
@@ -46,8 +46,8 @@ func LoadSettings(ctx context.Context, db Querier) (Settings, error) {
 // SaveSettings writes the settings. The caller must validate the values.
 func SaveSettings(ctx context.Context, db Execer, s Settings) error {
 	_, err := db.ExecContext(ctx, `
-		INSERT INTO settings (key, value) VALUES ($1, $2)
-		ON CONFLICT (key) DO UPDATE SET value = excluded.value, updated = now()`,
+		INSERT INTO settings (setting_key, setting_value) VALUES ($1, $2)
+		ON CONFLICT (setting_key) DO UPDATE SET setting_value = excluded.setting_value, updated = now()`,
 		reconcileKey, strconv.FormatInt(int64(s.ReconcileInterval/time.Second), 10))
 	if err != nil {
 		return fmt.Errorf("write the settings: %w", err)

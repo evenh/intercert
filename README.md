@@ -690,7 +690,7 @@ serial, the SHA-256 fingerprint and the validity of both certificates.
 
 ```sql
 UPDATE machines SET state = 'revoked' WHERE id = '<machine ID>';
-INSERT INTO admin_audit (actor, action, machine_id) VALUES ('<your name> (SQL)', 'revoke_machine', '<machine ID>');
+INSERT INTO admin_audit (actor, admin_action, machine_id) VALUES ('<your name> (SQL)', 'revoke_machine', '<machine ID>');
 ```
 
 ## Deployment

@@ -133,11 +133,11 @@ func migrate(ctx context.Context, db *sql.DB) error {
 		_, _ = conn.ExecContext(bg, "SELECT pg_advisory_unlock($1)", migrationLockID)
 		_, _ = conn.ExecContext(bg, "RESET lock_timeout; RESET statement_timeout")
 	}()
-	if _, err = conn.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS schema_version (version integer PRIMARY KEY)"); err != nil {
+	if _, err = conn.ExecContext(ctx, "CREATE TABLE IF NOT EXISTS schema_version (migration_version integer PRIMARY KEY)"); err != nil {
 		return fmt.Errorf("create the schema_version table: %w", err)
 	}
 	var current int
-	if err = conn.QueryRowContext(ctx, "SELECT coalesce(max(version), 0) FROM schema_version").Scan(&current); err != nil {
+	if err = conn.QueryRowContext(ctx, "SELECT coalesce(max(migration_version), 0) FROM schema_version").Scan(&current); err != nil {
 		return fmt.Errorf("read the schema version: %w", err)
 	}
 
@@ -214,7 +214,7 @@ func runMigration(ctx context.Context, conn *sql.Conn, version int, script strin
 		if _, err := conn.ExecContext(ctx, script); err != nil {
 			return err
 		}
-		_, err := conn.ExecContext(ctx, "INSERT INTO schema_version (version) VALUES ($1)", version)
+		_, err := conn.ExecContext(ctx, "INSERT INTO schema_version (migration_version) VALUES ($1)", version)
 		return err
 	}
 	tx, err := conn.BeginTx(ctx, nil)
@@ -228,7 +228,7 @@ func runMigration(ctx context.Context, conn *sql.Conn, version int, script strin
 	if _, err = tx.ExecContext(ctx, script); err != nil {
 		return err
 	}
-	if _, err = tx.ExecContext(ctx, "INSERT INTO schema_version (version) VALUES ($1)", version); err != nil {
+	if _, err = tx.ExecContext(ctx, "INSERT INTO schema_version (migration_version) VALUES ($1)", version); err != nil {
 		return err
 	}
 	return tx.Commit()
