@@ -29,7 +29,7 @@ func orderEvent(data map[string]any) (string, bool) {
 	return name, renewal
 }
 
-// writeContext returns a context for a short database write that must finish also if the
+// writeContext returns a context for a short database call that must finish also if the
 // request ends, for example the order that caused it.
 func writeContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(ctx), dbWriteTimeout)

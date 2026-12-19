@@ -87,14 +87,17 @@ func (s *renewalSubscriptions) publish(ctx context.Context, event string, data m
 		s.deliver(identifier)
 		return nil
 	}
-	// The renewal is complete, so the notification must not stop with the ctx of CertMagic.
-	ctx = context.WithoutCancel(ctx)
+	// The renewal is complete, so the notification must not stop with the ctx of CertMagic. Each
+	// try has a deadline, because CertMagic waits for this function.
 	var err error
 	for attempt := range notifyAttempts {
 		if attempt > 0 {
 			time.Sleep(notifyRetryDelay)
 		}
-		if err = s.notify(ctx, identifier); err == nil {
+		notifyCtx, cancel := writeContext(ctx)
+		err = s.notify(notifyCtx, identifier)
+		cancel()
+		if err == nil {
 			return nil
 		}
 	}
