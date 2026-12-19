@@ -1,0 +1,340 @@
+# Security
+
+This page is for the security reviewer and the owner of the risk. It tells what intercert holds,
+how it protects these items, and the limits of the protection. Each statement refers to the code
+as it is now. The README and the other files in `docs/` give the details of the operation.
+
+## 1. Summary
+
+intercert gets TLS certificates from an ACME CA (Let's Encrypt, or a commercial CA) for machines
+that the CA cannot reach. The server proves control of each DNS name with a DNS-01 challenge
+through the API of the DNS provider. The server then sends the certificate **and its private key**
+to each machine that the policy allows, over gRPC with TLS 1.3 and client certificates. Thus the
+server holds the private key of each certificate that it manages, the ACME account key, the
+identity CA and the credentials of the DNS provider. The server encrypts these values in Postgres
+with AES-256-GCM, with a key that it reads from a file. A new database approves nothing: each
+machine and each DNS name needs an enrollment key with a rule, or the decision of an
+administrator. The main residual risk is a compromise of a server replica, or of the database
+together with the encryption key. Such a compromise gives all private keys and the DNS
+credentials.
+
+## 2. Architecture and trust boundaries
+
+| Component | Trust |
+|---|---|
+| Server replicas (`intercert serve`) | Trusted. They hold all secrets in memory. Many replicas share one database. |
+| Postgres | Trusted for availability and integrity. It holds the secrets as ciphertext only. |
+| ACME CA | External. It sees the CSRs and the DNS names. |
+| DNS provider API | External. The server writes the TXT records of the DNS-01 challenge. |
+| OIDC provider (for example Entra ID) | Trusted for the identity and the roles of the administrators. |
+| Machines (`intercert client`) | Trusted only for the names that the policy allows for each machine. |
+| Administrators | Authenticated with OIDC. Two roles: `viewer` and `admin`. |
+
+Each network connection:
+
+| From | To | Port and protocol | Authentication | Data |
+|---|---|---|---|---|
+| Machine | Server | 6300/TCP, gRPC, TLS 1.3 | Server: its certificate. Machine: a client certificate from the identity CA. Enrollment: an enrollment key, or none. | Machine to server: CSR of the identity, hostname, DNS names, status reports. Server to machine: certificates, private keys, identity certificate, events. |
+| Load balancer | Server | 6300/TCP, PROXY v2 header before TLS | Source address in `server.trusted-proxies` | The address of the machine. |
+| Admin CLI | Server | 6300/TCP, gRPC, TLS 1.3 | OIDC access token with the configured scope | Admin requests. A new enrollment key, one time. |
+| Browser | Reverse proxy, then server | 443, then 6301/TCP HTTP | OIDC code flow with PKCE, then a signed session cookie | The pages of the UI. A new enrollment key, one time. |
+| Admin CLI | OIDC provider | 443 | Device login | Access and refresh tokens. |
+| Server | OIDC provider | 443 | Client secret from a file, or PKCE only | Discovery, signing keys, code exchange. |
+| Server | Postgres | 5432 | Password (`PGPASSWORD`, `PGPASSFILE` or the URL). TLS as `sslmode` in the URL sets it. | All state. |
+| Server | ACME CA | 443 | ACME account key. External Account Binding for a commercial CA. | Orders, CSRs, certificates. |
+| Server | DNS provider API | 443 | API token, or the role of the platform | TXT records of the DNS-01 challenge. |
+| Server | Authoritative nameservers | 53, or 443 to a DNS over HTTPS resolver | None | Queries for the TXT records. |
+| Server | Host of a server check | The port that the administrator gives (default 443) | None, TLS handshake only | The certificate that the host shows. |
+| Machine | Its own `check` address | From the local configuration | None, TLS handshake only | The certificate that the address shows. |
+| Prometheus | Server 6301 `/metrics`, client `client.metrics-addr` | HTTP | None | Metrics. The labels contain DNS names. |
+
+[docs/deployment.md](deployment.md) gives the ports and the outbound access that the server needs.
+
+## 3. Data that intercert holds
+
+| Data | Where | Protection at rest | Who can read it |
+|---|---|---|---|
+| Private keys of the certificates (ECDSA P-384) | Postgres, `certmagic_data` | AES-256-GCM. The storage key of the row is the associated data, so a value moved to another row does not decrypt. | The replicas. A person with the database and the encryption key. |
+| Private keys on the machines | Output files, or `LocalMachine` store on Windows | File mode `0600` by default. The client refuses a mode that gives access to other users. On Windows, the file gets the access list of its directory. The store import does not set the exportable flag. | The user of the client and the users or groups that the configuration gives. |
+| ACME account key | Postgres, `certmagic_data` | AES-256-GCM | The replicas. |
+| Identity CA key | Postgres, `certmagic_data`, or a file (`server.identity-ca-key-file`) | AES-256-GCM, or the file protection of the platform | The replicas. |
+| Session key of the web UI (HMAC) | Postgres, `certmagic_data` | AES-256-GCM | The replicas. |
+| Encryption key | A file (`server.encryption-key-file`) | The protection of the platform, for example a Secret mounted with mode `0400` | The replicas. |
+| Identity key of a machine | `<storage>/identity/key.pem` | Directory `0700`, file `0600`. On Windows a protected access list: SYSTEM, Administrators, owner. | The user of the client. The key never leaves the machine. |
+| Enrollment keys | Postgres, `enrollment_keys`, and a file on the machine | The database has the SHA-256 hash only. The key has 256 random bits. | The administrator sees the key one time. |
+| DNS provider credentials | The environment of the server, a file (`GOOGLE_APPLICATION_CREDENTIALS`), or the role of the platform | The platform | The replicas. |
+| OIDC client secret, database password | A file (`server.oidc.client-secret-file`), `PGPASSWORD` or `PGPASSFILE` | The platform | The replicas. |
+| EAB MAC key (commercial CA) | A file (`server.eab-mac-key-file`). Never a flag value. | The platform | The replicas. |
+| OIDC tokens of an administrator | `~/.intercert/admin-token.json` on the laptop | File mode `0600`. It has a refresh token if the scopes contain `offline_access`. | The user. To log out, remove the file. |
+| Admin audit | Postgres, `admin_audit` | None apart from the database | Viewers, admins, database administrators. |
+| Audit of machine calls | Log lines on stdout with `log_type=audit` | The log platform | The log platform. |
+| Certificate history | Postgres, `certificate_history` | None. It has data only (serial, validity, fingerprint), no certificate and no key. | Viewers, admins. |
+| Machines, names, addresses, policy | Postgres | None | Viewers, admins. |
+
+## 4. Why the server holds the private keys
+
+The server gets the key pair and sends the private key to the machine. This is a design decision.
+The machines do not send a CSR for their certificates. These are the reasons:
+
+- **One name on many machines.** A web farm, an IIS cluster or a JVM cluster uses one name on many
+  machines. Each machine gets the same certificate and key. One order serves all machines, so the
+  rate limits of the CA apply one time for each name.
+- **DNS credentials stay on the server.** Only the server has access to the DNS provider. A
+  machine needs no DNS credentials, no ACME client and no access to the internet.
+- **One place for the limits of the CA.** The server counts the orders of all replicas in
+  Postgres and stops an order that breaks a limit. A failed order pauses the name on all
+  replicas.
+- **Formats.** IIS, the Windows store and Java need the key and the chain together (PKCS #12 or
+  the store). The client writes all formats from one bundle.
+- **One inventory.** The server knows each certificate and each machine that has it. The
+  machines report the certificate that they serve.
+
+These controls limit the risk:
+
+- The server encrypts each stored value with AES-256-GCM. The key is in a file, not in the
+  database.
+- The private key goes to a machine only over TLS 1.3 with a client certificate. The key exchange
+  is P-384, with the hybrid `SecP384r1MLKEM1024` first.
+- Each path that gives a certificate or an event to a machine calls `policy.authorize`. A machine
+  gets only the names that the policy allows for it now.
+- No machine can get the name of the server, or a wildcard that covers it, if the server gets its
+  own certificate from the CA.
+- Each renewal makes a new key. A forced renewal (`intercert admin renew`) replaces the key of a
+  name at once.
+- The audit events contain no keys, CSRs or certificates.
+
+## 5. Identity and access
+
+### Machines
+
+- The gRPC listener accepts only TLS 1.3. A client certificate is optional in the handshake, so
+  that enrollment works without one. The authenticator requires a verified client certificate for
+  each other method (`pkg/server/auth.go`).
+- The public methods are the gRPC health service, `Enroll` and `GetEnrollment`. Nothing else
+  works without a client certificate.
+- The machine ID is the SHA-256 of the public key (SPKI) of the client certificate. The server
+  finds the machine in the database at each call. Only an `approved` machine can call. A replica
+  keeps the state of a machine for up to 30 seconds.
+- The identity certificate is valid for 30 days by default (`server.identity-lifetime`). The
+  client renews it at 2/3 of its lifetime. A machine that is not approved cannot renew it.
+- The server makes the identity CA (ECDSA P-384, 10 years) at the first start, or loads it from
+  files.
+
+### Enrollment
+
+- An administrator makes an enrollment key in the UI or with `intercert admin key-create`. The
+  server shows the key one time and keeps only the hash. The page that shows the key sends
+  `Cache-Control: no-store`.
+- A key can have an expiry date. A key can enroll many machines until it expires or an
+  administrator deletes it.
+- A key alone approves nothing. A rule that matches the key must allow the machine.
+- A refused key always gives the same error to the caller. The server log tells the reason.
+- At most 1000 machines can be pending. The hostname is fixed at the first enrollment.
+
+### Policy
+
+1. The domain allowlist (`server.domains`) applies first. The server denies each other name.
+2. The rules in the database apply in order. The first rule that matches decides. A rule can
+   match names, hostnames, source networks and enrollment keys.
+3. If no rule matches, the defaults decide. Both defaults are `manual` in a new database.
+
+A `manual` decision gives `FailedPrecondition` until an administrator decides. A `deny` gives
+`PermissionDenied`. The client does not retry these codes. Hostnames and source addresses are
+weak signals, because a machine sends its own hostname. The README ("Policy") gives the rules for
+wildcards.
+
+The server also limits each machine: 100 pending names, 10 new names in one hour for all
+replicas, 4 renewal streams.
+
+### Administrators
+
+- Each admin method needs an OIDC access token. The server makes sure that the signature, the
+  issuer, the audience, the expiry and the scope are valid (`server.oidc.scope`, default `admin`). An ID token has
+  no scope, so the server refuses it.
+- The role comes from a claim (`server.oidc.role-claim`). `admin-roles` give the `admin` role,
+  `viewer-roles` give the `viewer` role. Each admin method calls `require` with its role first.
+- A client certificate never authorizes an admin method. A token never authorizes a machine
+  method.
+- If `server.oidc.issuer` is not set, the admin API and the UI are off.
+
+### Web UI
+
+- The login uses the authorization code flow with PKCE, a state and a nonce. The role comes from
+  the ID token.
+- The session is a cookie with an HMAC-SHA256 signature, for 8 hours. The cookie is `HttpOnly`,
+  `SameSite=Lax`, and `Secure` if the public URL is `https`.
+- The UI protects each page with a session against cross-origin requests
+  (`http.CrossOriginProtection`).
+- Each page sends a Content-Security-Policy that allows scripts, styles and forms only from the
+  server, and `frame-ancestors 'none'`. The UI loads nothing from another origin. The CSS is an
+  embedded copy of Bootstrap with a fixed hash.
+- The UI calls the methods of `AdminService` in the process, so the UI and the CLI have one
+  authorization path.
+
+## 6. Audit
+
+There are two audit records:
+
+| Record | Contents | Where |
+|---|---|---|
+| Calls from machines and admin calls on gRPC | One event for each call, also a refused call. Method, address, status code, machine ID, actor, hostname, DNS names (at most 10), state, error, duration. Health checks and `Ping` get no event. | Log lines on stdout with `log_type=audit`. UI logins and actions have `event=ui`. |
+| Decisions of administrators | Time, actor (name and subject from the token), action, machine, DNS names, detail. | Postgres, `admin_audit`. |
+
+- Each decision writes its `admin_audit` entry in the same transaction as the change.
+  `RenewCertificate` and `ReconcileMachine` write their entry after the action. A forced renewal
+  writes an entry also when it fails, because the CA counted the order.
+- The audit never contains a private key, an enrollment key, a CSR, a certificate or a token. For
+  an enrollment key, the entry has the name of the key only.
+- Read the decisions with `intercert admin audit` or on the Audit page of the UI. The README lists
+  all actions ("Audit of the administrators").
+- The server removes `admin_audit` rows after `server.history-retention` (default 90 days, at
+  least 7 days). Send the stdout log to a SIEM if you must keep the audit for longer.
+
+## 7. Threat model
+
+| Threat | Mitigation | Residual risk |
+|---|---|---|
+| A machine is stolen | Revoke or delete the machine. All replicas refuse it in 30 seconds. Then do a forced renewal of its names, so that the other machines get a new key. | The certificates on the stolen machine stay valid at the CA until they expire. intercert cannot revoke a certificate at the CA. |
+| A machine is compromised | The machine has only the names that the policy allows for it. Per-machine limits stop a flood of new names. | The attacker has the private keys of these names. Other machines with the same name share the key. Names have no owner, so a rule that allows a pattern allows each name under it. |
+| An enrollment key is stolen | The server keeps only the hash. A key can expire. A rule can limit a key to names and source networks. Delete the key to stop new enrollments. | Until the delete, the key can enroll more machines. If a rule with `allow` matches the key, these machines get the names of the rule at once. |
+| A malicious administrator | Each decision is in `admin_audit` and in the stdout log, with the subject from the token. | One `admin` can make a key, add a rule and approve a machine alone. There is no second approval. An administrator with database access can change `admin_audit`. |
+| A server replica or pod is compromised | Non-root image, read-only root filesystem, egress rules of the platform. | The attacker has the encryption key, the database password, the DNS credentials and so all private keys. This is the main residual risk. |
+| A database dump is stolen | Each secret is AES-256-GCM ciphertext. The encryption key is not in the database. Enrollment keys are hashes of 256 random bits. | Hostnames, addresses, DNS names, the policy and the audit are plaintext. |
+| The encryption key file is stolen | The key alone has no data. | With the database, the attacker has all private keys. intercert cannot change the encryption key (see section 11). |
+| The DNS provider credentials are stolen | They stay on the server. Machines never get them. | The attacker can get certificates for each name in the zones of the token, from each CA. Use a token with the smallest scope that the provider allows. |
+| A network attacker | TLS 1.3 with client certificates. The client makes sure that the server certificate chains to the system roots or to `client.server-ca-file`. The server accepts a PROXY header only from `server.trusted-proxies`. | A host in a trusted network can send a false source address. The address is only for the `cidrs` rules and the log. |
+| Server-side request forgery through `CheckCertificate` | The server connects only to a name that has its own certificate in storage. A failed connection shows a general message. | A viewer can make the server connect to each port of such a name. Outbound rules of the platform must limit this. |
+| The CA is down, or a rate limit applies | The server renews at about 1/3 of the lifetime left. A failed order pauses the name, from 10 minutes up to 32 hours. The server counts the orders against the limits. | A long outage of the CA can let certificates expire. Orders of other ACME clients on the same account are not in the count. |
+| The server is down | The machines keep their files and keep serving. The client never removes an output. | No renewal and no new name until the server comes back (see section 8). |
+| A hook is abused | Hooks come only from the local configuration file, never from the server. The client runs a hook without a shell. The systemd unit runs the client as the user `intercert`, and polkit lets it reload only web server units. | A person who can write the configuration file can run commands as the user of the client. On Windows this user is LocalSystem. |
+| An enrollment flood | `Enroll` is public. At most 1000 machines can be pending. | A flood can fill the pending list, and then a new machine without an `allow` rule cannot enroll. |
+
+## 8. Availability
+
+| Failure | Effect |
+|---|---|
+| All replicas are down | The machines keep their certificates and keys. The clients retry with a delay that doubles from 1 second to 1 hour. No renewal occurs. |
+| Postgres is down | Requests fail with `Unavailable` and `/readyz` gives 503. No renewal and no new certificate. |
+| The CA is down | Orders fail and the name pauses. The certificates in use stay valid. |
+| The DNS provider is down | Orders fail and the name pauses. Such a failure does not count against the limits of the CA. |
+| The OIDC provider is down | Administrators cannot log in. Machines are not affected. Use the break-glass SQL in the README to revoke a machine. |
+
+CertMagic renews a certificate when about 1/3 of its lifetime is left (`DefaultRenewalWindowRatio`
+in CertMagic v0.25.6), or in the window that the CA gives with ARI. This time left is the margin for
+an outage of the server, the database, the CA or the DNS provider:
+
+| Lifetime | Renewal starts with this time left, the longest outage without an expiry |
+|---|---|
+| 90 days (Let's Encrypt today) | about 30 days |
+| 100 days (CA/Browser Forum limit from March 2027) | about 33 days |
+| 47 days (CA/Browser Forum limit from March 2029) | about 16 days |
+
+The server stops the renewal of a name that no approved machine reported in 7 days. If such a
+machine comes back, its request makes the server manage the name again. The alert rules in
+[hack/deploy/prometheus/alerts.yaml](../hack/deploy/prometheus/alerts.yaml) cover the expiry of the
+certificates. [docs/deployment.md](deployment.md) ("What happens when something fails") gives more
+cases.
+
+## 9. Operations for security
+
+### Secrets to supply
+
+| Secret | How |
+|---|---|
+| Encryption key | File, `server.encryption-key-file`. Make it with `openssl rand -base64 32`. |
+| Database password | `PGPASSWORD`, `PGPASSFILE`, or the URL. |
+| DNS provider credentials | Environment (`DO_AUTH_TOKEN`, `AWS_*`), a file (`GOOGLE_APPLICATION_CREDENTIALS`), or the role of the platform (IRSA, Workload Identity). |
+| OIDC client secret | File, `server.oidc.client-secret-file`. Optional, the UI uses PKCE. |
+| Server certificate | Files (`server.tls-cert-file`, `server.tls-key-file`), which the server reads again each minute. Or CertMagic with `server.hostname`. |
+| Identity CA | Optional files. Without them, the server makes the CA in the database. |
+| EAB key of a commercial CA | `server.eab-key-id`, and the MAC key in the file `server.eab-mac-key-file`. |
+| Enrollment key on a machine | File, `client.enrollment-key-file`. The client reads it only to enroll. |
+
+### Rotation that is possible now
+
+- **Certificate keys:** each renewal makes a new key. `intercert admin renew <name>` does it now,
+  one time each hour for each name.
+- **Identity certificates:** the clients renew them automatically.
+- **Enrollment keys:** make a new key, change the rules, then delete the old key.
+- **Server certificate from files:** replace the files. The server loads them in one minute.
+- **DNS credentials, database password, OIDC client secret:** replace the value and restart the
+  replicas.
+- The encryption key, the identity CA and the session key of the UI have no rotation (see
+  section 11).
+
+### Backup and restore
+
+1. Back up Postgres. It has all state.
+2. Keep a backup of the encryption key apart from the database backup.
+3. Restore both together. If the identity CA is in the database and the key is wrong, the server
+   cannot decrypt the CA and does not start. Without the key, all values in `certmagic_data` are
+   lost.
+
+### Revoke a machine
+
+1. Revoke the machine in the UI, or run `intercert admin revoke <machine ID>`.
+2. If the OIDC provider is not available, use the break-glass SQL in the README ("Certificate
+   check").
+3. If the private keys on the machine are compromised, run `intercert admin renew` for each of its
+   names.
+4. If the CA must revoke a certificate, use the portal of the CA or another ACME client.
+
+## 10. Hardening checklist for Kubernetes
+
+[hack/deploy/skiperator](../hack/deploy/skiperator) is an example of these items.
+
+- Run the image as is. It runs as `nobody`, and the server writes no files, so use a read-only
+  root filesystem.
+- Mount the encryption key, the OIDC client secret and the EAB MAC key as files with mode `0400`.
+- Allow egress only to Postgres, the ACME CA, the DNS provider API, the OIDC issuer and port 53 of
+  the authoritative nameservers (or the DNS over HTTPS resolver).
+- Allow ingress to port 6300 only from the load balancer.
+- Use a TCP or TLS passthrough load balancer for port 6300. TLS must end in the server.
+- Set `server.trusted-proxies` to the networks of the load balancers only.
+- Remove port 6300 from a service mesh sidecar if the load balancer sends a PROXY header.
+- Expose only the UI of port 6301, through a reverse proxy with TLS. Do not expose `/metrics`.
+- If the reverse proxy is not Envoy, remove the header `X-Envoy-External-Address`.
+- Use `sslmode=verify-full` in `server.database-url`.
+- Give intercert its own database and its own database role.
+- Use app roles for `admin-roles` and `viewer-roles`. Give `admin` to few people.
+- Give the DNS token access only to the zones in the domain allowlist, if the provider allows it.
+- Keep the domain allowlist as small as possible.
+- Send the stdout audit log to a SIEM.
+- Put the Prometheus alert rules in place.
+
+## 11. Known limits and open issues
+
+- **No revocation at the CA.** intercert has no command to revoke a certificate at the CA. A
+  revoked machine keeps valid certificates until they expire.
+- **No rotation of the encryption key.** No command encrypts the stored values with a new key.
+- **No rotation of the identity CA.** The server trusts one identity CA. A new CA makes all
+  machines enroll again. The generated CA is valid for 10 years.
+- **No rotation of the UI session key**, and no revocation of a session. A logout removes the
+  cookie from the browser only. A copied cookie stays valid for up to 8 hours. A changed role
+  applies at the next login.
+- **No two-person rule.** One administrator can make a key, allow it and approve machines.
+- **Enrollment keys have many uses.** A key works until it expires or an administrator deletes it.
+- **The audit table is not tamper-proof.** The server role and the database administrators can
+  change `admin_audit`. Retention removes old rows. The stdout log in a SIEM is the copy that you
+  can protect.
+- **Machine calls are not in the database audit.** They are only in the stdout log.
+- **The database role needs DDL rights.** Each replica applies the migrations at start, so the
+  role must own the schema.
+- **TLS to Postgres is not enforced.** The `sslmode` of the URL decides.
+- **Port 6301 has no TLS and no authentication for `/metrics`.** The platform must protect it.
+- **A revoke takes up to 30 seconds** on each replica, because of the cache of machine states.
+- **The PROXY header has no protection.** Each host in `server.trusted-proxies` can set the source
+  address.
+- **The client does not make sure that only privileged users can write its configuration
+  file.** The file controls the hooks.
+- **On Windows, the `mode` of an output has no effect.** The output file gets the access list of
+  its directory.
+- **No HSM or KMS.** The keys are in memory of the replicas and in the database as ciphertext.
+- **Upstream issues** (see AGENTS.md, "Upstream issues"):
+  - certmagic#205: the storage locks have no fencing tokens. A replica that pauses after its lease
+    ends can write at the same time as another replica.
+  - certmagic#427: the propagation check can pass when only one nameserver has the record. Set
+    `server.dns-propagation-delay`.
+  - certmagic#417: ARI can renew again and again. Watch the renewal count in the metrics.
+  - certmagic#420: concurrent requests without an email make a wrong account. `--email` is
+    required.

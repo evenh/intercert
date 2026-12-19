@@ -695,6 +695,8 @@ INSERT INTO admin_audit (actor, admin_action, machine_id) VALUES ('<your name> (
 
 ## Deployment
 
+- [docs/security.md](docs/security.md) is for the security review: the data that intercert holds,
+  the threat model, the hardening checklist and the known limits.
 - [docs/deployment.md](docs/deployment.md) tells what each platform must supply: Postgres, the
   ports, the load balancer, the PROXY header and the reverse proxy of the web UI.
 - [hack/deploy/compose](hack/deploy/compose) starts the server and Postgres with Docker Compose.
