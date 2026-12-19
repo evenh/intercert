@@ -142,6 +142,7 @@ func startMTLSServer(t *testing.T, ca *identity.CA, fake *fakeMachines) (string,
 		&IssuerService{renewals: &renewalSubscriptions{}, logger: logger},
 		&EnrollmentService{logger: logger},
 		&AdminService{logger: logger},
+		logger,
 	)
 
 	var lc net.ListenConfig

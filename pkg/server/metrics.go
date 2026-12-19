@@ -27,6 +27,8 @@ const (
 	httpShutdownTimeout = 5 * time.Second
 	// readHeaderTimeout limits the time of a client to send the request headers.
 	readHeaderTimeout = 10 * time.Second
+	// httpIdleTimeout closes a keep-alive connection that sends no request for this time.
+	httpIdleTimeout = 2 * time.Minute
 	// methodKey is the name of the label and the log field for the gRPC method.
 	methodKey = "method"
 )
@@ -119,7 +121,7 @@ func newRegistry() *prometheus.Registry {
 
 // serveHTTP serves h on ln until ctx is canceled.
 func serveHTTP(ctx context.Context, ln net.Listener, h http.Handler, logger *slog.Logger) {
-	s := &http.Server{Handler: h, ReadHeaderTimeout: readHeaderTimeout}
+	s := &http.Server{Handler: h, ReadHeaderTimeout: readHeaderTimeout, IdleTimeout: httpIdleTimeout}
 	stop := context.AfterFunc(ctx, func() {
 		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), httpShutdownTimeout)
 		defer cancel()

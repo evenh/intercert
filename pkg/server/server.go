@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net"
+	"runtime/debug"
 	"strconv"
 	"strings"
 	"sync"
@@ -14,10 +15,12 @@ import (
 
 	"github.com/caddyserver/certmagic"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
 	"google.golang.org/grpc/health"
 	healthpb "google.golang.org/grpc/health/grpc_health_v1"
 	"google.golang.org/grpc/keepalive"
+	"google.golang.org/grpc/status"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 	"github.com/evenh/intercert/pkg/config"
@@ -101,7 +104,8 @@ func run(ctx context.Context, cfg *config.ServerConfig, userAgent string, logger
 	health.serving.Store(true)
 
 	enrollment := NewEnrollmentService(db, ca, issuerService.policy, cfg.IdentityLifetime, logger.With("component", "enrollment"))
-	s := newGRPCServer(serverTLSConfig(getCertificate, ca), grpcMetrics, audit, auth, issuerService, enrollment, admin)
+	s := newGRPCServer(serverTLSConfig(getCertificate, ca), grpcMetrics, audit, auth, issuerService, enrollment, admin,
+		logger.With("component", "grpc"))
 	logger.InfoContext(ctx, "listening", "port", cfg.Port, "http_addr", cfg.HTTPAddr)
 
 	// At shutdown, /readyz gives 503 at once. GracefulStop comes after ShutdownDelay, so load
@@ -281,7 +285,9 @@ func newGRPCServer(
 	issuer api.CertificateIssuerServiceServer,
 	enrollment api.EnrollmentServiceServer,
 	admin api.AdminServiceServer,
+	logger *slog.Logger,
 ) *grpc.Server {
+	rec := recovery{logger: logger}
 	s := grpc.NewServer(
 		grpc.Creds(credentials.NewTLS(tlsConfig)),
 		grpc.MaxRecvMsgSize(maxRecvMsgSize),
@@ -295,14 +301,40 @@ func newGRPCServer(
 			PermitWithoutStream: true,
 		}),
 		// The audit log comes first, so it also records the calls that the authenticator refuses.
-		grpc.ChainUnaryInterceptor(metrics.unary, audit.unary, auth.unary),
-		grpc.ChainStreamInterceptor(metrics.stream, audit.stream, auth.stream),
+		// The recovery comes after the audit log, so the metrics and the audit see the error.
+		grpc.ChainUnaryInterceptor(metrics.unary, audit.unary, rec.unary, auth.unary),
+		grpc.ChainStreamInterceptor(metrics.stream, audit.stream, rec.stream, auth.stream),
 	)
 	api.RegisterCertificateIssuerServiceServer(s, issuer)
 	api.RegisterEnrollmentServiceServer(s, enrollment)
 	api.RegisterAdminServiceServer(s, admin)
 	healthpb.RegisterHealthServer(s, health.NewServer())
 	return s
+}
+
+// recovery turns a panic in a handler into an Internal error, so that one bad call cannot stop the
+// replica with all of its renewal streams.
+type recovery struct{ logger *slog.Logger }
+
+//nolint:nonamedreturns // The deferred recover sets the result.
+func (r recovery) unary(
+	ctx context.Context, req any, info *grpc.UnaryServerInfo, handler grpc.UnaryHandler,
+) (res any, err error) {
+	defer r.recover(ctx, info.FullMethod, &err)
+	return handler(ctx, req)
+}
+
+//nolint:nonamedreturns // The deferred recover sets the result.
+func (r recovery) stream(srv any, ss grpc.ServerStream, info *grpc.StreamServerInfo, handler grpc.StreamHandler) (err error) {
+	defer r.recover(ss.Context(), info.FullMethod, &err)
+	return handler(srv, ss)
+}
+
+func (r recovery) recover(ctx context.Context, method string, err *error) {
+	if p := recover(); p != nil {
+		r.logger.ErrorContext(ctx, "a handler panicked", "method", method, "panic", p, "stack", string(debug.Stack()))
+		*err = status.Error(codes.Internal, "the server had an internal error")
+	}
 }
 
 // serve runs s on ln until ctx is canceled or Serve returns an error. At shutdown, the calls

@@ -227,6 +227,7 @@ func TestEnrollOverTLS(t *testing.T) {
 		&IssuerService{renewals: &renewalSubscriptions{}, logger: logger, policy: testPolicy(db)},
 		NewEnrollmentService(db, ca, testPolicy(db), time.Hour, logger),
 		NewAdminService(db, nil, nil, nil, logger),
+		logger,
 	)
 	var lc net.ListenConfig
 	ln, err := lc.Listen(t.Context(), "tcp", "127.0.0.1:0")
