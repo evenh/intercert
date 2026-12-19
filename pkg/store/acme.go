@@ -284,15 +284,45 @@ func AllowOrder(ctx context.Context, db *sql.DB, machineID, dnsName string, limi
 	return allowed, err
 }
 
+// pruneTimeout is the longest time of the removal from one table.
+const pruneTimeout = 5 * time.Minute
+
 // Prune removes the history that is older than the retention: the audit of the administrators,
-// the ACME events, the orders of the machines and the certificate history. It returns the number of rows that it removed.
+// the ACME events, the orders of the machines and the certificate history. It returns the number
+// of rows that it removed. Each table has its own transaction, so that a table with a large
+// backlog does not stop the removal from the other tables.
 func Prune(ctx context.Context, db *sql.DB, retention time.Duration) (int64, error) {
 	var total int64
+	var errs []error
+	for _, q := range []string{
+		"DELETE FROM admin_audit WHERE at < now() - make_interval(secs => $1)",
+		"DELETE FROM acme_events WHERE at < now() - make_interval(secs => $1)",
+		"DELETE FROM machine_orders WHERE at < now() - make_interval(secs => $1)",
+		"DELETE FROM renew_claims WHERE claimed < now() - make_interval(secs => $1)",
+		"DELETE FROM acme_pauses WHERE until < now() - make_interval(secs => $1)",
+		"DELETE FROM acme_orders WHERE started < now() - make_interval(secs => $1)",
+		"DELETE FROM certificate_status WHERE reported < now() - make_interval(secs => $1)",
+		"DELETE FROM certificate_history WHERE obtained < now() - make_interval(secs => $1)",
+	} {
+		n, err := pruneTable(ctx, db, q, retention)
+		total += n
+		if err != nil {
+			errs = append(errs, err)
+		}
+	}
+	return total, errors.Join(errs...)
+}
+
+// pruneTable runs the DELETE q in a transaction. One replica prunes at a time. A replica that does
+// not get the lock skips the table, because the other replica does the same work. The key has the
+// schema, so two deployments in one database do not block each other.
+// ponytail: one DELETE for each table. If a backlog is larger than the statement timeout can
+// remove, raise statement_timeout in the database URL, or delete in batches.
+func pruneTable(ctx context.Context, db *sql.DB, q string, retention time.Duration) (int64, error) {
+	ctx, cancel := context.WithTimeout(ctx, pruneTimeout)
+	defer cancel()
+	var n int64
 	err := InTx(ctx, db, func(tx *sql.Tx) error {
-		total = 0
-		// One replica prunes at a time. A replica that does not get the lock skips this round,
-		// because the other replica does the same work. The key has the schema, so two
-		// deployments in one database do not block each other.
 		var locked bool
 		if err := tx.QueryRowContext(ctx, "SELECT pg_try_advisory_xact_lock(hashtext('intercert.prune.' || current_schema()))").Scan(&locked); err != nil {
 			return fmt.Errorf("lock the removal of old history: %w", err)
@@ -300,24 +330,12 @@ func Prune(ctx context.Context, db *sql.DB, retention time.Duration) (int64, err
 		if !locked {
 			return nil
 		}
-		for _, q := range []string{
-			"DELETE FROM admin_audit WHERE at < now() - make_interval(secs => $1)",
-			"DELETE FROM acme_events WHERE at < now() - make_interval(secs => $1)",
-			"DELETE FROM machine_orders WHERE at < now() - make_interval(secs => $1)",
-			"DELETE FROM renew_claims WHERE claimed < now() - make_interval(secs => $1)",
-			"DELETE FROM acme_pauses WHERE until < now() - make_interval(secs => $1)",
-			"DELETE FROM acme_orders WHERE started < now() - make_interval(secs => $1)",
-			"DELETE FROM certificate_status WHERE reported < now() - make_interval(secs => $1)",
-			"DELETE FROM certificate_history WHERE obtained < now() - make_interval(secs => $1)",
-		} {
-			res, err := tx.ExecContext(ctx, q, retention.Seconds())
-			if err != nil {
-				return fmt.Errorf("remove old history: %w", err)
-			}
-			n, _ := res.RowsAffected()
-			total += n
+		res, err := tx.ExecContext(ctx, q, retention.Seconds())
+		if err != nil {
+			return fmt.Errorf("remove old history (%s): %w", q, err)
 		}
+		n, _ = res.RowsAffected()
 		return nil
 	})
-	return total, err
+	return n, err
 }
