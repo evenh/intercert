@@ -695,7 +695,8 @@ func (u *ui) decide(w http.ResponseWriter, r *http.Request, p principal) {
 	case "deny":
 		_, err = u.admin.DenyMachine(ctx, &api.DenyMachineRequest{MachineId: id})
 	case "revoke":
-		_, err = u.admin.RevokeMachine(ctx, &api.RevokeMachineRequest{MachineId: id})
+		// A compromised machine gets new keys for its names, and the CA revokes its old certificates.
+		_, err = u.admin.RevokeMachine(ctx, &api.RevokeMachineRequest{MachineId: id, Compromised: r.PostFormValue("compromised") == "true"})
 	case actionDelete:
 		_, err = u.admin.DeleteMachine(ctx, &api.DeleteMachineRequest{MachineId: id})
 	case "names":

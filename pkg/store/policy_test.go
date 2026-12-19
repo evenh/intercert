@@ -29,7 +29,7 @@ func TestEnrollmentKeys(t *testing.T) {
 	t.Parallel()
 	db := testDB(t)
 	ctx := t.Context()
-	k := EnrollmentKey{config.EnrollmentKey{Name: "ansible", SHA256: "aa", Expires: time.Now().Add(time.Hour)}, time.Time{}, "ada"}
+	k := EnrollmentKey{Name: "ansible", SHA256: "aa", Expires: time.Now().Add(time.Hour), MaxUses: 3, CreatedBy: "ada"}
 	if err := AddEnrollmentKey(ctx, db, k); err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,8 @@ func TestEnrollmentKeys(t *testing.T) {
 		t.Errorf("a second key with the same hash: error = %v, want ErrKeyExists", err)
 	}
 	keys, err := ListEnrollmentKeys(ctx, db)
-	if err != nil || len(keys) != 1 || keys[0].Expires.IsZero() || keys[0].CreatedBy != "ada" {
+	if err != nil || len(keys) != 1 || keys[0].Expires.IsZero() || keys[0].CreatedBy != "ada" ||
+		keys[0].MaxUses != 3 || keys[0].Uses != 0 {
 		t.Fatalf("ListEnrollmentKeys = %+v, %v", keys, err)
 	}
 	if err = DeleteEnrollmentKey(ctx, db, "ansible"); err != nil {

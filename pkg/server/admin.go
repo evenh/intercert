@@ -1,13 +1,16 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"crypto/x509"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io/fs"
 	"log/slog"
 	"strings"
+	"sync"
 	"time"
 
 	"google.golang.org/grpc/codes"
@@ -34,6 +37,8 @@ const (
 	renewLease = time.Minute
 	// renewHeartbeat is the time between two extensions of the lease.
 	renewHeartbeat = renewLease / 3
+	// revokeTimeout is the longest time of a revocation at the CA.
+	revokeTimeout = time.Minute
 )
 
 // AdminService is the gRPC service for administrators. The authenticator puts the principal of
@@ -46,8 +51,13 @@ type AdminService struct {
 	certificate certificateFunc
 	checks      *machineChecks
 	// renew renews the certificate of a DNS name now, also if it is not near its expiry.
-	renew  func(ctx context.Context, dnsName string) error
+	renew func(ctx context.Context, dnsName string) error
+	// revoke revokes a certificate at the CA because its key is compromised. If it is nil, the
+	// server cannot replace the keys of a compromised machine.
+	revoke func(ctx context.Context, cert *x509.Certificate) error
 	logger *slog.Logger
+	// background has the key replacements that continue after RevokeMachine returns.
+	background sync.WaitGroup
 }
 
 // certificateFunc returns the leaf certificate that intercert has now for a DNS name, or
@@ -149,7 +159,7 @@ func (s *AdminService) GetMachine(ctx context.Context, req *api.GetMachineReques
 
 // ApproveMachine sets the state of the machine to approved.
 func (s *AdminService) ApproveMachine(ctx context.Context, req *api.ApproveMachineRequest) (*api.ApproveMachineResponse, error) {
-	m, err := s.decideMachine(ctx, req.GetMachineId(), store.MachineApproved, "approve_machine")
+	m, err := s.decideMachine(ctx, req.GetMachineId(), store.MachineApproved, "approve_machine", "")
 	if err != nil {
 		return nil, err
 	}
@@ -158,7 +168,7 @@ func (s *AdminService) ApproveMachine(ctx context.Context, req *api.ApproveMachi
 
 // DenyMachine sets the state of the machine to denied.
 func (s *AdminService) DenyMachine(ctx context.Context, req *api.DenyMachineRequest) (*api.DenyMachineResponse, error) {
-	m, err := s.decideMachine(ctx, req.GetMachineId(), store.MachineDenied, "deny_machine")
+	m, err := s.decideMachine(ctx, req.GetMachineId(), store.MachineDenied, "deny_machine", "")
 	if err != nil {
 		return nil, err
 	}
@@ -166,13 +176,111 @@ func (s *AdminService) DenyMachine(ctx context.Context, req *api.DenyMachineRequ
 }
 
 // RevokeMachine sets the state of the machine to revoked. The machine cannot use the server or
-// enroll again with the same key.
+// enroll again with the same key. If compromised is true, the server also replaces the key of each
+// name of the machine that has a certificate in storage (see replaceKey). These renewals continue
+// after the response. An administrator can revoke a revoked machine again, for example to try a
+// failed replacement again.
 func (s *AdminService) RevokeMachine(ctx context.Context, req *api.RevokeMachineRequest) (*api.RevokeMachineResponse, error) {
-	m, err := s.decideMachine(ctx, req.GetMachineId(), store.MachineRevoked, "revoke_machine")
+	detail := ""
+	if req.GetCompromised() {
+		detail = "compromised"
+	}
+	m, err := s.decideMachine(ctx, req.GetMachineId(), store.MachineRevoked, "revoke_machine", detail)
 	if err != nil {
 		return nil, err
 	}
-	return &api.RevokeMachineResponse{Machine: m}, nil
+	res := &api.RevokeMachineResponse{Machine: m}
+	if !req.GetCompromised() {
+		return res, nil
+	}
+	if res.RenewingNames, err = s.certificateNames(ctx, m.GetId()); err != nil {
+		return nil, err
+	}
+	p, _ := principalFrom(ctx) // decideMachine made sure that the call has a principal.
+	bg := context.WithoutCancel(ctx)
+	// ponytail: one name after the other, so that a machine with many names does not start many
+	// ACME orders at once. Each name can take up to renewTimeout.
+	s.background.Go(func() {
+		for _, name := range res.GetRenewingNames() {
+			s.replaceKey(bg, p, m.GetId(), name)
+		}
+	})
+	return res, nil
+}
+
+// certificateNames returns the names of the machine id that have a certificate in storage.
+func (s *AdminService) certificateNames(ctx context.Context, id string) ([]string, error) {
+	all, err := store.MachineDNSNames(ctx, s.db, id)
+	if err != nil {
+		return nil, s.unavailable(ctx, err)
+	}
+	var names []string
+	for _, name := range all {
+		_, certErr := s.certificate(ctx, name)
+		switch {
+		case certErr == nil:
+			names = append(names, name)
+		case !errors.Is(certErr, fs.ErrNotExist):
+			return nil, s.unavailable(ctx, certErr)
+		}
+	}
+	return names, nil
+}
+
+// replaceKey gets a new key and certificate for name, and then revokes the old certificate at the
+// CA. The other machines with the name get the new certificate through their renewal streams. If
+// the renewal fails, the old certificate stays valid, so that these machines keep a certificate
+// that works. The audit entry records the result, also a failure.
+func (s *AdminService) replaceKey(ctx context.Context, p principal, machineID, name string) {
+	action := "replace_key"
+	detail, err := s.renewAndRevoke(ctx, p, name)
+	if err != nil {
+		action, detail = "replace_key_failed", clip(status.Convert(err).Message())
+		s.logger.ErrorContext(ctx, "cannot replace the key of a name of a compromised machine",
+			"dns_name", name, "machine_id", machineID, "error", err)
+	} else {
+		s.logger.InfoContext(ctx, "replaced the key of a name of a compromised machine",
+			"dns_name", name, "machine_id", machineID, "detail", detail)
+	}
+	auditCtx, cancel := writeContext(ctx)
+	defer cancel()
+	if auditErr := store.RecordAdminAction(auditCtx, s.db, store.AdminAction{
+		Actor: p.actor(), Action: action, MachineID: machineID, DNSNames: []string{name}, Detail: detail,
+	}); auditErr != nil {
+		s.logger.ErrorContext(ctx, "cannot write the audit entry", "dns_name", name, "error", auditErr)
+	}
+}
+
+// renewAndRevoke renews the certificate of name with a new key, and then revokes the old
+// certificate with the reason keyCompromise. It does not revoke if the renewal fails. It returns
+// the serials for the audit entry.
+func (s *AdminService) renewAndRevoke(ctx context.Context, p principal, name string) (string, error) {
+	if s.revoke == nil {
+		return "", errors.New("the server cannot revoke a certificate")
+	}
+	old, err := s.certificate(ctx, name)
+	if err != nil {
+		return "", fmt.Errorf("read the old certificate: %w", err)
+	}
+	if _, err = s.forceRenew(ctx, p, name); err != nil {
+		return "", err
+	}
+	cert, err := s.certificate(ctx, name)
+	if err != nil {
+		return "", fmt.Errorf("read the new certificate: %w", err)
+	}
+	oldSerial, newSerial := tlscheck.Info(old).GetSerial(), tlscheck.Info(cert).GetSerial()
+	// CertMagic makes a new key at each renewal, because ReusePrivateKeys is false. The check makes
+	// sure that the server does not keep a compromised key.
+	if bytes.Equal(old.RawSubjectPublicKeyInfo, cert.RawSubjectPublicKeyInfo) {
+		return "", fmt.Errorf("the new serial %s has the old key, so the server did not revoke the old serial %s", newSerial, oldSerial)
+	}
+	revokeCtx, cancel := context.WithTimeout(ctx, revokeTimeout)
+	defer cancel()
+	if err = s.revoke(revokeCtx, old); err != nil {
+		return "", fmt.Errorf("new serial %s, but cannot revoke the old serial %s: %w", newSerial, oldSerial, err)
+	}
+	return fmt.Sprintf("new serial %s, revoked the old serial %s", newSerial, oldSerial), nil
 }
 
 // DeleteMachine removes a machine, also a machine that is online. The machine then has no record,
@@ -202,6 +310,7 @@ func (s *AdminService) DeleteMachine(ctx context.Context, req *api.DeleteMachine
 	if err != nil {
 		return nil, s.machineError(ctx, id, err)
 	}
+	s.machineChanged(ctx, id)
 	return &api.DeleteMachineResponse{}, nil
 }
 
@@ -319,48 +428,19 @@ func (s *AdminService) RenewCertificate(ctx context.Context, req *api.RenewCerti
 	} else if err != nil {
 		return nil, s.unavailable(ctx, err)
 	}
-	if why, blockErr := acmeBlocked(ctx, s.db, name); blockErr != nil {
-		return nil, s.unavailable(ctx, blockErr)
-	} else if why != "" {
-		return nil, status.Errorf(codes.ResourceExhausted, "a renewal of %s will break a rate limit of the CA: %s", name, why)
+	attempted, err := s.forceRenew(ctx, p, name)
+	if !attempted {
+		return nil, err
 	}
-	// The claim is in the database, so that all replicas share the limit, and only one replica
-	// renews a name at a time.
-	claimed, wait, err := store.ClaimRenewal(ctx, s.db, name, minRenewInterval, renewLease)
-	if err != nil {
-		return nil, s.unavailable(ctx, err)
-	}
-	if claimed.IsZero() {
-		return nil, status.Errorf(codes.ResourceExhausted,
-			"%s had a forced renewal not long ago. Try again in %s", name, wait.Round(time.Minute))
-	}
-	// The renewal must finish also if the caller leaves, so the ACME order does not stop half way.
-	renewCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), renewTimeout)
-	defer cancel()
-	s.logger.InfoContext(ctx, "forced renewal", "dns_name", name, "actor", p.actor())
-	stopBeat := s.holdClaim(renewCtx, name, claimed)
 	action, detail := "renew_certificate", ""
-	err = s.renew(renewCtx, name)
-	stopBeat()
 	var (
 		cert    *x509.Certificate
 		certErr error
 	)
 	if err != nil {
 		action, detail = "renew_certificate_failed", clip(err.Error())
-		// A failed renewal does not start the wait, so that the administrator can try again.
-		releaseCtx, cancelRelease := writeContext(ctx)
-		relErr := store.ReleaseRenewal(releaseCtx, s.db, name, claimed)
-		cancelRelease()
-		if relErr != nil {
-			s.logger.ErrorContext(ctx, "cannot release the renewal claim", "dns_name", name, "error", relErr)
-		}
-		s.logger.ErrorContext(ctx, "the forced renewal failed", "dns_name", name, "error", err)
-	} else {
-		s.finishClaim(ctx, name, claimed)
-		if cert, certErr = s.certificate(ctx, name); certErr == nil {
-			detail = "new serial " + tlscheck.Info(cert).GetSerial()
-		}
+	} else if cert, certErr = s.certificate(ctx, name); certErr == nil {
+		detail = "new serial " + tlscheck.Info(cert).GetSerial()
 	}
 	// The audit entry also records a failure, because the ACME CA counted the attempt.
 	auditCtx, cancelAudit := writeContext(ctx)
@@ -379,12 +459,54 @@ func (s *AdminService) RenewCertificate(ctx context.Context, req *api.RenewCerti
 	return &api.RenewCertificateResponse{Certificate: tlscheck.Info(cert)}, nil
 }
 
-func (s *AdminService) decideMachine(ctx context.Context, id string, state store.MachineState, action string) (*api.Machine, error) {
+// forceRenew renews the certificate of name now, with the limits of a forced renewal: the rate
+// limits of the CA and one forced renewal of a name each hour. The bool is false if a limit stopped
+// the renewal before the CA saw it. Then the error is a gRPC status. Otherwise the error is the
+// error of the renewal.
+func (s *AdminService) forceRenew(ctx context.Context, p principal, name string) (bool, error) {
+	if why, blockErr := acmeBlocked(ctx, s.db, name); blockErr != nil {
+		return false, s.unavailable(ctx, blockErr)
+	} else if why != "" {
+		return false, status.Errorf(codes.ResourceExhausted, "a renewal of %s will break a rate limit of the CA: %s", name, why)
+	}
+	// The claim is in the database, so that all replicas share the limit, and only one replica
+	// renews a name at a time.
+	claimed, wait, err := store.ClaimRenewal(ctx, s.db, name, minRenewInterval, renewLease)
+	if err != nil {
+		return false, s.unavailable(ctx, err)
+	}
+	if claimed.IsZero() {
+		return false, status.Errorf(codes.ResourceExhausted,
+			"%s had a forced renewal not long ago. Try again in %s", name, wait.Round(time.Minute))
+	}
+	// The renewal must finish also if the caller leaves, so the ACME order does not stop half way.
+	renewCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), renewTimeout)
+	defer cancel()
+	s.logger.InfoContext(ctx, "forced renewal", "dns_name", name, "actor", p.actor())
+	stopBeat := s.holdClaim(renewCtx, name, claimed)
+	err = s.renew(renewCtx, name)
+	stopBeat()
+	if err == nil {
+		s.finishClaim(ctx, name, claimed)
+		return true, nil
+	}
+	// A failed renewal does not start the wait, so that the administrator can try again.
+	releaseCtx, cancelRelease := writeContext(ctx)
+	relErr := store.ReleaseRenewal(releaseCtx, s.db, name, claimed)
+	cancelRelease()
+	if relErr != nil {
+		s.logger.ErrorContext(ctx, "cannot release the renewal claim", "dns_name", name, "error", relErr)
+	}
+	s.logger.ErrorContext(ctx, "the forced renewal failed", "dns_name", name, "error", err)
+	return true, err
+}
+
+func (s *AdminService) decideMachine(ctx context.Context, id string, state store.MachineState, action, detail string) (*api.Machine, error) {
 	p, err := require(ctx, roleAdmin)
 	if err != nil {
 		return nil, err
 	}
-	err = s.audited(ctx, store.AdminAction{Actor: p.actor(), Action: action, MachineID: id},
+	err = s.audited(ctx, store.AdminAction{Actor: p.actor(), Action: action, MachineID: id, Detail: detail},
 		func(tx *sql.Tx) error { return store.SetMachineState(ctx, tx, id, state) })
 	if err != nil {
 		return nil, s.machineError(ctx, id, err)
@@ -392,8 +514,21 @@ func (s *AdminService) decideMachine(ctx context.Context, id string, state store
 	if state == store.MachineApproved {
 		// An approved machine can now get the names that the policy allows.
 		s.reconcileNow(ctx, id)
+	} else {
+		s.machineChanged(ctx, id)
 	}
 	return s.machine(ctx, id)
+}
+
+// machineChanged tells all replicas that the machine lost its access. Each replica drops its cached
+// state of the machine and ends the renewal streams of the machine. A failure only logs. Then the
+// cache entry ends after machineCacheTTL, and a stream ends at its next batch or presence record.
+func (s *AdminService) machineChanged(ctx context.Context, id string) {
+	notifyCtx, cancel := writeContext(ctx)
+	defer cancel()
+	if err := s.checks.notify(notifyCtx, store.ChannelMachine, id); err != nil {
+		s.logger.WarnContext(ctx, "cannot tell the replicas about the new state of the machine", "machine_id", id, "error", err)
+	}
 }
 
 // machine returns the machine id with its names.

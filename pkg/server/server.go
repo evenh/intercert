@@ -69,14 +69,15 @@ func run(ctx context.Context, cfg *config.ServerConfig, userAgent string, logger
 	defer wg.Wait()
 	ctx, cancel := context.WithCancel(ctx) // Stops the goroutines in wg when Run returns.
 	defer cancel()
-	// Each replica listens for the renewals and check requests of all replicas and sends them to
-	// its own streams.
-	wg.Go(func() { listen(ctx, db, storage, issuerService, logger.With("component", "notifications")) })
-	wg.Go(func() { pruneHistory(ctx, db, cfg.HistoryRetention, logger.With("component", "retention")) })
 	auth := newAuthenticator(func(ctx context.Context, id, ip string) (store.Machine, error) {
 		return store.SeenMachine(ctx, db, id, ip)
 	}, logger.With("component", "auth"))
+	// Each replica listens for the renewals and check requests of all replicas and sends them to
+	// its own streams.
+	wg.Go(func() { listen(ctx, db, storage, issuerService, auth, logger.With("component", "notifications")) })
+	wg.Go(func() { pruneHistory(ctx, db, cfg.HistoryRetention, logger.With("component", "retention")) })
 	admin := NewAdminService(db, issuerService.storedCertificate, issuerService.checks, issuerService.renewCertificate, logger.With("component", "admin"))
+	admin.revoke = issuerService.revokeCertificate
 	audit := newAuditLog(logger.With("component", "audit"))
 	web, err := newWeb(ctx, cfg.OIDC, auth, admin, storage, audit, logger)
 	if err != nil {
@@ -122,9 +123,14 @@ func run(ctx context.Context, cfg *config.ServerConfig, userAgent string, logger
 // openStorage opens the database and the encrypted CertMagic storage in it. The caller closes
 // the database.
 func openStorage(ctx context.Context, cfg *config.ServerConfig, logger *slog.Logger) (*sql.DB, *store.PostgresStorage, error) {
-	encryptionKey, err := store.ReadEncryptionKey(cfg.EncryptionKeyFile)
+	encryptionKey, previousKeys, err := ReadEncryptionKeys(cfg)
 	if err != nil {
 		return nil, nil, err
+	}
+	// In a service mesh, the mesh can encrypt the connection, so this is not an error.
+	if sslmode, unverified := store.UnverifiedTLS(cfg.DatabaseURL); unverified {
+		logger.WarnContext(ctx, "the connection to Postgres is not authenticated with TLS. Set sslmode=verify-full in the database URL",
+			"sslmode", sslmode)
 	}
 	db, err := store.Open(ctx, cfg.DatabaseURL)
 	if err != nil {
@@ -133,7 +139,7 @@ func openStorage(ctx context.Context, cfg *config.ServerConfig, logger *slog.Log
 	// A cap makes a burst of requests wait for a connection. Without it, many replicas can use
 	// all the connections of Postgres. No code holds a connection while it waits for another.
 	configurePool(db, cfg.DatabaseMaxConns)
-	storage, err := store.NewPostgresStorage(db, encryptionKey, logger.With("component", "store"))
+	storage, err := store.NewPostgresStorage(db, encryptionKey, logger.With("component", "store"), previousKeys...)
 	if err != nil {
 		_ = db.Close()
 		return nil, nil, err
@@ -141,16 +147,38 @@ func openStorage(ctx context.Context, cfg *config.ServerConfig, logger *slog.Log
 	return db, storage, nil
 }
 
-// listen runs store.Listen until ctx is canceled. It gives the unlock messages to the storage and
-// the other messages to the streams of the issuer.
-func listen(ctx context.Context, db *sql.DB, storage *store.PostgresStorage, issuer *IssuerService, logger *slog.Logger) {
+// ReadEncryptionKeys reads the current encryption key and, if it is configured, the previous key.
+func ReadEncryptionKeys(cfg *config.ServerConfig) ([]byte, [][]byte, error) {
+	current, err := store.ReadEncryptionKey(cfg.EncryptionKeyFile)
+	if err != nil {
+		return nil, nil, err
+	}
+	if cfg.PreviousEncryptionKeyFile == "" {
+		return current, nil, nil
+	}
+	previous, err := store.ReadEncryptionKey(cfg.PreviousEncryptionKeyFile)
+	if err != nil {
+		return nil, nil, fmt.Errorf("read the previous encryption key: %w", err)
+	}
+	return current, [][]byte{previous}, nil
+}
+
+// listen runs store.Listen until ctx is canceled. It gives the unlock messages to the storage, the
+// machine messages to the authenticator and the streams, and the other messages to the streams of
+// the issuer.
+func listen(ctx context.Context, db *sql.DB, storage *store.PostgresStorage, issuer *IssuerService, auth *authenticator, logger *slog.Logger) {
 	store.Listen(ctx, db, logger, func(channel, payload string) {
-		if channel == store.ChannelUnlock {
+		switch channel {
+		case store.ChannelUnlock:
 			storage.Unlocked(payload)
-			return
+		case store.ChannelMachine:
+			auth.forget(payload)
+			issuer.renewals.end(payload)
+		default:
+			issuer.checks.handle(channel, payload)
 		}
-		issuer.checks.handle(channel, payload)
 	}, func(ctx context.Context, since time.Time) error {
+		auth.forget("") // A lost notification can be a revoke.
 		return issuer.renewals.deliverChanged(ctx, db, since, logger)
 	})
 }
@@ -167,6 +195,10 @@ func startHTTP(
 	hasCertificate func() bool,
 	logger *slog.Logger,
 ) (*readiness, *grpcMetrics, error) {
+	token, err := readMetricsToken(cfg.MetricsTokenFile)
+	if err != nil {
+		return nil, nil, err
+	}
 	reg := newRegistry()
 	reg.MustRegister(issuer.collectors()...)
 	reg.MustRegister(newDBCollector(db, issuer.storedCertificate, logger.With("component", "metrics")))
@@ -176,7 +208,7 @@ func startHTTP(
 	if err != nil {
 		return nil, nil, fmt.Errorf("listen on %s: %w", cfg.HTTPAddr, err)
 	}
-	mux := newHTTPHandler(reg, health)
+	mux := newHTTPHandler(reg, health, token)
 	if web != nil {
 		web.register(mux)
 	}

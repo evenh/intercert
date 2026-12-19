@@ -39,8 +39,10 @@ secret itself is never a key.
 | `server.expiry` | `-x`, `--expiry` | `30m` | Interval between two checks for certificates to renew. |
 | `server.database-url` | `--database-url` | | Postgres connection URL. Required. pgx also reads `PGPASSWORD` and `PGPASSFILE`. The server sets `application_name=intercert`, `statement_timeout=60000`, `lock_timeout=10000`, `idle_in_transaction_session_timeout=60000` and `client_connection_check_interval=10000` (milliseconds) on each connection. It also sets `tcp_keepalives_idle=30`, `tcp_keepalives_interval=10` and `tcp_keepalives_count=3` (seconds), so that Postgres ends the session of a stopped replica in about one minute. A parameter in the URL has priority. |
 | `server.encryption-key-file` | `--encryption-key-file` | | File with the base64 key that encrypts the stored values (`openssl rand -base64 32`). Required. |
+| `server.previous-encryption-key-file` | `--previous-encryption-key-file` | | File with the encryption key before a key rotation. The server can decrypt values with this key. It encrypts new values only with the key of `server.encryption-key-file`. Remove this key after the rotation. [docs/security.md](security.md) gives the procedure. |
 | `server.port` | `-p`, `--port` | `6300` | TCP port of the gRPC API. |
 | `server.http-addr` | `--http-addr` | `:6301` | Address of the HTTP listener: the web UI, `/healthz`, `/readyz` and `/metrics`. |
+| `server.metrics-token-file` | `--metrics-token-file` | | File with the bearer token for `/metrics`. If it is set, `/metrics` gives 401 to a request without `Authorization: Bearer <token>`. `/healthz` and `/readyz` need no token. The server refuses an empty file. |
 | `server.trusted-proxies` | `--trusted-proxies` | | Networks (CIDR) that can send a PROXY v2 header, for example `[10.0.0.0/8]`. Without it, the server refuses each header. |
 | `server.shutdown-delay` | `--shutdown-delay` | `5s` | Time between SIGTERM and the stop of the gRPC listener. In this time `/readyz` gives 503. |
 | `server.hostname` | `--hostname` | | DNS name of the server. Without a certificate file, the server gets its own certificate for this name, and the policy denies this name and each wildcard that covers it to all machines. |
@@ -58,10 +60,14 @@ DigiCert, Sectigo, GlobalSign and other commercial CAs give ACME with External A
 (EAB). The binding connects the ACME account of the server to your account at the CA. The CA then
 applies your contract, your validation and your certificate type.
 
-1. In the portal of the CA, make an ACME directory URL. For DigiCert, use CertCentral.
+1. In the portal of the CA, make an ACME directory URL. In DigiCert CertCentral, go to
+   **Automation > ACME Directory URLs**. The URL depends on the region of your account. Copy the
+   URL that the portal shows.
 2. Keep the key ID and the HMAC key that the portal shows. The portal shows the HMAC key one time.
 3. Put the HMAC key in a file with mode `0400`, for example a Kubernetes Secret.
-4. Set these keys:
+4. Make sure that the CA finished the validation of your organization. DigiCert refuses each
+   order before that.
+5. Set these keys:
 
 ```yaml
 server:

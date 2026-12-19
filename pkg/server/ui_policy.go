@@ -151,14 +151,20 @@ func (u *ui) keys(w http.ResponseWriter, r *http.Request, p principal) {
 func (u *ui) createKey(w http.ResponseWriter, r *http.Request, p principal) {
 	req := &api.CreateEnrollmentKeyRequest{Name: r.PostFormValue("name")}
 	var err error
-	if date := r.PostFormValue("expires"); date != "" {
-		if req.Expires, err = config.ExpiryEndOfDay(date); err != nil {
-			u.fail(w, r, p, status.Error(codes.InvalidArgument, "the expiry date must be like 2027-01-31"))
+	if req.Expires, err = formExpiry(r.PostFormValue("expires"), r.PostFormValue("expires-time")); err != nil {
+		u.fail(w, r, p, status.Error(codes.InvalidArgument, "the expiry must be a date like 2027-01-31 and an optional time like 15:00"))
+		return
+	}
+	if v := r.PostFormValue("max-uses"); v != "" {
+		n, parseErr := strconv.ParseInt(v, 10, 32)
+		if parseErr != nil {
+			u.fail(w, r, p, status.Error(codes.InvalidArgument, "the use limit must be a number"))
 			return
 		}
+		req.MaxUses = int32(n)
 	}
 	res, err := u.admin.CreateEnrollmentKey(r.Context(), req)
-	u.logWeb(r, p, "create_enrollment_key", err, "key", req.GetName())
+	u.logWeb(r, p, "create_enrollment_key", err, "key", req.GetName(), "max_uses", req.GetMaxUses())
 	if err != nil {
 		u.fail(w, r, p, err)
 		return
@@ -286,4 +292,20 @@ func (u *ui) saveSettings(w http.ResponseWriter, r *http.Request, p principal) {
 		return
 	}
 	http.Redirect(w, r, "/settings", http.StatusSeeOther)
+}
+
+// formExpiry returns the expiry of the key form as Unix seconds, or 0 if date is empty. Without a
+// time, the key is valid until the end of the date. The time is in UTC.
+func formExpiry(date, clock string) (int64, error) {
+	switch {
+	case date == "" && clock == "":
+		return 0, nil
+	case clock == "":
+		return config.ExpiryEndOfDay(date)
+	}
+	t, err := time.Parse("2006-01-02T15:04", date+"T"+clock)
+	if err != nil {
+		return 0, fmt.Errorf("parse the expiry: %w", err)
+	}
+	return t.Unix(), nil
 }

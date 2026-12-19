@@ -113,3 +113,34 @@ func TestPrintCheck(t *testing.T) {
 		}
 	}
 }
+
+func TestParseExpiry(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		in      string
+		want    int64
+		wantErr bool
+	}{
+		{"2027-01-31", time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC).Unix(), false},
+		{"2027-01-31T15:00:00+01:00", time.Date(2027, 1, 31, 14, 0, 0, 0, time.UTC).Unix(), false},
+		{"2027-01-31T14:00:00Z", time.Date(2027, 1, 31, 14, 0, 0, 0, time.UTC).Unix(), false},
+		{"2027-01-31 15:00", 0, true},
+		{"tomorrow", 0, true},
+	}
+	for _, tt := range tests {
+		got, err := parseExpiry(tt.in)
+		if got != tt.want || (err != nil) != tt.wantErr {
+			t.Errorf("parseExpiry(%q) = %d, %v, want %d, error %v", tt.in, got, err, tt.want, tt.wantErr)
+		}
+	}
+}
+
+func TestKeyUses(t *testing.T) {
+	t.Parallel()
+	if got := keyUses(&api.EnrollmentKey{Uses: 1, MaxUses: 5}); got != "1/5" {
+		t.Errorf("keyUses with a limit = %q, want 1/5", got)
+	}
+	if got := keyUses(&api.EnrollmentKey{Uses: 3}); got != "3/-" {
+		t.Errorf("keyUses without a limit = %q, want 3/-", got)
+	}
+}

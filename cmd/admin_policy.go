@@ -16,7 +16,11 @@ import (
 )
 
 func init() {
-	keyCreateCmd.Flags().String("expires", "", "Date after which the key cannot enroll a new machine, for example 2027-01-31. Without it, the key does not expire")
+	keyCreateCmd.Flags().String("expires", "",
+		"Date or RFC 3339 time after which the key cannot enroll a new machine, for example 2027-01-31 or "+
+			"2027-01-31T15:00:00+01:00. A date is valid until the end of the day in UTC. Without it, the key does not expire")
+	keyCreateCmd.Flags().Int32("max-uses", 0,
+		"The largest number of machines that the key can enroll. Use 1 for a key that works one time. 0 means no limit")
 	ruleAddCmd.Flags().String("action", "", "allow, manual or deny (required)")
 	ruleAddCmd.Flags().StringSlice("name", nil, "Pattern on the DNS name, for example '*.db.example.com'. Repeat the flag for more patterns")
 	ruleAddCmd.Flags().StringSlice("hostname", nil, "Glob on the host name of the machine, for example 'web-*'")
@@ -39,9 +43,10 @@ var keysCmd = &cobra.Command{
 				return err
 			}
 			w := newTable(cmd.OutOrStdout())
-			_, _ = fmt.Fprintln(w, "NAME\tEXPIRES\tCREATED\tCREATED BY")
+			_, _ = fmt.Fprintln(w, "NAME\tEXPIRES\tUSES\tCREATED\tCREATED BY")
 			for _, k := range res.GetKeys() {
-				_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\n", k.GetName(), unixOr(k.GetExpires(), "never"), unixOr(k.GetCreated(), ""), k.GetCreatedBy())
+				_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", k.GetName(), unixOr(k.GetExpires(), "never"), keyUses(k),
+					unixOr(k.GetCreated(), ""), k.GetCreatedBy())
 			}
 			return w.Flush()
 		})
@@ -57,13 +62,14 @@ letters, digits, '.', '-' or '_'.`,
 	Args: cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		req := &api.CreateEnrollmentKeyRequest{Name: args[0]}
-		if date, _ := cmd.Flags().GetString("expires"); date != "" {
-			expires, err := config.ExpiryEndOfDay(date)
+		if value, _ := cmd.Flags().GetString("expires"); value != "" {
+			expires, err := parseExpiry(value)
 			if err != nil {
-				return fmt.Errorf("--expires must be a date like 2027-01-31: %w", err)
+				return fmt.Errorf("--expires must be a date like 2027-01-31 or a time like 2027-01-31T15:00:00+01:00: %w", err)
 			}
-			req.Expires = expires // The key is valid on the whole day, in UTC.
+			req.Expires = expires
 		}
+		req.MaxUses, _ = cmd.Flags().GetInt32("max-uses")
 		return withAdmin(cmd, func(ctx context.Context, c api.AdminServiceClient) error {
 			res, err := c.CreateEnrollmentKey(ctx, req)
 			if err != nil {
@@ -73,6 +79,24 @@ letters, digits, '.', '-' or '_'.`,
 			return err
 		})
 	},
+}
+
+// parseExpiry returns the expiry of an enrollment key as Unix seconds. value is an RFC 3339 time,
+// or a date. A date gives the end of the day in UTC.
+func parseExpiry(value string) (int64, error) {
+	if t, err := time.Parse(time.RFC3339, value); err == nil {
+		return t.Unix(), nil
+	}
+	return config.ExpiryEndOfDay(value)
+}
+
+// keyUses returns the uses of k and its limit, for example "1/5", or "3/-" for no limit.
+func keyUses(k *api.EnrollmentKey) string {
+	limit := "-"
+	if k.GetMaxUses() > 0 {
+		limit = strconv.Itoa(int(k.GetMaxUses()))
+	}
+	return fmt.Sprintf("%d/%s", k.GetUses(), limit)
 }
 
 var keyDeleteCmd = &cobra.Command{

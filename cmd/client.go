@@ -91,6 +91,11 @@ func clientConfig() (*config.ClientConfig, error) {
 	}); err != nil {
 		return nil, fmt.Errorf("read client.certificates: %w", err)
 	}
+	if file := viper.ConfigFileUsed(); file != "" {
+		if err := client.CheckConfigFile(file); err != nil {
+			return nil, err
+		}
+	}
 	storage := viper.GetString("client.storage")
 	if storage == "" {
 		return nil, errors.New("the storage directory is empty: set --storage or client.storage")

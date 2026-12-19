@@ -323,6 +323,21 @@ func (s *IssuerService) renewCertificate(ctx context.Context, dnsName string) er
 	return s.magic.RenewCertSync(ctx, dnsName, true)
 }
 
+// revokeCertificate revokes cert at the CA with the reason keyCompromise (RFC 5280). The issuer of
+// CertMagic signs the request with the ACME account key, which ordered the certificate.
+func (s *IssuerService) revokeCertificate(ctx context.Context, cert *x509.Certificate) error {
+	// The server has one issuer (see NewIssuerService).
+	revoker, ok := s.magic.Issuers[0].(certmagic.Revoker)
+	if !ok {
+		return errors.New("the issuer cannot revoke a certificate")
+	}
+	res := certmagic.CertificateResource{CertificatePEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw})}
+	if err := revoker.Revoke(ctx, res, acme.ReasonKeyCompromise); err != nil {
+		return fmt.Errorf("revoke the certificate: %w", err)
+	}
+	return nil
+}
+
 // OnCertificateRenewal sends an event to the client each time the server renews one of the
 // requested certificates. The stream stays open until the client closes it.
 func (s *IssuerService) OnCertificateRenewal(
@@ -368,11 +383,20 @@ func (s *IssuerService) OnCertificateRenewal(
 				return err
 			}
 			if !open {
-				// The queue was full. The client connects again and then reconciles.
-				return status.Error(codes.Unavailable, "the client is too slow, connect again")
+				return s.streamClosed(ctx, m.ID)
 			}
 		}
 	}
+}
+
+// streamClosed returns the error that ends a closed renewal stream of the machine. An
+// administrator denied, revoked or deleted the machine, or the queue of the stream was full. Then
+// the client connects again and reconciles.
+func (s *IssuerService) streamClosed(ctx context.Context, machineID string) error {
+	if err := s.approved(ctx, machineID); err != nil {
+		return err
+	}
+	return status.Error(codes.Unavailable, "the client is too slow, connect again")
 }
 
 // markSeen records that the machine is connected. An open stream has no other call, so the
@@ -434,7 +458,8 @@ func (s *IssuerService) sendEvents(
 	if len(events) == 0 {
 		return nil
 	}
-	// A revoke does not close the stream, so each batch reads the state again.
+	// A revoke closes the stream with a notification. A notification can be lost, so each batch
+	// reads the state again.
 	if err := s.approved(ctx, m.ID); err != nil {
 		s.logger.WarnContext(ctx, "closed the renewal stream of a machine that is not approved", "machine_id", m.ID, "error", err)
 		return err

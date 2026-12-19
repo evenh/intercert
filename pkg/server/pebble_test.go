@@ -434,7 +434,7 @@ func (e *pebbleEnv) listen(t *testing.T) {
 	t.Helper()
 	logger := slog.New(slog.DiscardHandler)
 	for _, r := range e.replicas {
-		go listen(t.Context(), e.db, r.storage, r.issuer, logger)
+		go listen(t.Context(), e.db, r.storage, r.issuer, newAuthenticator(nil, logger), logger)
 	}
 }
 

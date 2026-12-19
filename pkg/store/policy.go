@@ -24,6 +24,8 @@ var (
 type EnrollmentKey struct {
 	config.EnrollmentKey
 
+	MaxUses   int32 // The largest number of machines that the key can enroll. 0 means no limit.
+	Uses      int32 // The number of machines that the key enrolled.
 	Created   time.Time
 	CreatedBy string
 }
@@ -46,10 +48,11 @@ func ListEnrollmentKeys(ctx context.Context, db Querier) ([]EnrollmentKey, error
 	keys, err := queryAll(ctx, db, func(rows *sql.Rows) (EnrollmentKey, error) {
 		var k EnrollmentKey
 		var expires sql.NullTime
-		err := rows.Scan(&k.Name, &k.SHA256, &expires, &k.Created, &k.CreatedBy)
-		k.Expires = expires.Time
+		var maxUses sql.NullInt32
+		err := rows.Scan(&k.Name, &k.SHA256, &expires, &maxUses, &k.Uses, &k.Created, &k.CreatedBy)
+		k.Expires, k.MaxUses = expires.Time, maxUses.Int32
 		return k, err
-	}, "SELECT key_name, sha256, expires, created, created_by FROM enrollment_keys ORDER BY created, key_name")
+	}, "SELECT key_name, sha256, expires, max_uses, uses, created, created_by FROM enrollment_keys ORDER BY created, key_name")
 	if err != nil {
 		return nil, fmt.Errorf("list the enrollment keys: %w", err)
 	}
@@ -60,9 +63,9 @@ func ListEnrollmentKeys(ctx context.Context, db Querier) ([]EnrollmentKey, error
 // ErrKeyExists.
 func AddEnrollmentKey(ctx context.Context, db Execer, k EnrollmentKey) error {
 	res, err := db.ExecContext(ctx, `
-		INSERT INTO enrollment_keys (key_name, sha256, expires, created_by)
-		VALUES ($1, $2, $3, $4) ON CONFLICT DO NOTHING`,
-		k.Name, k.SHA256, nullTime(k.Expires), k.CreatedBy)
+		INSERT INTO enrollment_keys (key_name, sha256, expires, max_uses, created_by)
+		VALUES ($1, $2, $3, nullif($4, 0), $5) ON CONFLICT DO NOTHING`,
+		k.Name, k.SHA256, nullTime(k.Expires), k.MaxUses, k.CreatedBy)
 	if err != nil {
 		return fmt.Errorf("add the enrollment key %s: %w", k.Name, err)
 	}
@@ -70,6 +73,66 @@ func AddEnrollmentKey(ctx context.Context, db Execer, k EnrollmentKey) error {
 		return fmt.Errorf("add the enrollment key %s: %w", k.Name, ErrKeyExists)
 	}
 	return nil
+}
+
+// ErrKeyUsedUp is the error of EnrollWithKey when the enrollment key cannot enroll one more
+// machine. The key expired, it has no uses left, or it does not exist.
+var ErrKeyUsedUp = errors.New("the enrollment key cannot enroll one more machine")
+
+// EnrollWithKey does the same as EnrollMachine, or EnrollPendingMachine if m.State is pending.
+// In the same transaction, it counts a use of the enrollment key m.EnrollmentKey if the machine
+// is new or had another key. An enrollment of a machine that has this key already counts no use,
+// so a repeated call is idempotent. If the key cannot enroll one more machine, the error wraps
+// ErrKeyUsedUp and nothing changes. The lock on the row of the key makes the check and the count
+// one step, also for parallel calls on other replicas.
+func EnrollWithKey(ctx context.Context, db *sql.DB, m Machine, pendingLimit int) (Machine, error) {
+	var stored Machine
+	err := InTx(ctx, db, func(tx *sql.Tx) error {
+		isNew, err := useEnrollmentKey(ctx, tx, m)
+		if err != nil {
+			return err
+		}
+		if isNew && m.State == MachinePending {
+			if err = checkPendingLimit(ctx, tx, pendingLimit); err != nil {
+				return err
+			}
+		}
+		stored, err = EnrollMachine(ctx, tx, m)
+		return err
+	})
+	return stored, err
+}
+
+// useEnrollmentKey counts a use of the key m.EnrollmentKey if the machine m is new or had another
+// key. It reports whether the machine is new.
+func useEnrollmentKey(ctx context.Context, tx *sql.Tx, m Machine) (bool, error) {
+	// Lock the key before the machine is read. A parallel enrollment of the same machine with
+	// the key then sees the machine that the first enrollment added.
+	var usable bool
+	err := tx.QueryRowContext(ctx, `
+		SELECT (max_uses IS NULL OR uses < max_uses) AND (expires IS NULL OR expires > now())
+		FROM enrollment_keys WHERE key_name = $1 FOR UPDATE`, m.EnrollmentKey).Scan(&usable)
+	if errors.Is(err, sql.ErrNoRows) {
+		return false, fmt.Errorf("enroll machine %s: the key %s does not exist: %w", m.ID, m.EnrollmentKey, ErrKeyUsedUp)
+	}
+	if err != nil {
+		return false, fmt.Errorf("lock the enrollment key %s: %w", m.EnrollmentKey, err)
+	}
+	old, err := LookupMachine(ctx, tx, m.ID)
+	isNew := errors.Is(err, ErrMachineNotFound)
+	if err != nil && !isNew {
+		return false, err
+	}
+	if !isNew && old.EnrollmentKey == m.EnrollmentKey {
+		return false, nil
+	}
+	if !usable {
+		return false, fmt.Errorf("enroll machine %s: the key %s expired or has no uses left: %w", m.ID, m.EnrollmentKey, ErrKeyUsedUp)
+	}
+	if _, err = tx.ExecContext(ctx, "UPDATE enrollment_keys SET uses = uses + 1 WHERE key_name = $1", m.EnrollmentKey); err != nil {
+		return false, fmt.Errorf("count a use of the enrollment key %s: %w", m.EnrollmentKey, err)
+	}
+	return isNew, nil
 }
 
 // DeleteEnrollmentKey deletes the key with the name. Machines that enrolled with it keep their

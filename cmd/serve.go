@@ -55,6 +55,8 @@ func init() {
 	flags.String("database-url", "", "Postgres connection URL. The database keeps all server state")
 	flags.Int("database-max-connections", defaultDatabaseMaxConns, "The most connections of one replica to the database")
 	flags.String("encryption-key-file", "", "File with the base64-encoded 32-byte key that encrypts stored values (openssl rand -base64 32)")
+	flags.String("previous-encryption-key-file", "",
+		"File with the encryption key before a key rotation. The server can decrypt values with it, but does not encrypt with it")
 	flags.String("hostname", "", "DNS name of the server. Without --tls-cert-file, the server gets its own certificate for this name")
 	flags.String("tls-cert-file", "", "PEM file with the server certificate, for example from cert-manager")
 	flags.String("tls-key-file", "", "PEM file with the private key of the server certificate")
@@ -67,6 +69,7 @@ func init() {
 	flags.Duration("history-retention", defaultHistoryRetention,
 		"How long the database keeps the audit, the ACME events and the orders of the machines. Not less than 168h (7 days)")
 	flags.String("http-addr", ":6301", "Address of the HTTP listener for /healthz, /readyz and /metrics")
+	flags.String("metrics-token-file", "", "File with the bearer token that /metrics requires. Without it, /metrics requires no token")
 	flags.Duration("shutdown-delay", defaultShutdownDelay, "Time between SIGTERM and the stop of the gRPC listener. In this time /readyz gives 503")
 	flags.StringSlice("trusted-proxies", nil, "Networks (CIDR) that can send a PROXY v2 header. Without it, the server refuses each header")
 	flags.Duration("dns-propagation-delay", 0, "Time to wait after the server writes a DNS-01 record and before it checks propagation")
@@ -86,21 +89,23 @@ var serveCmd = &cobra.Command{
 		defer stop()
 
 		c := config.ServerConfig{
-			Port:              viper.GetInt("server.port"),
-			HTTPAddr:          viper.GetString("server.http-addr"),
-			ShutdownDelay:     viper.GetDuration("server.shutdown-delay"),
-			Agree:             viper.GetBool("server.agree"),
-			Directory:         viper.GetString("server.directory"),
-			EABKeyID:          viper.GetString("server.eab-key-id"),
-			EABMACKeyFile:     viper.GetString("server.eab-mac-key-file"),
-			DNSProvider:       viper.GetString("server.dns-provider"),
-			Domains:           viper.GetStringSlice("server.domains"),
-			Email:             viper.GetString("server.email"),
-			DatabaseURL:       viper.GetString("server.database-url"),
-			DatabaseMaxConns:  viper.GetInt("server.database-max-connections"),
-			EncryptionKeyFile: viper.GetString("server.encryption-key-file"),
-			ExpiryCheckAt:     viper.GetDuration("server.expiry"),
-			HistoryRetention:  viper.GetDuration("server.history-retention"),
+			Port:                      viper.GetInt("server.port"),
+			HTTPAddr:                  viper.GetString("server.http-addr"),
+			MetricsTokenFile:          viper.GetString("server.metrics-token-file"),
+			ShutdownDelay:             viper.GetDuration("server.shutdown-delay"),
+			Agree:                     viper.GetBool("server.agree"),
+			Directory:                 viper.GetString("server.directory"),
+			EABKeyID:                  viper.GetString("server.eab-key-id"),
+			EABMACKeyFile:             viper.GetString("server.eab-mac-key-file"),
+			DNSProvider:               viper.GetString("server.dns-provider"),
+			Domains:                   viper.GetStringSlice("server.domains"),
+			Email:                     viper.GetString("server.email"),
+			DatabaseURL:               viper.GetString("server.database-url"),
+			DatabaseMaxConns:          viper.GetInt("server.database-max-connections"),
+			EncryptionKeyFile:         viper.GetString("server.encryption-key-file"),
+			PreviousEncryptionKeyFile: viper.GetString("server.previous-encryption-key-file"),
+			ExpiryCheckAt:             viper.GetDuration("server.expiry"),
+			HistoryRetention:          viper.GetDuration("server.history-retention"),
 
 			Hostname:           viper.GetString("server.hostname"),
 			TLSCertFile:        viper.GetString("server.tls-cert-file"),

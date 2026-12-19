@@ -9,6 +9,7 @@ import (
 	"errors"
 	"io/fs"
 	"log/slog"
+	"maps"
 	"os"
 	"slices"
 	"sync"
@@ -85,9 +86,9 @@ func randomHex(t *testing.T, n int) string {
 	return hex.EncodeToString(b)
 }
 
-func newTestStorage(t *testing.T, db *sql.DB, key []byte) *PostgresStorage {
+func newTestStorage(t *testing.T, db *sql.DB, key []byte, previousKeys ...[]byte) *PostgresStorage {
 	t.Helper()
-	s, err := NewPostgresStorage(db, key, slog.New(slog.DiscardHandler))
+	s, err := NewPostgresStorage(db, key, slog.New(slog.DiscardHandler), previousKeys...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -405,5 +406,97 @@ func TestReadEncryptionKey(t *testing.T) {
 		if err == nil && !bytes.Equal(key, testKey(1)) {
 			t.Errorf("%s: key = %x", name, key)
 		}
+	}
+}
+
+// TestStoragePreviousKey makes sure that Load decrypts a value of the previous key, and that Store
+// uses only the current key.
+func TestStoragePreviousKey(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	ctx := t.Context()
+	if err := newTestStorage(t, db, testKey(1)).Store(ctx, "old", []byte("old value")); err != nil {
+		t.Fatal(err)
+	}
+	s := newTestStorage(t, db, testKey(2), testKey(1))
+	if got, err := s.Load(ctx, "old"); err != nil || string(got) != "old value" {
+		t.Fatalf("Load with the previous key = %q, %v", got, err)
+	}
+	if err := s.Store(ctx, "new", []byte("new value")); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := newTestStorage(t, db, testKey(2)).Load(ctx, "new"); err != nil || string(got) != "new value" {
+		t.Fatalf("Load with the current key only = %q, %v, want the value of Store", got, err)
+	}
+	if _, err := newTestStorage(t, db, testKey(1)).Load(ctx, "new"); err == nil {
+		t.Fatal("Store used the previous key")
+	}
+}
+
+// storedRows returns the ciphertext and the modified time of each value in db.
+func storedRows(t *testing.T, db *sql.DB) map[string][2]string {
+	t.Helper()
+	rows, err := queryAll(t.Context(), db, func(rows *sql.Rows) ([3]string, error) {
+		var r [3]string
+		err := rows.Scan(&r[0], &r[1], &r[2])
+		return r, err
+	}, "SELECT storage_key, encode(ciphertext, 'hex'), modified::text FROM certmagic_data")
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string][2]string{}
+	for _, r := range rows {
+		got[r[0]] = [2]string{r[1], r[2]}
+	}
+	return got
+}
+
+// TestRotateEncryptionKey makes sure that the rotation encrypts each value with the current key,
+// keeps the modified time, and changes nothing if a value decrypts with no key.
+func TestRotateEncryptionKey(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	ctx := t.Context()
+	values := map[string]string{"a": "value a", "b/c": "value c", "d": ""}
+	for key, value := range values {
+		if err := newTestStorage(t, db, testKey(1)).Store(ctx, key, []byte(value)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The rotation encrypts "0" again before it finds "a", which no key decrypts.
+	if err := newTestStorage(t, db, testKey(3)).Store(ctx, "0", []byte("value 0")); err != nil {
+		t.Fatal(err)
+	}
+	before := storedRows(t, db)
+	if _, _, err := newTestStorage(t, db, testKey(2), testKey(3)).RotateEncryptionKey(ctx); err == nil {
+		t.Fatal("the rotation with a wrong previous key gave no error")
+	}
+	if !maps.Equal(storedRows(t, db), before) {
+		t.Fatal("a failed rotation changed the stored values")
+	}
+	if err := newTestStorage(t, db, testKey(3)).Delete(ctx, "0"); err != nil {
+		t.Fatal(err)
+	}
+
+	rotated := newTestStorage(t, db, testKey(2), testKey(1))
+	if err := rotated.Store(ctx, "e", []byte("value e")); err != nil {
+		t.Fatal(err)
+	}
+	rewritten, current, err := rotated.RotateEncryptionKey(ctx)
+	if err != nil || rewritten != len(values) || current != 1 {
+		t.Fatalf("RotateEncryptionKey = %d, %d, %v, want %d, 1", rewritten, current, err, len(values))
+	}
+	after := storedRows(t, db)
+	for key, value := range values {
+		got, loadErr := newTestStorage(t, db, testKey(2)).Load(ctx, key)
+		if loadErr != nil || string(got) != value {
+			t.Errorf("Load(%s) with the new key only = %q, %v, want %q", key, got, loadErr, value)
+		}
+		if after[key][0] == before[key][0] || after[key][1] != before[key][1] {
+			t.Errorf("%s: the ciphertext did not change or the modified time changed", key)
+		}
+	}
+	if rewritten, current, err = rotated.RotateEncryptionKey(ctx); err != nil || rewritten != 0 || current != len(values)+1 {
+		t.Fatalf("second RotateEncryptionKey = %d, %d, %v, want 0, %d", rewritten, current, err, len(values)+1)
 	}
 }

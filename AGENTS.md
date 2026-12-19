@@ -18,7 +18,7 @@ TLS-ALPN-01 challenges.
 
 | Path | Contents |
 |---|---|
-| `main.go`, `cmd/` | Cobra commands: `serve`, `client`, `client enroll`, `admin` (the admin API with a device login: machines, keys, policy, renew, audit), `version`. Viper reads the configuration from `--config` or `~/.intercert/config.yaml`. `client --service` runs under the Windows service control manager. |
+| `main.go`, `cmd/` | Cobra commands: `serve`, `serve rotate-encryption-key`, `client`, `client enroll`, `admin` (the admin API with a device login: machines, keys, policy, renew, audit), `version`. Viper reads the configuration from `--config` or `~/.intercert/config.yaml`. `client --service` runs under the Windows service control manager. |
 | `proto/api/v1alpha1/` | API definition, one file for each service: `issuer.proto`, `enrollment.proto`, `admin.proto`. `certificate.proto` has the messages that they share. Run `make proto` after a change (`buf` is necessary). |
 | `pkg/api/v1alpha1/` | Generated code. Do not edit it by hand. |
 | `pkg/server/` | Issuer service (CertMagic), policy (domain allowlist in the configuration, enrollment keys, rules and defaults in the database), enrollment service, distribution of renewal events, the audit, metrics (`metrics.go` for gRPC and the HTTP listener, `dbmetrics.go` for the metrics from the database) and auth interceptors, the admin API (`admin.go`, `admin_policy.go` for keys and rules, `admin_settings.go` for the settings, `insights.go` for the Insights page and the record of ACME orders), the HTTP listener (`/healthz`, `/readyz`, `/metrics`), the PROXY v2 listener (`proxyproto.go`), the web UI (`ui.go`, `ui_policy.go`, templates and static files in `web/`), the server certificate sources. |
@@ -258,6 +258,15 @@ each DNS name.
   down. Do not use a notification as the only way to tell a replica or a client about a change.
   `Listen` pings its connection and calls `gap` after a new connection, so that the replica sends
   again what changed. The client asks for each certificate after each new renewal stream.
+- Deny, revoke and delete send `ChannelMachine`. Each replica then drops the machine from the auth
+  cache and ends its renewal streams. After a gap, the replica drops the whole cache. The cache TTL
+  of 30 seconds is the fallback.
+- A revoke as compromised renews each name of the machine with `forceRenew`, and revokes the old
+  certificate at the CA only after the renewal works (`replaceKey`). Do not revoke a certificate
+  that the machines still need.
+- An enrollment key can have a use limit. `useEnrollmentKey` counts a use in the transaction of the
+  enrollment. A used-up key gives the same error as an unknown key. A used-up key does not change
+  the decisions for the machines that enrolled with it.
 - The server logs the start and the end of each ACME order (`trackOrder`) and keeps the orders that run
   now in `acme_orders`. Certificates are in `certificate_history` as data only, never the certificate
   or the key. Add each new history table to `store.Prune`.

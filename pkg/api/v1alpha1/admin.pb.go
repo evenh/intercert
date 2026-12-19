@@ -722,8 +722,12 @@ func (x *DenyMachineResponse) GetMachine() *Machine {
 }
 
 type RevokeMachineRequest struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	MachineId     string                 `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
+	state     protoimpl.MessageState `protogen:"open.v1"`
+	MachineId string                 `protobuf:"bytes,1,opt,name=machine_id,json=machineId,proto3" json:"machine_id,omitempty"`
+	// If true, the machine or its keys can be in the hands of an attacker. The server then gets a
+	// new key and certificate for each name of the machine, and revokes the old certificates at
+	// the CA. The other machines with these names get the new certificates.
+	Compromised   bool `protobuf:"varint,2,opt,name=compromised,proto3" json:"compromised,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -765,9 +769,19 @@ func (x *RevokeMachineRequest) GetMachineId() string {
 	return ""
 }
 
+func (x *RevokeMachineRequest) GetCompromised() bool {
+	if x != nil {
+		return x.Compromised
+	}
+	return false
+}
+
 type RevokeMachineResponse struct {
-	state         protoimpl.MessageState `protogen:"open.v1"`
-	Machine       *Machine               `protobuf:"bytes,1,opt,name=machine,proto3" json:"machine,omitempty"`
+	state   protoimpl.MessageState `protogen:"open.v1"`
+	Machine *Machine               `protobuf:"bytes,1,opt,name=machine,proto3" json:"machine,omitempty"`
+	// The names that get a new key, if compromised is true. The renewals continue after the
+	// response.
+	RenewingNames []string `protobuf:"bytes,2,rep,name=renewing_names,json=renewingNames,proto3" json:"renewing_names,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -805,6 +819,13 @@ func (*RevokeMachineResponse) Descriptor() ([]byte, []int) {
 func (x *RevokeMachineResponse) GetMachine() *Machine {
 	if x != nil {
 		return x.Machine
+	}
+	return nil
+}
+
+func (x *RevokeMachineResponse) GetRenewingNames() []string {
+	if x != nil {
+		return x.RenewingNames
 	}
 	return nil
 }
@@ -1599,7 +1620,11 @@ type EnrollmentKey struct {
 	// In Unix seconds.
 	Created int64 `protobuf:"varint,3,opt,name=created,proto3" json:"created,omitempty"`
 	// The subject and the name of the administrator. "configuration" for the initial policy.
-	CreatedBy     string `protobuf:"bytes,4,opt,name=created_by,json=createdBy,proto3" json:"created_by,omitempty"`
+	CreatedBy string `protobuf:"bytes,4,opt,name=created_by,json=createdBy,proto3" json:"created_by,omitempty"`
+	// The largest number of machines that the key can enroll. 0 if there is no limit.
+	MaxUses int32 `protobuf:"varint,5,opt,name=max_uses,json=maxUses,proto3" json:"max_uses,omitempty"`
+	// The number of machines that the key enrolled.
+	Uses          int32 `protobuf:"varint,6,opt,name=uses,proto3" json:"uses,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1660,6 +1685,20 @@ func (x *EnrollmentKey) GetCreatedBy() string {
 		return x.CreatedBy
 	}
 	return ""
+}
+
+func (x *EnrollmentKey) GetMaxUses() int32 {
+	if x != nil {
+		return x.MaxUses
+	}
+	return 0
+}
+
+func (x *EnrollmentKey) GetUses() int32 {
+	if x != nil {
+		return x.Uses
+	}
+	return 0
 }
 
 type ListEnrollmentKeysRequest struct {
@@ -1748,7 +1787,10 @@ type CreateEnrollmentKeyRequest struct {
 	// 1 to 64 lowercase letters, digits, '.', '-' or '_'.
 	Name string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
 	// In Unix seconds. 0 for a key that does not expire. A time in the past is not valid.
-	Expires       int64 `protobuf:"varint,2,opt,name=expires,proto3" json:"expires,omitempty"`
+	Expires int64 `protobuf:"varint,2,opt,name=expires,proto3" json:"expires,omitempty"`
+	// The largest number of machines that the key can enroll. 0 for no limit. 1 makes a key
+	// that works one time.
+	MaxUses       int32 `protobuf:"varint,3,opt,name=max_uses,json=maxUses,proto3" json:"max_uses,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -1793,6 +1835,13 @@ func (x *CreateEnrollmentKeyRequest) GetName() string {
 func (x *CreateEnrollmentKeyRequest) GetExpires() int64 {
 	if x != nil {
 		return x.Expires
+	}
+	return 0
+}
+
+func (x *CreateEnrollmentKeyRequest) GetMaxUses() int32 {
+	if x != nil {
+		return x.MaxUses
 	}
 	return 0
 }
@@ -3681,12 +3730,14 @@ const file_api_v1alpha1_admin_proto_rawDesc = "" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\"F\n" +
 	"\x13DenyMachineResponse\x12/\n" +
-	"\amachine\x18\x01 \x01(\v2\x15.api.v1alpha1.MachineR\amachine\"5\n" +
+	"\amachine\x18\x01 \x01(\v2\x15.api.v1alpha1.MachineR\amachine\"W\n" +
 	"\x14RevokeMachineRequest\x12\x1d\n" +
 	"\n" +
-	"machine_id\x18\x01 \x01(\tR\tmachineId\"H\n" +
+	"machine_id\x18\x01 \x01(\tR\tmachineId\x12 \n" +
+	"\vcompromised\x18\x02 \x01(\bR\vcompromised\"o\n" +
 	"\x15RevokeMachineResponse\x12/\n" +
-	"\amachine\x18\x01 \x01(\v2\x15.api.v1alpha1.MachineR\amachine\"5\n" +
+	"\amachine\x18\x01 \x01(\v2\x15.api.v1alpha1.MachineR\amachine\x12%\n" +
+	"\x0erenewing_names\x18\x02 \x03(\tR\rrenewingNames\"5\n" +
 	"\x14DeleteMachineRequest\x12\x1d\n" +
 	"\n" +
 	"machine_id\x18\x01 \x01(\tR\tmachineId\"\x17\n" +
@@ -3734,19 +3785,22 @@ const file_api_v1alpha1_admin_proto_rawDesc = "" +
 	"\x17RenewCertificateRequest\x12\x19\n" +
 	"\bdns_name\x18\x01 \x01(\tR\adnsName\"[\n" +
 	"\x18RenewCertificateResponse\x12?\n" +
-	"\vcertificate\x18\x01 \x01(\v2\x1d.api.v1alpha1.CertificateInfoR\vcertificate\"v\n" +
+	"\vcertificate\x18\x01 \x01(\v2\x1d.api.v1alpha1.CertificateInfoR\vcertificate\"\xa5\x01\n" +
 	"\rEnrollmentKey\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
 	"\aexpires\x18\x02 \x01(\x03R\aexpires\x12\x18\n" +
 	"\acreated\x18\x03 \x01(\x03R\acreated\x12\x1d\n" +
 	"\n" +
-	"created_by\x18\x04 \x01(\tR\tcreatedBy\"\x1b\n" +
+	"created_by\x18\x04 \x01(\tR\tcreatedBy\x12\x19\n" +
+	"\bmax_uses\x18\x05 \x01(\x05R\amaxUses\x12\x12\n" +
+	"\x04uses\x18\x06 \x01(\x05R\x04uses\"\x1b\n" +
 	"\x19ListEnrollmentKeysRequest\"M\n" +
 	"\x1aListEnrollmentKeysResponse\x12/\n" +
-	"\x04keys\x18\x01 \x03(\v2\x1b.api.v1alpha1.EnrollmentKeyR\x04keys\"J\n" +
+	"\x04keys\x18\x01 \x03(\v2\x1b.api.v1alpha1.EnrollmentKeyR\x04keys\"e\n" +
 	"\x1aCreateEnrollmentKeyRequest\x12\x12\n" +
 	"\x04name\x18\x01 \x01(\tR\x04name\x12\x18\n" +
-	"\aexpires\x18\x02 \x01(\x03R\aexpires\"d\n" +
+	"\aexpires\x18\x02 \x01(\x03R\aexpires\x12\x19\n" +
+	"\bmax_uses\x18\x03 \x01(\x05R\amaxUses\"d\n" +
 	"\x1bCreateEnrollmentKeyResponse\x12-\n" +
 	"\x03key\x18\x01 \x01(\v2\x1b.api.v1alpha1.EnrollmentKeyR\x03key\x12\x16\n" +
 	"\x06secret\x18\x02 \x01(\tR\x06secret\"0\n" +

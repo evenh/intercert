@@ -41,8 +41,8 @@ func makeStorage(dir string) error {
 	return nil
 }
 
-// checkOwner returns an error if the owner of dir is not SYSTEM, the Administrators or the
-// user of the process.
+// checkOwner returns an error if the owner of the file or directory dir is not SYSTEM, the
+// Administrators or the user of the process.
 func checkOwner(dir string) error {
 	sd, err := windows.GetNamedSecurityInfo(dir, windows.SE_FILE_OBJECT, windows.OWNER_SECURITY_INFORMATION)
 	if err != nil {
@@ -68,6 +68,15 @@ func checkOwner(dir string) error {
 			return nil
 		}
 	}
-	return fmt.Errorf("the storage directory %s has the owner %s: "+
+	return fmt.Errorf("%s has the owner %s: "+
 		"set the owner to SYSTEM, the Administrators or the user of the client", dir, owner)
+}
+
+// CheckConfigFile returns an error if the owner of the configuration file at path is not SYSTEM,
+// the Administrators or the user of the client. The configuration gives the commands of the
+// hooks, which run as the client.
+// ponytail: the owner only. A DACL that gives write access to other users passes. Read the DACL
+// with GetEffectiveRightsFromAcl if a machine needs it.
+func CheckConfigFile(path string) error {
+	return checkOwner(path)
 }

@@ -125,8 +125,9 @@ These controls limit the risk:
 - An administrator makes an enrollment key in the UI or with `intercert admin key-create`. The
   server shows the key one time and keeps only the hash. The page that shows the key sends
   `Cache-Control: no-store`.
-- A key can have an expiry date. A key can enroll many machines until it expires or an
-  administrator deletes it.
+- A key can have an expiry time and a use limit. A key with the use limit 1 works one time. The
+  limit counts each new machine. The check and the count are in the transaction of the
+  enrollment, so two replicas cannot both use the last use.
 - A key alone approves nothing. A rule that matches the key must allow the machine.
 - A refused key always gives the same error to the caller. The server log tells the reason.
 - At most 1000 machines can be pending. The hostname is fixed at the first enrollment.
@@ -194,19 +195,19 @@ There are two audit records:
 
 | Threat | Mitigation | Residual risk |
 |---|---|---|
-| A machine is stolen | Revoke or delete the machine. All replicas refuse it in 30 seconds. Then do a forced renewal of its names, so that the other machines get a new key. | The certificates on the stolen machine stay valid at the CA until they expire. intercert cannot revoke a certificate at the CA. |
+| A machine is stolen | Revoke the machine as compromised. All replicas refuse it at once. The server gets a new key for each name of the machine and revokes the old certificates at the CA. | An older certificate of a name, from before its last renewal, stays valid. The server keeps only the newest certificate. A name that the machine got and never reported is not renewed. |
 | A machine is compromised | The machine has only the names that the policy allows for it. Per-machine limits stop a flood of new names. | The attacker has the private keys of these names. Other machines with the same name share the key. Names have no owner, so a rule that allows a pattern allows each name under it. |
-| An enrollment key is stolen | The server keeps only the hash. A key can expire. A rule can limit a key to names and source networks. Delete the key to stop new enrollments. | Until the delete, the key can enroll more machines. If a rule with `allow` matches the key, these machines get the names of the rule at once. |
-| A malicious administrator | Each decision is in `admin_audit` and in the stdout log, with the subject from the token. | One `admin` can make a key, add a rule and approve a machine alone. There is no second approval. An administrator with database access can change `admin_audit`. |
+| An enrollment key is stolen | The server keeps only the hash. A key can expire at a given time and can have a use limit, for example one use. A rule can limit a key to names and source networks. Delete the key to stop new enrollments. | Until the delete, the key can enroll machines up to its limit. If a rule with `allow` matches the key, these machines get the names of the rule at once. |
+| A malicious administrator | Each decision is in `admin_audit` and in the stdout log, with the subject from the token. A trigger refuses each change of an `admin_audit` entry. | One `admin` can make a key, add a rule and approve a machine alone. There is no second approval. A database administrator can remove the trigger or delete entries. |
 | A server replica or pod is compromised | Non-root image, read-only root filesystem, egress rules of the platform. | The attacker has the encryption key, the database password, the DNS credentials and so all private keys. This is the main residual risk. |
 | A database dump is stolen | Each secret is AES-256-GCM ciphertext. The encryption key is not in the database. Enrollment keys are hashes of 256 random bits. | Hostnames, addresses, DNS names, the policy and the audit are plaintext. |
-| The encryption key file is stolen | The key alone has no data. | With the database, the attacker has all private keys. intercert cannot change the encryption key (see section 11). |
+| The encryption key file is stolen | The key alone has no data. Rotate the key (section 9). | With a database backup from before the rotation, the attacker has the private keys of that time. |
 | The DNS provider credentials are stolen | They stay on the server. Machines never get them. | The attacker can get certificates for each name in the zones of the token, from each CA. Use a token with the smallest scope that the provider allows. |
 | A network attacker | TLS 1.3 with client certificates. The client makes sure that the server certificate chains to the system roots or to `client.server-ca-file`. The server accepts a PROXY header only from `server.trusted-proxies`. | A host in a trusted network can send a false source address. The address is only for the `cidrs` rules and the log. |
 | Server-side request forgery through `CheckCertificate` | The server connects only to a name that has its own certificate in storage. A failed connection shows a general message. | A viewer can make the server connect to each port of such a name. Outbound rules of the platform must limit this. |
 | The CA is down, or a rate limit applies | The server renews at about 1/3 of the lifetime left. A failed order pauses the name, from 10 minutes up to 32 hours. The server counts the orders against the limits. | A long outage of the CA can let certificates expire. Orders of other ACME clients on the same account are not in the count. |
 | The server is down | The machines keep their files and keep serving. The client never removes an output. | No renewal and no new name until the server comes back (see section 8). |
-| A hook is abused | Hooks come only from the local configuration file, never from the server. The client runs a hook without a shell. The systemd unit runs the client as the user `intercert`, and polkit lets it reload only web server units. | A person who can write the configuration file can run commands as the user of the client. On Windows this user is LocalSystem. |
+| A hook is abused | Hooks come only from the local configuration file, never from the server. The client refuses a configuration file that another user can change. The client runs a hook without a shell. The systemd unit runs the client as the user `intercert`, and polkit lets it reload only web server units. | On Windows the client makes sure of the owner of the file only, not of its access list. A user with write access to the file can run commands as LocalSystem. |
 | An enrollment flood | `Enroll` is public. At most 1000 machines can be pending. | A flood can fill the pending list, and then a new machine without an `allow` rule cannot enroll. |
 
 ## 8. Availability
@@ -225,9 +226,15 @@ an outage of the server, the database, the CA or the DNS provider:
 
 | Lifetime | Renewal starts with this time left, the longest outage without an expiry |
 |---|---|
-| 90 days (Let's Encrypt today) | about 30 days |
-| 100 days (CA/Browser Forum limit from March 2027) | about 33 days |
-| 47 days (CA/Browser Forum limit from March 2029) | about 16 days |
+| 90 days (Let's Encrypt until 10 February 2027) | about 30 days |
+| 100 days (CA/Browser Forum limit from 15 March 2027) | about 33 days |
+| 64 days (Let's Encrypt from 10 February 2027) | about 21 days |
+| 47 days (CA/Browser Forum limit from 15 March 2029) | about 16 days |
+| 45 days (Let's Encrypt from 16 February 2028) | about 15 days |
+
+The CA/Browser Forum limits come from ballot SC-081. The same ballot reduces the time that a CA can
+reuse a domain validation to 10 days from 15 March 2029. The Let's Encrypt dates come from its page
+"Upcoming Features".
 
 The server stops the renewal of a name that no approved machine reported in 7 days. If such a
 machine comes back, its request makes the server manage the name again. The alert rules in
@@ -241,7 +248,8 @@ cases.
 
 | Secret | How |
 |---|---|
-| Encryption key | File, `server.encryption-key-file`. Make it with `openssl rand -base64 32`. |
+| Encryption key | File, `server.encryption-key-file`. Make it with `openssl rand -base64 32`. During a rotation, also `server.previous-encryption-key-file`. |
+| Metrics token | Optional file, `server.metrics-token-file`. |
 | Database password | `PGPASSWORD`, `PGPASSFILE`, or the URL. |
 | DNS provider credentials | Environment (`DO_AUTH_TOKEN`, `AWS_*`), a file (`GOOGLE_APPLICATION_CREDENTIALS`), or the role of the platform (IRSA, Workload Identity). |
 | OIDC client secret | File, `server.oidc.client-secret-file`. Optional, the UI uses PKCE. |
@@ -256,11 +264,27 @@ cases.
   one time each hour for each name.
 - **Identity certificates:** the clients renew them automatically.
 - **Enrollment keys:** make a new key, change the rules, then delete the old key.
+- **Encryption key:** see the procedure below.
 - **Server certificate from files:** replace the files. The server loads them in one minute.
 - **DNS credentials, database password, OIDC client secret:** replace the value and restart the
   replicas.
-- The encryption key, the identity CA and the session key of the UI have no rotation (see
-  section 11).
+- The identity CA and the session key of the UI have no rotation (see section 11).
+
+To rotate the encryption key:
+
+1. Make a new key: `openssl rand -base64 32 > new.key`.
+2. Set `server.encryption-key-file` to the new key. Set `server.previous-encryption-key-file` to
+   the old key.
+3. Deploy all replicas with this configuration. Each replica can then read values of both keys.
+4. Run `intercert serve rotate-encryption-key` with the same configuration. The command encrypts
+   each value again with the new key, in one transaction. It tells how many values it changed.
+5. If the command gives an error, a value decrypts with neither key. The command changes nothing.
+   Make sure that the two key files are correct, then run the command again.
+6. Remove `server.previous-encryption-key-file` from the configuration and deploy again.
+7. Keep the old key until the database backups that use it expire.
+
+The replicas can run during the rotation. If you run the command again, it changes only the values
+that do not use the new key.
 
 ### Backup and restore
 
@@ -272,12 +296,23 @@ cases.
 
 ### Revoke a machine
 
-1. Revoke the machine in the UI, or run `intercert admin revoke <machine ID>`.
-2. If the OIDC provider is not available, use the break-glass SQL in the README ("Certificate
-   check").
-3. If the private keys on the machine are compromised, run `intercert admin renew` for each of its
-   names.
-4. If the CA must revoke a certificate, use the portal of the CA or another ACME client.
+1. Revoke the machine in the UI, or run `intercert admin revoke <machine ID>`. All replicas refuse
+   the machine at once and end its renewal streams. If a replica does not get the notification,
+   the revoke takes effect there in 30 seconds.
+2. If the machine or its keys can be in the hands of an attacker, use **Revoke as compromised** in
+   the UI, or add `--compromised`. Then, for each name of the machine that has a certificate:
+   - The server gets a new key and a new certificate. The other machines with the name get them.
+   - After the renewal works, the server revokes the old certificate at the CA with the reason
+     keyCompromise.
+   - If the renewal fails, the old certificate stays valid, so that the other machines keep a
+     certificate that works.
+3. The names of a machine are the names that it reported, the names that an administrator
+   allowed for it and the names that it ordered. The renewals continue after the command returns.
+4. Read the result in the audit: `replace_key` or `replace_key_failed` with the reason, one entry
+   for each name. If a name failed, revoke the machine as compromised again.
+5. The limits of the CA and the limit of one forced renewal of a name each hour apply.
+6. If the OIDC provider is not available, use the break-glass SQL in the README ("Certificate
+   check"). The break-glass SQL does not renew or revoke certificates.
 
 ## 10. Hardening checklist for Kubernetes
 
@@ -293,8 +328,12 @@ cases.
 - Set `server.trusted-proxies` to the networks of the load balancers only.
 - Remove port 6300 from a service mesh sidecar if the load balancer sends a PROXY header.
 - Expose only the UI of port 6301, through a reverse proxy with TLS. Do not expose `/metrics`.
+- Set `server.metrics-token-file`, and give the token to Prometheus (`authorization:
+  credentials_file`).
 - If the reverse proxy is not Envoy, remove the header `X-Envoy-External-Address`.
-- Use `sslmode=verify-full` in `server.database-url`.
+- Use `sslmode=verify-full` in `server.database-url`. If the connection is not verified and the
+  host is not local, the server logs a warning at start. In a service mesh with mTLS, for example
+  Istio, a plain `sslmode` is normal.
 - Give intercert its own database and its own database role.
 - Use app roles for `admin-roles` and `viewer-roles`. Give `admin` to few people.
 - Give the DNS token access only to the zones in the domain allowlist, if the provider allows it.
@@ -304,29 +343,29 @@ cases.
 
 ## 11. Known limits and open issues
 
-- **No revocation at the CA.** intercert has no command to revoke a certificate at the CA. A
-  revoked machine keeps valid certificates until they expire.
-- **No rotation of the encryption key.** No command encrypts the stored values with a new key.
+- **Only the newest certificate can be revoked.** A compromised revoke revokes the current
+  certificate of each name. The server keeps no older certificate, so an older certificate on the
+  machine stays valid until it expires.
 - **No rotation of the identity CA.** The server trusts one identity CA. A new CA makes all
   machines enroll again. The generated CA is valid for 10 years.
 - **No rotation of the UI session key**, and no revocation of a session. A logout removes the
   cookie from the browser only. A copied cookie stays valid for up to 8 hours. A changed role
   applies at the next login.
 - **No two-person rule.** One administrator can make a key, allow it and approve machines.
-- **Enrollment keys have many uses.** A key works until it expires or an administrator deletes it.
-- **The audit table is not tamper-proof.** The server role and the database administrators can
-  change `admin_audit`. Retention removes old rows. The stdout log in a SIEM is the copy that you
-  can protect.
+- **The audit table is not tamper-proof.** A trigger refuses a change of an entry, but the server
+  role can delete entries, and a database administrator can remove the trigger. Retention removes
+  old rows. The stdout log in a SIEM is the copy that you can protect.
 - **Machine calls are not in the database audit.** They are only in the stdout log.
 - **The database role needs DDL rights.** Each replica applies the migrations at start, so the
   role must own the schema.
-- **TLS to Postgres is not enforced.** The `sslmode` of the URL decides.
-- **Port 6301 has no TLS and no authentication for `/metrics`.** The platform must protect it.
-- **A revoke takes up to 30 seconds** on each replica, because of the cache of machine states.
+- **TLS to Postgres is not enforced.** The `sslmode` of the URL decides. The server only logs a
+  warning.
+- **Port 6301 has no TLS.** The platform must protect it. `/metrics` needs a token only if
+  `server.metrics-token-file` is set.
 - **The PROXY header has no protection.** Each host in `server.trusted-proxies` can set the source
   address.
-- **The client does not make sure that only privileged users can write its configuration
-  file.** The file controls the hooks.
+- **On Windows, the client makes sure of the owner of its configuration file only.** It does not
+  read the access list. The file controls the hooks.
 - **On Windows, the `mode` of an output has no effect.** The output file gets the access list of
   its directory.
 - **No HSM or KMS.** The keys are in memory of the replicas and in the database as ciphertext.

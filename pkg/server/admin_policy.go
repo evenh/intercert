@@ -58,10 +58,14 @@ func (s *AdminService) CreateEnrollmentKey(ctx context.Context, req *api.CreateE
 			return nil, status.Error(codes.InvalidArgument, "the expiry time is in the past")
 		}
 	}
+	if req.GetMaxUses() < 0 {
+		return nil, status.Error(codes.InvalidArgument, "the use limit must be 0 (no limit) or more")
+	}
 	secret, hash := identity.NewEnrollmentKey()
-	k := store.EnrollmentKey{CreatedBy: p.actor()}
+	k := store.EnrollmentKey{MaxUses: req.GetMaxUses(), CreatedBy: p.actor()}
 	k.Name, k.SHA256, k.Expires = name, hash, expires
-	err = s.audited(ctx, store.AdminAction{Actor: p.actor(), Action: "create_enrollment_key", Detail: "key " + name},
+	detail := fmt.Sprintf("key %s max_uses=%d", name, k.MaxUses)
+	err = s.audited(ctx, store.AdminAction{Actor: p.actor(), Action: "create_enrollment_key", Detail: detail},
 		func(tx *sql.Tx) error { return store.AddEnrollmentKey(ctx, tx, k) })
 	if errors.Is(err, store.ErrKeyExists) {
 		return nil, status.Errorf(codes.AlreadyExists, "an enrollment key named %s exists", name)
@@ -316,7 +320,10 @@ func describeRule(r store.PolicyRule) string {
 }
 
 func toAPIKey(k store.EnrollmentKey) *api.EnrollmentKey {
-	out := &api.EnrollmentKey{Name: k.Name, Created: k.Created.Unix(), CreatedBy: k.CreatedBy}
+	out := &api.EnrollmentKey{
+		Name: k.Name, Created: k.Created.Unix(), CreatedBy: k.CreatedBy,
+		MaxUses: k.MaxUses, Uses: k.Uses,
+	}
 	if !k.Expires.IsZero() {
 		out.Expires = k.Expires.Unix()
 	}

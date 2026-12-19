@@ -10,6 +10,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -43,7 +44,7 @@ func TestHTTPHandler(t *testing.T) {
 		func(context.Context, any) (any, error) { return nil, status.Error(codes.FailedPrecondition, "pending") })
 	var hasCertificate atomic.Bool
 	health := &readiness{db: db, hasCertificate: hasCertificate.Load}
-	h := newHTTPHandler(reg, health)
+	h := newHTTPHandler(reg, health, "")
 	get := func(path string) (int, string) {
 		rec := httptest.NewRecorder()
 		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
@@ -112,7 +113,7 @@ func TestCertMetrics(t *testing.T) {
 	renewalStart := a.NotAfter.Add(-time.Duration(float64(a.NotAfter.Sub(a.NotBefore)) * certmagic.DefaultRenewalWindowRatio))
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(newDBCollector(db, certificate, slog.New(slog.DiscardHandler)))
-	h := newHTTPHandler(reg, &readiness{db: db, hasCertificate: func() bool { return true }})
+	h := newHTTPHandler(reg, &readiness{db: db, hasCertificate: func() bool { return true }}, "")
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/metrics", nil))
 	body := rec.Body.String()
@@ -142,4 +143,47 @@ func TestCertMetrics(t *testing.T) {
 // promFloat formats a number like the Prometheus text format: 1.7e+09 for large numbers.
 func promFloat(n int64) string {
 	return strconv.FormatFloat(float64(n), 'g', -1, 64)
+}
+
+// TestMetricsToken makes sure that /metrics requires the bearer token if it is set, and that the
+// probes require no token.
+func TestMetricsToken(t *testing.T) {
+	t.Parallel()
+	path := t.TempDir() + "/token"
+	if err := os.WriteFile(path, []byte(" s3cret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	token, err := readMetricsToken(path)
+	if err != nil || token != "s3cret" {
+		t.Fatalf("readMetricsToken = %q, %v, want s3cret", token, err)
+	}
+	if err = os.WriteFile(path, []byte(" \n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = readMetricsToken(path); err == nil {
+		t.Error("readMetricsToken accepted an empty file")
+	}
+
+	h := newHTTPHandler(newRegistry(), &readiness{}, token)
+	for _, tc := range []struct {
+		path, auth string
+		want       int
+	}{
+		{path: "/metrics", want: http.StatusUnauthorized},
+		{path: "/metrics", auth: "Bearer wrong", want: http.StatusUnauthorized},
+		{path: "/metrics", auth: "s3cret", want: http.StatusUnauthorized},
+		{path: "/metrics", auth: "Bearer s3cret", want: http.StatusOK},
+		{path: "/healthz", want: http.StatusOK},
+		{path: "/readyz", want: http.StatusServiceUnavailable}, // Not ready, but no 401.
+	} {
+		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, tc.path, nil)
+		if tc.auth != "" {
+			req.Header.Set("Authorization", tc.auth)
+		}
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, req)
+		if rec.Code != tc.want {
+			t.Errorf("GET %s with %q = %d, want %d", tc.path, tc.auth, rec.Code, tc.want)
+		}
+	}
 }

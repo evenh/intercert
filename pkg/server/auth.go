@@ -21,8 +21,9 @@ import (
 	"github.com/evenh/intercert/pkg/store"
 )
 
-// machineCacheTTL is the longest time that a replica uses a cached machine state. A revoke takes
-// effect on all replicas in this time.
+// machineCacheTTL is the longest time that a replica uses a cached machine state. A deny, a revoke
+// or a delete sends a notification that drops the entry on all replicas at once. If the
+// notification is lost, the change takes effect on all replicas in this time.
 const machineCacheTTL = 30 * time.Second
 
 // isPublic reports whether a caller without a client certificate can use method.
@@ -85,6 +86,8 @@ type authenticator struct {
 
 	mu    sync.Mutex
 	cache map[string]cachedMachine // machine ID → state
+	// gen changes at each forget. A lookup that started before a forget does not fill the cache.
+	gen uint64
 }
 
 type cachedMachine struct {
@@ -156,6 +159,7 @@ func (a *authenticator) machine(ctx context.Context, id string) (store.Machine, 
 	now := time.Now()
 	a.mu.Lock()
 	cached, ok := a.cache[id]
+	gen := a.gen
 	a.mu.Unlock()
 	if ok && now.Before(cached.expires) {
 		return cached.machine, nil
@@ -167,9 +171,24 @@ func (a *authenticator) machine(ctx context.Context, id string) (store.Machine, 
 	// ponytail: the cache keeps one entry for each machine that called. Fewer than 500 machines
 	// are expected. Add eviction if that changes.
 	a.mu.Lock()
-	a.cache[id] = cachedMachine{machine: m, expires: now.Add(machineCacheTTL)}
+	if a.gen == gen {
+		a.cache[id] = cachedMachine{machine: m, expires: now.Add(machineCacheTTL)}
+	}
 	a.mu.Unlock()
 	return m, nil
+}
+
+// forget removes the cached state of the machine id, or all cached states if id is empty. The next
+// call of the machine reads its state from the database.
+func (a *authenticator) forget(id string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.gen++
+	if id == "" {
+		clear(a.cache)
+		return
+	}
+	delete(a.cache, id)
 }
 
 // peerIP returns the IP address of the peer of the call, or "" if it is not known. Behind a

@@ -47,8 +47,10 @@ var (
 // The storage key is the associated data, so a value that moves to a different key does not
 // decrypt. Locks are leases that a goroutine refreshes until Unlock.
 type PostgresStorage struct {
-	db     *sql.DB
-	aead   cipher.AEAD
+	db *sql.DB
+	// aeads holds the current encryption key first, then the previous keys. Store uses the
+	// current key. Load tries each key in this order.
+	aeads  []cipher.AEAD
 	owner  string // unique for each storage value, so each replica has its own locks
 	logger *slog.Logger
 	lease  time.Duration
@@ -59,22 +61,28 @@ type PostgresStorage struct {
 	waiters map[string][]chan struct{}
 }
 
-// NewPostgresStorage returns a PostgresStorage for db. encryptionKey must be 32 bytes.
-func NewPostgresStorage(db *sql.DB, encryptionKey []byte, logger *slog.Logger) (*PostgresStorage, error) {
-	if len(encryptionKey) != encryptionKeySize {
-		return nil, fmt.Errorf("the encryption key has %d bytes, it must have %d", len(encryptionKey), encryptionKeySize)
-	}
-	block, err := aes.NewCipher(encryptionKey)
-	if err != nil {
-		return nil, err
-	}
-	aead, err := cipher.NewGCM(block)
-	if err != nil {
-		return nil, err
+// NewPostgresStorage returns a PostgresStorage for db. encryptionKey encrypts each new value.
+// Load can also decrypt the values of previousKeys, for the time of a key rotation. Each key must
+// be 32 bytes.
+func NewPostgresStorage(db *sql.DB, encryptionKey []byte, logger *slog.Logger, previousKeys ...[]byte) (*PostgresStorage, error) {
+	aeads := make([]cipher.AEAD, 0, 1+len(previousKeys))
+	for _, key := range append([][]byte{encryptionKey}, previousKeys...) {
+		if len(key) != encryptionKeySize {
+			return nil, fmt.Errorf("the encryption key has %d bytes, it must have %d", len(key), encryptionKeySize)
+		}
+		block, err := aes.NewCipher(key)
+		if err != nil {
+			return nil, err
+		}
+		aead, err := cipher.NewGCM(block)
+		if err != nil {
+			return nil, err
+		}
+		aeads = append(aeads, aead)
 	}
 	return &PostgresStorage{
 		db:      db,
-		aead:    aead,
+		aeads:   aeads,
 		owner:   rand.Text(),
 		logger:  logger,
 		lease:   leaseDuration,
@@ -104,13 +112,10 @@ func ReadEncryptionKey(path string) ([]byte, error) {
 func (s *PostgresStorage) Store(ctx context.Context, key string, value []byte) error {
 	ctx, cancel := bounded(ctx)
 	defer cancel()
-	nonce := make([]byte, s.aead.NonceSize())
-	_, _ = rand.Read(nonce) // rand.Read never returns an error.
-	sealed := s.aead.Seal(nonce, nonce, value, []byte(key))
 	_, err := s.db.ExecContext(ctx, `
 		INSERT INTO certmagic_data (storage_key, ciphertext, plaintext_size, modified) VALUES ($1, $2, $3, now())
 		ON CONFLICT (storage_key) DO UPDATE SET ciphertext = excluded.ciphertext, plaintext_size = excluded.plaintext_size, modified = now()`,
-		key, sealed, len(value))
+		key, s.seal(key, value), len(value))
 	if err != nil {
 		return fmt.Errorf("store %s: %w", key, err)
 	}
@@ -129,15 +134,80 @@ func (s *PostgresStorage) Load(ctx context.Context, key string) ([]byte, error) 
 	if err != nil {
 		return nil, fmt.Errorf("load %s: %w", key, err)
 	}
-	nonceSize := s.aead.NonceSize()
-	if len(sealed) < nonceSize {
-		return nil, fmt.Errorf("load %s: the stored value is too short", key)
-	}
-	value, err := s.aead.Open(nil, sealed[:nonceSize], sealed[nonceSize:], []byte(key))
+	value, _, err := s.open(key, sealed)
 	if err != nil {
 		return nil, fmt.Errorf("decrypt %s: %w", key, err)
 	}
 	return value, nil
+}
+
+// seal encrypts value for key with the current encryption key. The result is nonce || ciphertext.
+func (s *PostgresStorage) seal(key string, value []byte) []byte {
+	nonce := make([]byte, s.aeads[0].NonceSize())
+	_, _ = rand.Read(nonce) // rand.Read never returns an error.
+	return s.aeads[0].Seal(nonce, nonce, value, []byte(key))
+}
+
+// open decrypts sealed for key. It tries the current encryption key first, then the previous keys.
+// The bool is true if the current key decrypts the value.
+func (s *PostgresStorage) open(key string, sealed []byte) ([]byte, bool, error) {
+	for i, aead := range s.aeads {
+		nonceSize := aead.NonceSize()
+		if len(sealed) < nonceSize {
+			return nil, false, errors.New("the stored value is too short")
+		}
+		if value, err := aead.Open(nil, sealed[:nonceSize], sealed[nonceSize:], []byte(key)); err == nil {
+			return value, i == 0, nil
+		}
+	}
+	return nil, false, errors.New("no configured encryption key decrypts the value")
+}
+
+// RotateEncryptionKey encrypts each stored value again with the current encryption key. It
+// returns the number of values that it encrypted again and the number of values that used the
+// current key already. All changes are in one transaction. If one value decrypts with no
+// configured key, it changes nothing and returns an error.
+// The modified time of a value does not change, so the replicas do not send the certificates again.
+// ponytail: one transaction holds all values in memory. The table holds certificates, keys and
+// accounts only, so it is small. Use batches with row locks if it holds many thousand values.
+func (s *PostgresStorage) RotateEncryptionKey(ctx context.Context) (int, int, error) {
+	var rewritten, current int
+	err := InTx(ctx, s.db, func(tx *sql.Tx) error {
+		// FOR UPDATE stops a concurrent Store of the same value until the commit.
+		values, err := queryAll(ctx, tx, func(rows *sql.Rows) (storedValue, error) {
+			var v storedValue
+			err := rows.Scan(&v.key, &v.sealed)
+			return v, err
+		}, "SELECT storage_key, ciphertext FROM certmagic_data ORDER BY storage_key FOR UPDATE")
+		if err != nil {
+			return fmt.Errorf("read the stored values: %w", err)
+		}
+		for _, v := range values {
+			value, isCurrent, openErr := s.open(v.key, v.sealed)
+			if openErr != nil {
+				return fmt.Errorf("decrypt %s: %w", v.key, openErr)
+			}
+			if isCurrent {
+				current++
+				continue
+			}
+			if _, err = tx.ExecContext(ctx, "UPDATE certmagic_data SET ciphertext = $2 WHERE storage_key = $1", v.key, s.seal(v.key, value)); err != nil {
+				return fmt.Errorf("store %s: %w", v.key, err)
+			}
+			rewritten++
+		}
+		return nil
+	})
+	if err != nil {
+		return 0, 0, fmt.Errorf("rotate the encryption key: %w", err)
+	}
+	return rewritten, current, nil
+}
+
+// storedValue is one row of certmagic_data.
+type storedValue struct {
+	key    string
+	sealed []byte
 }
 
 // Delete removes key and all keys below it. A key that does not exist is not an error.

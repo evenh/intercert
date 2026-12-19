@@ -36,9 +36,13 @@ func TestAdminEnrollmentKeys(t *testing.T) {
 	wantCode(t, "invalid name", err, codes.InvalidArgument)
 	_, err = s.CreateEnrollmentKey(admin, &api.CreateEnrollmentKeyRequest{Name: "old", Expires: time.Now().Add(-time.Hour).Unix()})
 	wantCode(t, "expiry in the past", err, codes.InvalidArgument)
+	_, err = s.CreateEnrollmentKey(admin, &api.CreateEnrollmentKeyRequest{Name: "negative", MaxUses: -1})
+	wantCode(t, "negative use limit", err, codes.InvalidArgument)
 
-	res, err := s.CreateEnrollmentKey(admin, &api.CreateEnrollmentKeyRequest{Name: "ansible", Expires: time.Now().Add(time.Hour).Unix()})
-	if err != nil || res.GetSecret() == "" || res.GetKey().GetCreatedBy() != "Ada (user-1)" {
+	res, err := s.CreateEnrollmentKey(admin, &api.CreateEnrollmentKeyRequest{
+		Name: "ansible", Expires: time.Now().Add(time.Hour).Unix(), MaxUses: 2,
+	})
+	if err != nil || res.GetSecret() == "" || res.GetKey().GetCreatedBy() != "Ada (user-1)" || res.GetKey().GetMaxUses() != 2 {
 		t.Fatalf("create = %v, %v", res, err)
 	}
 	_, err = s.CreateEnrollmentKey(admin, &api.CreateEnrollmentKeyRequest{Name: "ansible"})
@@ -54,7 +58,8 @@ func TestAdminEnrollmentKeys(t *testing.T) {
 		t.Errorf("enrollmentKey(secret) = %q, %v, want ansible", name, keyErr)
 	}
 	list, err := s.ListEnrollmentKeys(viewer, &api.ListEnrollmentKeysRequest{})
-	if err != nil || len(list.GetKeys()) != 1 || list.GetKeys()[0].GetName() != "ansible" {
+	if err != nil || len(list.GetKeys()) != 1 || list.GetKeys()[0].GetName() != "ansible" ||
+		list.GetKeys()[0].GetMaxUses() != 2 || list.GetKeys()[0].GetUses() != 0 {
 		t.Fatalf("list = %v, %v", list, err)
 	}
 

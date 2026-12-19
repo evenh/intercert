@@ -76,7 +76,8 @@ func validateEnrollRequest(req *api.EnrollRequest) error {
 	return nil
 }
 
-// Enroll adds the machine of the CSR, or returns its current enrollment. It is idempotent.
+// Enroll adds the machine of the CSR, or returns its current enrollment. It is idempotent. A key
+// with a use limit counts a use only for a machine that did not have the key before.
 func (s *EnrollmentService) Enroll(ctx context.Context, req *api.EnrollRequest) (*api.EnrollResponse, error) {
 	csr, err := x509.ParseCertificateRequest(req.GetCsr())
 	if err != nil {
@@ -112,19 +113,9 @@ func (s *EnrollmentService) Enroll(ctx context.Context, req *api.EnrollRequest) 
 	machine := store.Machine{
 		ID: id, Hostname: hostname, State: state, PublicKey: publicKey, LastIP: ip, EnrollmentKey: keyName,
 	}
-	var m store.Machine
-	if state == store.MachinePending {
-		m, err = store.EnrollPendingMachine(ctx, s.db, machine, s.maxPending)
-	} else {
-		m, err = store.EnrollMachine(ctx, s.db, machine)
-	}
-	if errors.Is(err, store.ErrTooManyPendingMachines) {
-		s.logger.WarnContext(ctx, "refused an enrollment, too many machines are pending", "machine_id", id, "ip", ip)
-		return nil, status.Error(codes.ResourceExhausted, "too many machines wait for an administrator")
-	}
+	m, err := s.save(ctx, machine)
 	if err != nil {
-		s.logger.ErrorContext(ctx, "cannot store the machine", "machine_id", id, "error", err)
-		return nil, status.Error(codes.Unavailable, "cannot store the machine")
+		return nil, err
 	}
 	if m.Hostname != hostname {
 		s.logger.WarnContext(ctx, "the machine sent another hostname, the server keeps the first",
@@ -150,6 +141,38 @@ func (s *EnrollmentService) Enroll(ctx context.Context, req *api.EnrollRequest) 
 	}
 	return &api.EnrollResponse{Enrollment: e}, nil
 }
+
+// save adds the machine, or updates it, and counts a use of its enrollment key. It returns
+// the stored machine or a gRPC error.
+func (s *EnrollmentService) save(ctx context.Context, machine store.Machine) (store.Machine, error) {
+	var m store.Machine
+	var err error
+	switch {
+	case machine.EnrollmentKey != "":
+		m, err = store.EnrollWithKey(ctx, s.db, machine, s.maxPending)
+	case machine.State == store.MachinePending:
+		m, err = store.EnrollPendingMachine(ctx, s.db, machine, s.maxPending)
+	default:
+		m, err = store.EnrollMachine(ctx, s.db, machine)
+	}
+	switch {
+	case errors.Is(err, store.ErrKeyUsedUp):
+		s.logger.WarnContext(ctx, "refused an enrollment key", "machine_id", machine.ID, "hostname", machine.Hostname,
+			"ip", machine.LastIP, "enrollment_key", machine.EnrollmentKey, "error", err)
+		return m, errInvalidKey
+	case errors.Is(err, store.ErrTooManyPendingMachines):
+		s.logger.WarnContext(ctx, "refused an enrollment, too many machines are pending", "machine_id", machine.ID, "ip", machine.LastIP)
+		return m, status.Error(codes.ResourceExhausted, "too many machines wait for an administrator")
+	case err != nil:
+		s.logger.ErrorContext(ctx, "cannot store the machine", "machine_id", machine.ID, "error", err)
+		return m, status.Error(codes.Unavailable, "cannot store the machine")
+	}
+	return m, nil
+}
+
+// errInvalidKey is the error for each refused enrollment key. The caller has no identity yet, so
+// it cannot tell an unknown key from a key that expired or has no uses left.
+var errInvalidKey = status.Error(codes.Unauthenticated, "the enrollment key is not valid")
 
 // decideEnrollment returns the name of the enrollment key of the call and the state that the
 // policy gives to the new machine. A key that is not valid or a policy that refuses the machine

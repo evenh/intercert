@@ -54,6 +54,14 @@ CREATE TABLE admin_audit (
 );
 -- The newest actions come first, with the ID as the tie breaker. The query needs no sort.
 CREATE INDEX admin_audit_occurred_at ON admin_audit (occurred_at DESC, id DESC);
+-- An audit entry cannot change. store.Prune can still delete old entries.
+CREATE FUNCTION admin_audit_no_update() RETURNS trigger LANGUAGE plpgsql AS $$
+BEGIN
+    RAISE EXCEPTION 'an admin_audit entry cannot change';
+END
+$$;
+CREATE TRIGGER admin_audit_no_update BEFORE UPDATE ON admin_audit
+    FOR EACH ROW EXECUTE FUNCTION admin_audit_no_update();
 
 -- The state of each certificate on a machine, as the machine reports it. Each report replaces
 -- the row of the name, so the table has the same free space as machines.
@@ -74,6 +82,8 @@ CREATE TABLE enrollment_keys (
     key_name   text PRIMARY KEY,
     sha256     text NOT NULL UNIQUE, -- Hex SHA-256 of the key.
     expires    timestamptz, -- NULL means that the key does not expire.
+    max_uses   integer CHECK (max_uses > 0), -- NULL means no limit.
+    uses       integer NOT NULL DEFAULT 0 CHECK (uses >= 0 AND (max_uses IS NULL OR uses <= max_uses)),
     created    timestamptz NOT NULL DEFAULT now(),
     created_by text NOT NULL
 );

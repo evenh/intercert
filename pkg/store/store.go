@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"net"
+	"net/netip"
 	"path"
 	"slices"
 	"strconv"
@@ -61,6 +62,46 @@ func Open(ctx context.Context, url string) (*sql.DB, error) {
 		return nil, fmt.Errorf("parse the database URL: %w", err)
 	}
 	return openConfig(ctx, cfg)
+}
+
+// UnverifiedTLS reports whether the connection to a host in url that is not local can be made
+// without a verified server certificate. If so, it also returns the sslmode. A local host is a Unix
+// socket or a loopback address. If url is not valid, it returns false, because Open reports the
+// error.
+func UnverifiedTLS(url string) (string, bool) {
+	cfg, err := pgconn.ParseConfig(url)
+	// The sslmode applies to all hosts. sslmode=require with sslrootcert verifies the certificate.
+	if err != nil || (cfg.TLSConfig != nil && (!cfg.TLSConfig.InsecureSkipVerify || cfg.TLSConfig.VerifyPeerCertificate != nil)) {
+		return "", false
+	}
+	remote := !localHost(cfg.Host)
+	for _, f := range cfg.Fallbacks {
+		remote = remote || !localHost(f.Host)
+	}
+	if !remote {
+		return "", false
+	}
+	// pgx gives allow and prefer as a fallback to the same host with the other TLS configuration.
+	fallback := len(cfg.Fallbacks) > 0 && cfg.Fallbacks[0].Host == cfg.Host && cfg.Fallbacks[0].Port == cfg.Port
+	switch {
+	case cfg.TLSConfig == nil && fallback:
+		return "allow", true
+	case cfg.TLSConfig == nil:
+		return "disable", true
+	case fallback:
+		return "prefer", true
+	default:
+		return "require", true
+	}
+}
+
+// localHost reports whether host is a Unix socket directory or a loopback address.
+func localHost(host string) bool {
+	if strings.HasPrefix(host, "/") || host == "localhost" {
+		return true
+	}
+	addr, err := netip.ParseAddr(host)
+	return err == nil && addr.IsLoopback()
 }
 
 func openConfig(ctx context.Context, cfg *pgx.ConnConfig) (*sql.DB, error) {

@@ -81,10 +81,17 @@ message DenyMachineResponse {
 
 message RevokeMachineRequest {
     string machine_id = 1;
+    // If true, the machine or its keys can be in the hands of an attacker. The server then gets a
+    // new key and certificate for each name of the machine, and revokes the old certificates at
+    // the CA. The other machines with these names get the new certificates.
+    bool compromised = 2;
 }
 
 message RevokeMachineResponse {
     Machine machine = 1;
+    // The names that get a new key, if compromised is true. The renewals continue after the
+    // response.
+    repeated string renewing_names = 2;
 }
 
 message DeleteMachineRequest {
@@ -191,6 +198,10 @@ message EnrollmentKey {
     int64 created = 3;
     // The subject and the name of the administrator. "configuration" for the initial policy.
     string created_by = 4;
+    // The largest number of machines that the key can enroll. 0 if there is no limit.
+    int32 max_uses = 5;
+    // The number of machines that the key enrolled.
+    int32 uses = 6;
 }
 
 message ListEnrollmentKeysRequest {
@@ -206,6 +217,9 @@ message CreateEnrollmentKeyRequest {
     string name = 1;
     // In Unix seconds. 0 for a key that does not expire. A time in the past is not valid.
     int64 expires = 2;
+    // The largest number of machines that the key can enroll. 0 for no limit. 1 makes a key
+    // that works one time.
+    int32 max_uses = 3;
 }
 
 message CreateEnrollmentKeyResponse {

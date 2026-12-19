@@ -4,12 +4,13 @@
 <div class="card shadow-sm overflow-auto mb-4">
 {{if .Data}}
   <table class="table mb-0 align-middle">
-    <thead><tr><th>Name</th><th>Expires</th><th>Made</th><th>Made by</th>{{if .Admin}}<th></th>{{end}}</tr></thead>
+    <thead><tr><th>Name</th><th>Expires</th><th>Uses</th><th>Made</th><th>Made by</th>{{if .Admin}}<th></th>{{end}}</tr></thead>
     <tbody>
     {{range .Data}}
       <tr>
         <td class="font-monospace small">{{.GetName}}</td>
         <td class="text-secondary">{{if .GetExpires}}{{when .GetExpires}}{{else}}never{{end}}</td>
+        <td class="text-secondary">{{.GetUses}} / {{if .GetMaxUses}}{{.GetMaxUses}}{{else}}no limit{{end}}</td>
         <td class="text-secondary">{{when .GetCreated}}</td>
         <td class="text-secondary">{{.GetCreatedBy}}</td>
         {{if $.Admin}}<td class="text-end"><form method="post" action="/keys/{{.GetName}}/delete" data-confirm="Delete the key {{.GetName}}? A machine cannot enroll with it again. A rule that uses the key stops the delete."><button class="btn btn-sm btn-outline-danger">Delete</button></form></td>{{end}}
@@ -33,8 +34,16 @@
       <label class="form-label" for="expires">Expires (optional)</label>
       <input id="expires" name="expires" type="date" class="form-control">
     </div>
+    <div class="col-sm-6 col-md-2">
+      <label class="form-label" for="expires-time">Time, UTC (optional)</label>
+      <input id="expires-time" name="expires-time" type="time" class="form-control">
+    </div>
+    <div class="col-sm-6 col-md-2">
+      <label class="form-label" for="max-uses">Use limit (optional)</label>
+      <input id="max-uses" name="max-uses" type="number" min="0" max="2147483647" class="form-control" placeholder="no limit">
+    </div>
     <div class="col-auto"><button class="btn btn-primary">Make key</button></div>
-    <div class="col-12 form-text mt-2">The name starts with a lowercase letter or a digit. After that, it can have lowercase letters, digits, '.', '-' and '_'. A key with an expiry date is valid until the end of that day in UTC.</div>
+    <div class="col-12 form-text mt-2">The name starts with a lowercase letter or a digit. After that, it can have lowercase letters, digits, '.', '-' and '_'. A key with an expiry date and no time is valid until the end of that day in UTC. The use limit is the largest number of machines that the key can enroll. Use 1 for a key that works one time.</div>
   </form>
 </div>
 {{end}}

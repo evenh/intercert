@@ -15,7 +15,8 @@ gRPC metrics is the number of methods times the number of status codes.
 
 The server serves `/metrics` on the HTTP listener (`--http-addr`). The metrics from the database
 are the same on all replicas. Use `max()` for them and not `sum()`. The server reads the database
-at most each 30 seconds, also if you scrape more often.
+at most each 30 seconds, also if you scrape more often. If `server.metrics-token-file` is set,
+give the token to Prometheus with `authorization: { credentials_file: <file> }` in the scrape job.
 
 | Metric | Labels | Meaning |
 |---|---|---|

@@ -43,6 +43,9 @@ func init() {
 		"OAuth scopes. For Entra ID, add the scope of the API, for example api://<client ID>/admin")
 	bindFlags(adminCmd, "admin")
 	checkCmd.Flags().String("machine", "", "ID of the machine that checks the address in its configuration. Without it, the server checks")
+	revokeCmd.Flags().Bool("compromised", false,
+		"The machine or its keys are compromised. The server gets a new key and certificate for each name of the machine, "+
+			"and revokes the old certificates at the CA")
 	certificatesCmd.Flags().Bool("superseded", false, "Also show the certificates that a newer certificate replaced")
 	adminCmd.AddCommand(machinesCmd, approveCmd, denyCmd, revokeCmd, deleteCmd, reconcileCmd, certificatesCmd, whoamiCmd, auditCmd, checkCmd, renewCmd)
 }
@@ -128,12 +131,21 @@ var revokeCmd = &cobra.Command{
 	Short: "Revoke a machine. It cannot use the server or enroll again with the same machine key",
 	Args:  cobra.ExactArgs(1),
 	RunE: func(cmd *cobra.Command, args []string) error {
+		compromised, _ := cmd.Flags().GetBool("compromised")
 		return withAdmin(cmd, func(ctx context.Context, c api.AdminServiceClient) error {
-			res, err := c.RevokeMachine(ctx, &api.RevokeMachineRequest{MachineId: args[0]})
+			res, err := c.RevokeMachine(ctx, &api.RevokeMachineRequest{MachineId: args[0], Compromised: compromised})
 			if err != nil {
 				return err
 			}
-			return printMachines(cmd.OutOrStdout(), []*api.Machine{res.GetMachine()})
+			if err = printMachines(cmd.OutOrStdout(), []*api.Machine{res.GetMachine()}); err != nil {
+				return err
+			}
+			if compromised {
+				// The renewals continue on the server. The audit log shows the result of each name.
+				_, err = fmt.Fprintf(cmd.OutOrStdout(), "new keys for %d names: %s. See \"intercert admin audit\" for the result\n",
+					len(res.GetRenewingNames()), strings.Join(res.GetRenewingNames(), ", "))
+			}
+			return err
 		})
 	},
 }

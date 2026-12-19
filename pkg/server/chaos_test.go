@@ -13,6 +13,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"maps"
 	"math/big"
 	"os"
 	"strconv"
@@ -40,6 +41,9 @@ type fakeCA struct {
 	orders   atomic.Int32
 	fail     atomic.Bool
 	serial   atomic.Int64
+
+	mu      sync.Mutex
+	revoked map[string]int // serial → reason
 }
 
 func newFakeCA(t *testing.T, delay time.Duration) *fakeCA {
@@ -88,6 +92,32 @@ func (f *fakeCA) Issue(ctx context.Context, csr *x509.CertificateRequest) (*cert
 	return &certmagic.IssuedCertificate{Certificate: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der})}, nil
 }
 
+// Revoke records the serial of the certificate with the reason.
+func (f *fakeCA) Revoke(_ context.Context, cert certmagic.CertificateResource, reason int) error {
+	block, _ := pem.Decode(cert.CertificatePEM)
+	if block == nil {
+		return errors.New("fake CA: the certificate is not PEM")
+	}
+	parsed, err := x509.ParseCertificate(block.Bytes)
+	if err != nil {
+		return err
+	}
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.revoked == nil {
+		f.revoked = map[string]int{}
+	}
+	f.revoked[parsed.SerialNumber.String()] = reason
+	return nil
+}
+
+// revocations returns a copy of the revoked serials with their reasons.
+func (f *fakeCA) revocations() map[string]int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return maps.Clone(f.revoked)
+}
+
 type fakeCAError struct{}
 
 func (*fakeCAError) Error() string { return "fake CA: the order failed" }
@@ -129,11 +159,9 @@ func newReplicasChecking(t *testing.T, db *sql.DB, ca *fakeCA, n int, checkEvery
 		t.Cleanup(issuer.cache.Stop)
 		issuer.magic.Issuers = []certmagic.Issuer{ca}
 		issuer.magic.DisableARI = true
-		replicas[i] = &replica{
-			issuer:  issuer,
-			storage: storage,
-			admin:   NewAdminService(db, issuer.storedCertificate, issuer.checks, issuer.renewCertificate, logger),
-		}
+		admin := NewAdminService(db, issuer.storedCertificate, issuer.checks, issuer.renewCertificate, logger)
+		admin.revoke = issuer.revokeCertificate
+		replicas[i] = &replica{issuer: issuer, storage: storage, admin: admin}
 	}
 	return replicas
 }

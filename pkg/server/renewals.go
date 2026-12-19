@@ -236,6 +236,22 @@ func certificateName(key string) (string, bool) {
 	return name, true
 }
 
+// end closes each stream of the machine on this replica. The handler then makes sure that the
+// machine is still approved, and ends the call. An empty machineID ends no stream.
+func (s *renewalSubscriptions) end(machineID string) {
+	if machineID == "" {
+		return
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for events, sub := range s.subscribers {
+		if sub.machineID == machineID {
+			close(events)
+			delete(s.subscribers, events)
+		}
+	}
+}
+
 // deliverCheck sends a check request to each stream of the machine on this replica.
 func (s *renewalSubscriptions) deliverCheck(machineID, dnsName, checkID string) {
 	s.mu.Lock()

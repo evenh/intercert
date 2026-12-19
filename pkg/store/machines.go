@@ -149,25 +149,34 @@ var ErrTooManyPendingMachines = errors.New("too many machines wait for an admini
 func EnrollPendingMachine(ctx context.Context, db *sql.DB, m Machine, limit int) (Machine, error) {
 	var stored Machine
 	err := InTx(ctx, db, func(tx *sql.Tx) error {
-		if err := xactLock(ctx, tx, "intercert.pending_machines"); err != nil {
-			return err
-		}
 		_, err := LookupMachine(ctx, tx, m.ID)
 		if errors.Is(err, ErrMachineNotFound) {
-			n, countErr := CountMachines(ctx, tx, MachinePending)
-			if countErr != nil {
-				return countErr
-			}
-			if n >= limit {
-				return ErrTooManyPendingMachines
-			}
-		} else if err != nil {
+			err = checkPendingLimit(ctx, tx, limit)
+		}
+		if err != nil {
 			return err
 		}
 		stored, err = EnrollMachine(ctx, tx, m)
 		return err
 	})
 	return stored, err
+}
+
+// checkPendingLimit returns ErrTooManyPendingMachines if limit machines wait for an
+// administrator. It holds a lock until the end of tx, so that two replicas cannot both add the
+// last pending machine.
+func checkPendingLimit(ctx context.Context, tx *sql.Tx, limit int) error {
+	if err := xactLock(ctx, tx, "intercert.pending_machines"); err != nil {
+		return err
+	}
+	n, err := CountMachines(ctx, tx, MachinePending)
+	if err != nil {
+		return err
+	}
+	if n >= limit {
+		return ErrTooManyPendingMachines
+	}
+	return nil
 }
 
 // ListMachines returns all machines, the most recently seen first.
@@ -178,6 +187,24 @@ func ListMachines(ctx context.Context, db *sql.DB) ([]Machine, error) {
 		return nil, fmt.Errorf("list machines: %w", err)
 	}
 	return machines, nil
+}
+
+// MachineDNSNames returns the DNS names that the machine with the ID id can have a key for: the
+// names that it reported, the names that an administrator allowed for it, and the names that it
+// ordered. The names are in order and without duplicates.
+func MachineDNSNames(ctx context.Context, db Querier, id string) ([]string, error) {
+	names, err := queryAll(ctx, db, func(rows *sql.Rows) (string, error) {
+		var name string
+		err := rows.Scan(&name)
+		return name, err
+	}, `SELECT dns_name FROM certificate_status WHERE machine_id = $1
+		UNION SELECT dns_name FROM machine_names WHERE machine_id = $1 AND state = 'allowed'
+		UNION SELECT dns_name FROM machine_orders WHERE machine_id = $1
+		ORDER BY dns_name`, id)
+	if err != nil {
+		return nil, fmt.Errorf("list the names of machine %s: %w", id, err)
+	}
+	return names, nil
 }
 
 // SetMachineState sets the state of the machine with the ID id. This is the decision of an

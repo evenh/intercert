@@ -15,6 +15,9 @@ type ServerConfig struct {
 	Port int // TCP port for the gRPC API.
 	// HTTPAddr is the address of the HTTP listener for /healthz, /readyz and /metrics.
 	HTTPAddr string
+	// MetricsTokenFile holds the bearer token that /metrics requires. If it is empty, /metrics
+	// requires no token.
+	MetricsTokenFile string
 	// ShutdownDelay is the time between the start of the shutdown and GracefulStop. In this time
 	// /readyz gives 503, so load balancers stop sending new connections.
 	ShutdownDelay time.Duration
@@ -43,6 +46,9 @@ type ServerConfig struct {
 	DatabaseMaxConns int
 	// EncryptionKeyFile holds the base64-encoded 32-byte key that encrypts the stored values.
 	EncryptionKeyFile string
+	// PreviousEncryptionKeyFile holds the key before a key rotation. The server can read the values
+	// that this key encrypts, but it encrypts new values with the key of EncryptionKeyFile only.
+	PreviousEncryptionKeyFile string
 	// ExpiryCheckAt is the interval between two checks for certificates to renew.
 	ExpiryCheckAt time.Duration
 	// Hostname is the DNS name of the server. If TLSCertFile is empty, the server gets its own

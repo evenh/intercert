@@ -12,10 +12,12 @@ import (
 	"crypto/x509/pkix"
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"log/slog"
 	"net"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -46,6 +48,16 @@ func testPolicy(db *sql.DB) *policy {
 		DefaultWithKey: config.ActionAllow,
 		allowlist:      newAllowlist(nil, slog.New(slog.DiscardHandler)),
 		db:             db,
+	}
+}
+
+// addTestKeys stores the keys of testPolicy, so that an enrollment can count a use.
+func addTestKeys(t *testing.T, db *sql.DB) {
+	t.Helper()
+	for _, k := range testPolicy(nil).Keys {
+		if err := store.AddEnrollmentKey(t.Context(), db, store.EnrollmentKey{EnrollmentKey: k, CreatedBy: "test"}); err != nil {
+			t.Fatal(err)
+		}
 	}
 }
 
@@ -100,6 +112,7 @@ func TestEnroll(t *testing.T) {
 	ca := testCA(t)
 	const lifetime = 24 * time.Hour
 	db := storetest.OpenDB(t)
+	addTestKeys(t, db)
 	s := NewEnrollmentService(db, ca, testPolicy(db), lifetime, slog.New(slog.DiscardHandler))
 	ctx := t.Context()
 	key := newKey(t)
@@ -205,6 +218,7 @@ func TestEnrollRefusesBadRequests(t *testing.T) {
 func TestEnrollOverTLS(t *testing.T) {
 	t.Parallel()
 	db := storetest.OpenDB(t)
+	addTestKeys(t, db)
 	ca := testCA(t)
 	logger := slog.New(slog.DiscardHandler)
 	certPEM, keyPEM := newServerCertPEM(t, 1)
@@ -303,6 +317,7 @@ func TestEnrollOverTLS(t *testing.T) {
 func TestEnrollAppliesPolicy(t *testing.T) {
 	t.Parallel()
 	db := storetest.OpenDB(t)
+	addTestKeys(t, db)
 	p := testPolicy(db)
 	p.Rules = []config.Rule{
 		{Hostnames: []string{"lab-*"}, Action: config.ActionDeny},
@@ -356,6 +371,7 @@ func (b *syncBuffer) String() string {
 func TestEnrollPendingLimit(t *testing.T) {
 	t.Parallel()
 	db := storetest.OpenDB(t)
+	addTestKeys(t, db)
 	s := NewEnrollmentService(db, testCA(t), testPolicy(db), time.Hour, slog.New(slog.DiscardHandler))
 	s.maxPending = 1
 	ctx := t.Context()
@@ -372,5 +388,99 @@ func TestEnrollPendingLimit(t *testing.T) {
 	}
 	if _, err := s.Enroll(withEnrollmentKey(ctx, testEnrollmentKey), second); err != nil {
 		t.Fatalf("Enroll with a key at the limit = %v", err)
+	}
+}
+
+// TestEnrollKeyUseLimit makes sure that a key with a use limit enrolls only that many new
+// machines, that a repeated enrollment counts no use, and that the rules for the key still apply
+// to a machine that enrolled with it.
+func TestEnrollKeyUseLimit(t *testing.T) {
+	t.Parallel()
+	db := storetest.OpenDB(t)
+	ctx := t.Context()
+	k := store.EnrollmentKey{Name: "once", SHA256: identity.HashEnrollmentKey("once-key"), MaxUses: 1, CreatedBy: "test"}
+	if err := store.AddEnrollmentKey(ctx, db, k); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.SetPolicyDefaults(ctx, db, config.ActionAllow, config.ActionManual); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.InTx(ctx, db, func(tx *sql.Tx) error {
+		_, err := store.AddPolicyRule(ctx, tx, store.PolicyRule{Rule: config.Rule{
+			Names: []string{"*.example.com"}, Keys: []string{"once"}, Action: config.ActionAllow,
+		}})
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	p := testPolicy(db)
+	p.load = func(ctx context.Context) (config.Policy, error) { return store.LoadPolicy(ctx, db) }
+	s := NewEnrollmentService(db, testCA(t), p, time.Hour, slog.New(slog.DiscardHandler))
+	once := withEnrollmentKey(ctx, "once-key")
+
+	first := &api.EnrollRequest{Csr: newCSR(t, newKey(t)), Hostname: "web1"}
+	res, err := s.Enroll(once, first)
+	if err != nil || res.GetEnrollment().GetState() != api.EnrollmentState_ENROLLMENT_STATE_APPROVED {
+		t.Fatalf("Enroll with the key = %v, %v, want approved", res, err)
+	}
+	if res, err = s.Enroll(once, first); err != nil || res.GetEnrollment().GetState() != api.EnrollmentState_ENROLLMENT_STATE_APPROVED {
+		t.Fatalf("a repeated Enroll of the machine = %v, %v, want approved", res, err)
+	}
+	_, unknownErr := s.Enroll(withEnrollmentKey(ctx, "wrong"), &api.EnrollRequest{Csr: newCSR(t, newKey(t)), Hostname: "web2"})
+	_, err = s.Enroll(once, &api.EnrollRequest{Csr: newCSR(t, newKey(t)), Hostname: "web2"})
+	if status.Code(err) != codes.Unauthenticated || err.Error() != unknownErr.Error() {
+		t.Fatalf("Enroll of a second machine = %v, want the error of an unknown key: %v", err, unknownErr)
+	}
+	// A machine that enrolled without a key cannot take the used key.
+	pending := &api.EnrollRequest{Csr: newCSR(t, newKey(t)), Hostname: "web3"}
+	if _, err = s.Enroll(ctx, pending); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.Enroll(once, pending); status.Code(err) != codes.Unauthenticated {
+		t.Fatalf("Enroll of a known machine with the used key = %v, want Unauthenticated", err)
+	}
+	// The rule for the key still applies to the machine that enrolled with it.
+	m, err := store.LookupMachine(ctx, db, res.GetEnrollment().GetMachineId())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ok, allowErr := p.allowed(ctx, m, "app.example.com", ""); !ok || allowErr != nil {
+		t.Errorf("allowed for the machine of the used key = %v, %v, want true", ok, allowErr)
+	}
+}
+
+// TestEnrollKeyUseLimitParallel makes sure that parallel enrollments of new machines with a
+// one-time key enroll exactly one machine.
+func TestEnrollKeyUseLimitParallel(t *testing.T) {
+	t.Parallel()
+	db := storetest.OpenDB(t)
+	ctx := t.Context()
+	k := store.EnrollmentKey{Name: "race", SHA256: identity.HashEnrollmentKey("race-key"), MaxUses: 1, CreatedBy: "test"}
+	if err := store.AddEnrollmentKey(ctx, db, k); err != nil {
+		t.Fatal(err)
+	}
+	p := testPolicy(db)
+	p.load = func(ctx context.Context) (config.Policy, error) { return store.LoadPolicy(ctx, db) }
+	s := NewEnrollmentService(db, testCA(t), p, time.Hour, slog.New(slog.DiscardHandler))
+	var wg sync.WaitGroup
+	var approved atomic.Int32
+	for i := range 8 {
+		req := &api.EnrollRequest{Csr: newCSR(t, newKey(t)), Hostname: fmt.Sprintf("race%d", i)}
+		wg.Go(func() {
+			_, err := s.Enroll(withEnrollmentKey(ctx, "race-key"), req)
+			if err == nil {
+				approved.Add(1)
+			} else if status.Code(err) != codes.Unauthenticated {
+				t.Errorf("parallel Enroll = %v", err)
+			}
+		})
+	}
+	wg.Wait()
+	keys, err := store.ListEnrollmentKeys(ctx, db)
+	if err != nil || len(keys) != 1 || keys[0].Uses != 1 {
+		t.Fatalf("keys = %+v, %v, want one key with 1 use", keys, err)
+	}
+	if n := approved.Load(); n != 1 {
+		t.Errorf("%d parallel enrollments passed, want 1", n)
 	}
 }

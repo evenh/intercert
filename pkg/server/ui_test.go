@@ -13,6 +13,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/caddyserver/certmagic"
 
@@ -329,12 +330,14 @@ func TestUIPolicy(t *testing.T) {
 	if res, _ := u.request(http.MethodPost, "/keys", viewer, url.Values{"name": {"ansible"}}); res.StatusCode != http.StatusForbidden {
 		t.Errorf("make a key as viewer = %d, want 403", res.StatusCode)
 	}
-	res, body := u.request(http.MethodPost, "/keys", admin, url.Values{"name": {"ansible"}, "expires": {"2999-01-31"}})
+	res, body := u.request(http.MethodPost, "/keys", admin, url.Values{
+		"name": {"ansible"}, "expires": {"2999-01-31"}, "expires-time": {"15:00"}, "max-uses": {"1"},
+	})
 	if res.StatusCode != http.StatusOK || !strings.Contains(body, "Copy the key now") || res.Header.Get("Cache-Control") != "no-store" {
 		t.Fatalf("make a key = %d, want the key once with no-store", res.StatusCode)
 	}
 	if res, body = u.request(http.MethodGet, "/keys", viewer, nil); res.StatusCode != http.StatusOK ||
-		!strings.Contains(body, "ansible") || strings.Contains(body, "Make a key") {
+		!strings.Contains(body, "ansible") || !strings.Contains(body, "0 / 1") || strings.Contains(body, "Make a key") {
 		t.Errorf("GET /keys as viewer = %d, want the list without the form", res.StatusCode)
 	}
 
@@ -387,5 +390,26 @@ func TestUICertificates(t *testing.T) {
 	}
 	if res, _ = u.request(http.MethodGet, "/certificates", nil, nil); res.StatusCode != http.StatusSeeOther {
 		t.Errorf("GET /certificates without a session = %d, want a redirect to the login", res.StatusCode)
+	}
+}
+
+func TestFormExpiry(t *testing.T) {
+	t.Parallel()
+	tests := []struct {
+		date, clock string
+		want        int64
+		wantErr     bool
+	}{
+		{"", "", 0, false},
+		{"2027-01-31", "", time.Date(2027, 2, 1, 0, 0, 0, 0, time.UTC).Unix(), false},
+		{"2027-01-31", "15:00", time.Date(2027, 1, 31, 15, 0, 0, 0, time.UTC).Unix(), false},
+		{"", "15:00", 0, true},
+		{"31.01.2027", "", 0, true},
+	}
+	for _, tt := range tests {
+		got, err := formExpiry(tt.date, tt.clock)
+		if got != tt.want || (err != nil) != tt.wantErr {
+			t.Errorf("formExpiry(%q, %q) = %d, %v, want %d, error %v", tt.date, tt.clock, got, err, tt.want, tt.wantErr)
+		}
 	}
 }

@@ -24,6 +24,10 @@ const (
 	// ChannelReconcile is for a request that a machine asks for its certificates again. The
 	// payload is JSON with the machine ID. An empty machine ID means all machines.
 	ChannelReconcile = "intercert_reconcile"
+	// ChannelMachine is for a machine that an administrator denied, revoked or deleted. The payload
+	// is the machine ID. Each replica drops its cached state of the machine and ends its renewal
+	// streams.
+	ChannelMachine = "intercert_machine"
 )
 
 const (
@@ -99,7 +103,7 @@ func listen(ctx context.Context, db *sql.DB, since *time.Time, handle func(chann
 			return errors.New("the database driver is not pgx")
 		}
 		pg := stdlibConn.Conn()
-		for _, channel := range []string{ChannelRenewed, ChannelCheck, ChannelCheckDone, ChannelReconcile, ChannelUnlock} {
+		for _, channel := range []string{ChannelRenewed, ChannelCheck, ChannelCheckDone, ChannelReconcile, ChannelMachine, ChannelUnlock} {
 			if _, execErr := pg.Exec(ctx, "LISTEN "+channel); execErr != nil {
 				return fmt.Errorf("%w: listen: %w", driver.ErrBadConn, execErr)
 			}

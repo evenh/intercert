@@ -212,7 +212,12 @@ correct only if the load balancer keeps the source address or sends a PROXY head
    intercert admin key-create ansible-prod --expires 2027-06-30
    ```
 
-   The server shows the key once and keeps only its hash. The expiry date is optional.
+   The server shows the key once and keeps only its hash. The expiry is optional. It is a date,
+   valid until the end of the day in UTC, or an RFC 3339 time, for example
+   `2027-06-30T15:00:00+02:00`. `--max-uses N` limits the number of new machines that the key can
+   enroll. `--max-uses 1` makes a key that works one time. A machine that enrolls again with the
+   same key uses no use. If the key has no uses left, a new machine gets the same error as for an
+   unknown key. The rules for the key continue to apply to the machines that enrolled with it.
 
 2. Add a rule that allows the key. Use the web UI (Policy) or the command line:
 
@@ -488,6 +493,7 @@ intercert admin approve <machine ID> web.example.com      # approve the machine 
 intercert admin deny <machine ID> other.example.com       # deny only the name
 intercert admin deny <machine ID>                         # deny the machine
 intercert admin revoke <machine ID>                       # revoke the machine
+intercert admin revoke <machine ID> --compromised         # also new keys for its names, and revoke the old certificates at the CA
 intercert admin delete <machine ID>                       # delete a machine, it loses access
 intercert admin certificates [--superseded]               # the certificates and the machines that have them
 intercert admin audit                                     # the newest decisions
@@ -497,7 +503,7 @@ intercert admin renew web.example.com                     # renew the certificat
 intercert admin reconcile <machine ID>                    # make a machine ask for its certificates now, no ACME order
 intercert admin resume web.example.com                    # end the wait after a failed order
 intercert admin keys                                      # the enrollment keys
-intercert admin key-create <name> [--expires 2027-06-30]  # make a key, shown once
+intercert admin key-create <name> [--expires 2027-06-30] [--max-uses 1]  # make a key, shown once
 intercert admin key-delete <name>                         # delete a key
 intercert admin policy                                    # the rules and the two defaults
 intercert admin rule-add --action allow --key <name>      # add a rule at the end (see "Policy")
@@ -564,12 +570,13 @@ the DNS names and a detail. The server removes entries after `server.history-ret
 | `delete_machine` | An administrator deleted a machine. The detail has its hostname. |
 | `reconcile_machine` | An administrator made a machine ask for all of its certificates again. |
 | `allow_names`, `deny_names` | An administrator decided DNS names of a machine. |
-| `create_enrollment_key`, `delete_enrollment_key` | A key. The detail has the name of the key, never the key. |
+| `create_enrollment_key`, `delete_enrollment_key` | A key. The detail has the name of the key and its use limit, never the key. |
 | `create_policy_rule`, `update_policy_rule`, `delete_policy_rule`, `move_policy_rule` | A rule. The detail tells the rule. |
 | `set_policy_defaults` | The two defaults of the policy. |
 | `update_settings` | The settings of the server. The detail has the new values. |
 | `renew_certificate`, `renew_certificate_failed` | A forced renewal. The server writes it after the renewal, also for a failed one, because the CA counted the order. |
 | `clear_acme_pause` | An administrator ended the wait after a failed order. |
+| `replace_key`, `replace_key_failed` | The result for one name after a revoke as compromised: the new serial and the revoked old serial, or the reason of the failure. |
 
 ### Web UI
 
