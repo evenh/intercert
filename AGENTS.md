@@ -26,7 +26,7 @@ TLS-ALPN-01 challenges.
 | `pkg/tlscheck/` | `Presented` (the certificate that a TLS host shows) and `Info`. The certificate check of the server and of the client use it. |
 | `pkg/store/storetest/` | `OpenDB(t)`: a migrated test database in its own schema, for tests outside `pkg/store`. `OpenDBURL(t)` also gives the URL. |
 | `pkg/client/` | Client run loop, worker queue, renewal stream, reconcile, delivery to the outputs and the hooks. |
-| `pkg/client/output/` | Output types (`pem`, `pem-bundle`, `pkcs12`, `windows-store`). To add a type, add a file with its `Factory`, a line in `factories`, and a row in `TestOutputs`. |
+| `pkg/client/output/` | Output types (`pem`, `pem-bundle`, `pkcs12`, `windows-store`). To add a type, add a file with its `factory`, a line in `factories`, and a row in `TestOutputs`. |
 | `pkg/store/` | Postgres: `Open` (pgx, embedded migrations under an advisory lock), `PostgresStorage`, the CertMagic storage (AES-256-GCM values, lease locks, a wake-up of the waiters on unlock), `Notify`/`Listen`, the fan-out of renewals, unlocks and check requests to all replicas, the certificate status of the machines, the policy (`policy.go`), the ACME events, pauses and orders of the machines (`acme.go`), the forced-renewal claims (`renew.go`), the settings (`settings.go`) and `Prune`. |
 | `pkg/dnsprovider/` | DNS providers for libdns (DigitalOcean, Route 53, Google Cloud DNS). To add a provider, add a `case` in `New` and a constructor file. |
 | `pkg/doh/` | `Proxy`: a DNS server on the loopback address that sends each query to a DNS over HTTPS resolver. If `server.dns-over-https` is set, `serve` starts it, and the ACME client and the DNS-01 solver of CertMagic use it. Do not route Postgres or OIDC through it. |
@@ -154,6 +154,7 @@ go test -race ./pkg/store/
 - **Lint.** `.golangci.yml` is the golden configuration of maratori, pinned to v2.15.0.
   - Use golangci-lint 2.15.0. Update the configuration and the tool together.
   - Mark each local change in the configuration with an `intercert:` comment.
+  - `mnd` is off. Name a number only if it occurs more than once or must agree with another value.
   - Correct the code before you add `//nolint`. A `//nolint` must name the linter and give a
     reason. nolintlint makes sure that it does.
   - The tree has no lint issues. CI keeps it that way.
