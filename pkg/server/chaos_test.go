@@ -95,11 +95,18 @@ func (*fakeCAError) Error() string { return "fake CA: the order failed" }
 // replica is one server process: its own cache, its own storage owner and its own issuer. The
 // database and the CA are shared.
 type replica struct {
-	issuer *IssuerService
-	admin  *AdminService
+	issuer  *IssuerService
+	admin   *AdminService
+	storage *store.PostgresStorage
 }
 
 func newReplicas(t *testing.T, db *sql.DB, ca *fakeCA, n int) []*replica {
+	t.Helper()
+	return newReplicasChecking(t, db, ca, n, time.Hour)
+}
+
+// newReplicasChecking returns replicas whose cache looks for certificates to renew each checkEvery.
+func newReplicasChecking(t *testing.T, db *sql.DB, ca *fakeCA, n int, checkEvery time.Duration) []*replica {
 	t.Helper()
 	t.Setenv("DO_AUTH_TOKEN", "unused")
 	key := make([]byte, 32)
@@ -114,7 +121,7 @@ func newReplicas(t *testing.T, db *sql.DB, ca *fakeCA, n int) []*replica {
 			t.Fatal(err)
 		}
 		issuer, err := NewIssuerService(&config.ServerConfig{
-			DNSProvider: "digitalocean", Domains: []string{"example.com"}, ExpiryCheckAt: time.Hour,
+			DNSProvider: "digitalocean", Domains: []string{"example.com"}, ExpiryCheckAt: checkEvery,
 		}, db, storage, "test", logger)
 		if err != nil {
 			t.Fatal(err)
@@ -123,8 +130,9 @@ func newReplicas(t *testing.T, db *sql.DB, ca *fakeCA, n int) []*replica {
 		issuer.magic.Issuers = []certmagic.Issuer{ca}
 		issuer.magic.DisableARI = true
 		replicas[i] = &replica{
-			issuer: issuer,
-			admin:  NewAdminService(db, issuer.storedCertificate, issuer.checks, issuer.renewCertificate, logger),
+			issuer:  issuer,
+			storage: storage,
+			admin:   NewAdminService(db, issuer.storedCertificate, issuer.checks, issuer.renewCertificate, logger),
 		}
 	}
 	return replicas

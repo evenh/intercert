@@ -19,6 +19,14 @@ import (
 // end of the test. If INTERCERT_TEST_DATABASE_URL is empty, the test is skipped.
 func OpenDB(t *testing.T) *sql.DB {
 	t.Helper()
+	db, _ := OpenDBURL(t)
+	return db
+}
+
+// OpenDBURL does the same as OpenDB. It also returns the URL of the database with the schema, for
+// a test that starts a server that opens the database itself.
+func OpenDBURL(t *testing.T) (*sql.DB, string) {
+	t.Helper()
 	raw := os.Getenv("INTERCERT_TEST_DATABASE_URL")
 	if raw == "" {
 		t.Skip("INTERCERT_TEST_DATABASE_URL is not set")
@@ -52,5 +60,5 @@ func OpenDB(t *testing.T) *sql.DB {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = db.Close() })
-	return db
+	return db, u.String()
 }

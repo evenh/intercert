@@ -24,7 +24,7 @@ TLS-ALPN-01 challenges.
 | `pkg/server/` | Issuer service (CertMagic), policy (domain allowlist in the configuration, enrollment keys, rules and defaults in the database), enrollment service, distribution of renewal events, the audit, metrics (`metrics.go` for gRPC and the HTTP listener, `dbmetrics.go` for the metrics from the database) and auth interceptors, the admin API (`admin.go`, `admin_policy.go` for keys and rules, `admin_settings.go` for the settings, `insights.go` for the Insights page and the record of ACME orders), the HTTP listener (`/healthz`, `/readyz`, `/metrics`), the PROXY v2 listener (`proxyproto.go`), the web UI (`ui.go`, `ui_policy.go`, templates and static files in `web/`), the server certificate sources. |
 | `pkg/identity/` | Identity CA, `MachineID` (SHA-256 of the SPKI), enrollment keys and `TLSConfig`, which the server and the client share. |
 | `pkg/tlscheck/` | `Presented` (the certificate that a TLS host shows) and `Info`. The certificate check of the server and of the client use it. |
-| `pkg/store/storetest/` | `OpenDB(t)`: a migrated test database in its own schema, for tests outside `pkg/store`. |
+| `pkg/store/storetest/` | `OpenDB(t)`: a migrated test database in its own schema, for tests outside `pkg/store`. `OpenDBURL(t)` also gives the URL. |
 | `pkg/client/` | Client run loop, worker queue, renewal stream, reconcile, delivery to the outputs and the hooks. |
 | `pkg/client/output/` | Output types (`pem`, `pem-bundle`, `pkcs12`, `windows-store`). To add a type, add a file with its `Factory`, a line in `factories`, and a row in `TestOutputs`. |
 | `pkg/store/` | Postgres: `Open` (pgx, embedded migrations under an advisory lock), `PostgresStorage`, the CertMagic storage (AES-256-GCM values, lease locks, a wake-up of the waiters on unlock), `Notify`/`Listen`, the fan-out of renewals, unlocks and check requests to all replicas, the certificate status of the machines, the policy (`policy.go`), the ACME events, pauses and orders of the machines (`acme.go`), the forced-renewal claims (`renew.go`), the settings (`settings.go`) and `Prune`. |
@@ -37,8 +37,9 @@ TLS-ALPN-01 challenges.
 | `docs/ansible.md`, `docs/hooks/` | The Ansible role skeleton for the client, and hook examples (IIS, HAProxy). |
 | `docs/webservers.md`, `docs/windows.md`, `docs/systemd.md`, `docs/monitoring.md` | The client with nginx, Apache and HAProxy, the client as a Windows service, the client from a package with systemd, and the metrics and alerts. |
 | `hack/packaging/` | The systemd unit, the example configuration and the scripts of the `.deb` and `.rpm` packages of the client (`nfpms` in `.goreleaser.yml`, amd64 only, from the build `intercert-linux-amd64`). The unit runs the client as the user `intercert`, not as root. `polkit.rules` lets this user reload only web server units. The unit name and the paths must match `docs/ansible.md` and `docs/systemd.md`. The server has no package. |
+| `hack/test/pebble/` | Docker Compose file for Pebble (a test ACME CA) and its mock DNS server. `pkg/server/pebble_test.go` and `pkg/server/testdata/pebble.minica.pem` use it. |
 | `hack/deploy/prometheus/alerts.yaml` | Alert rules. Add a rule when you add a metric that an administrator must watch. |
-| `.github/workflows/ci.yml` | CI: vet (also for Windows), race tests, golangci-lint, buf lint, the Kubernetes check, cross-builds. The release workflow runs it first. |
+| `.github/workflows/ci.yml` | CI: vet (also for Windows), race tests, golangci-lint, buf lint, the Kubernetes check, cross-builds, and the end-to-end tests with Pebble. The release workflow runs it first. |
 | `.goreleaser.yml`, `.github/workflows/release.yml` | Release on a `v*` tag, after CI passes: archives, images on ghcr.io for amd64 and arm64, cosign signatures and SBOMs. A prerelease does not move the `latest` image tag. Run `goreleaser release --snapshot --clean --skip=sign,sbom,publish` to make sure that a change works. |
 
 `cmd/` owns the logger of the process and calls `slog.SetDefault`. All other packages get a
@@ -56,7 +57,24 @@ make proto               # Run after a change to a .proto file.
 GOOS=windows go build ./... && GOOS=linux go build ./...   # Cross-build check.
 ```
 
-Automated tests do not use a live ACME CA or a live DNS provider.
+Automated tests do not use a public ACME CA or a live DNS provider. `pkg/server/pebble_test.go` orders
+certificates from Pebble with the DNS-01 challenge. It tests the real ACME flow through CertMagic, the
+events that the server reads, the pause after a failed order, the problem types of the CA, the renewal
+of a certificate that lives 45 seconds (the `tiny` profile), the one ACME account of all replicas and
+the full path from the real client to the real server (`e2e_test.go`).
+Pebble rejects 5 percent of the nonces, so the ACME client sends some requests again. Count a request
+at the CA only if the CA accepted it. The tests skip if
+`INTERCERT_TEST_PEBBLE` is empty. Pebble cannot test the rate limits or the ARI timing of Let's Encrypt.
+Test those with the fake CA in `pkg/server/chaos_test.go`.
+
+```bash
+docker compose -f hack/test/pebble/compose.yaml up -d
+INTERCERT_TEST_PEBBLE=1 go test -race -run Pebble ./pkg/server/
+docker compose -f hack/test/pebble/compose.yaml down
+```
+
+Do not add testcontainers. The tests get their services from environment variables, and CI and
+developers start the services in the same way.
 
 The tests in `pkg/store` and the enrollment and policy tests in `pkg/server` need Postgres. If `INTERCERT_TEST_DATABASE_URL` is empty, they skip.
 CI sets the variable. Each test uses its own schema.

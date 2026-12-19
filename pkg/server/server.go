@@ -37,28 +37,26 @@ const (
 
 // Run serves the issuer API until ctx is canceled. Then it stops the server gracefully.
 func Run(ctx context.Context, cfg *config.ServerConfig, userAgent string, logger *slog.Logger) error {
-	encryptionKey, err := store.ReadEncryptionKey(cfg.EncryptionKeyFile)
-	if err != nil {
-		return err
-	}
-	db, err := store.Open(ctx, cfg.DatabaseURL)
+	return run(ctx, cfg, userAgent, logger, nil)
+}
+
+// run does the work of Run. A test sets tune to change the issuer, for example to use a test CA,
+// before the server starts to serve.
+func run(ctx context.Context, cfg *config.ServerConfig, userAgent string, logger *slog.Logger, tune func(*IssuerService)) error {
+	db, storage, err := openStorage(ctx, cfg, logger)
 	if err != nil {
 		return err
 	}
 	defer func() { _ = db.Close() }()
-	// A cap makes a burst of requests wait for a connection. Without it, many replicas can use
-	// all the connections of Postgres. No code holds a connection while it waits for another.
-	configurePool(db, cfg.DatabaseMaxConns)
-	storage, err := store.NewPostgresStorage(db, encryptionKey, logger.With("component", "store"))
-	if err != nil {
-		return err
-	}
 
 	issuerService, err := NewIssuerService(cfg, db, storage, userAgent, logger)
 	if err != nil {
 		return err
 	}
 	defer issuerService.cache.Stop()
+	if tune != nil {
+		tune(issuerService)
+	}
 
 	ca, err := identityCA(ctx, cfg, storage)
 	if err != nil {
@@ -70,17 +68,7 @@ func Run(ctx context.Context, cfg *config.ServerConfig, userAgent string, logger
 	defer cancel()
 	// Each replica listens for the renewals and check requests of all replicas and sends them to
 	// its own streams.
-	wg.Go(func() {
-		store.Listen(ctx, db, logger.With("component", "notifications"), func(channel, payload string) {
-			if channel == store.ChannelUnlock {
-				storage.Unlocked(payload)
-				return
-			}
-			issuerService.checks.handle(channel, payload)
-		}, func(ctx context.Context, since time.Time) {
-			issuerService.renewals.deliverChanged(ctx, db, since, logger.With("component", "notifications"))
-		})
-	})
+	wg.Go(func() { listen(ctx, db, storage, issuerService, logger.With("component", "notifications")) })
 	wg.Go(func() { pruneHistory(ctx, db, cfg.HistoryRetention, logger.With("component", "retention")) })
 	auth := newAuthenticator(func(ctx context.Context, id, ip string) (store.Machine, error) {
 		return store.SeenMachine(ctx, db, id, ip)
@@ -125,6 +113,42 @@ func Run(ctx context.Context, cfg *config.ServerConfig, userAgent string, logger
 		time.AfterFunc(cfg.ShutdownDelay, stopServing)
 	})
 	return serve(stopCtx, s, ln, shutdownTimeout)
+}
+
+// openStorage opens the database and the encrypted CertMagic storage in it. The caller closes
+// the database.
+func openStorage(ctx context.Context, cfg *config.ServerConfig, logger *slog.Logger) (*sql.DB, *store.PostgresStorage, error) {
+	encryptionKey, err := store.ReadEncryptionKey(cfg.EncryptionKeyFile)
+	if err != nil {
+		return nil, nil, err
+	}
+	db, err := store.Open(ctx, cfg.DatabaseURL)
+	if err != nil {
+		return nil, nil, err
+	}
+	// A cap makes a burst of requests wait for a connection. Without it, many replicas can use
+	// all the connections of Postgres. No code holds a connection while it waits for another.
+	configurePool(db, cfg.DatabaseMaxConns)
+	storage, err := store.NewPostgresStorage(db, encryptionKey, logger.With("component", "store"))
+	if err != nil {
+		_ = db.Close()
+		return nil, nil, err
+	}
+	return db, storage, nil
+}
+
+// listen runs store.Listen until ctx is canceled. It gives the unlock messages to the storage and
+// the other messages to the streams of the issuer.
+func listen(ctx context.Context, db *sql.DB, storage *store.PostgresStorage, issuer *IssuerService, logger *slog.Logger) {
+	store.Listen(ctx, db, logger, func(channel, payload string) {
+		if channel == store.ChannelUnlock {
+			storage.Unlocked(payload)
+			return
+		}
+		issuer.checks.handle(channel, payload)
+	}, func(ctx context.Context, since time.Time) {
+		issuer.renewals.deliverChanged(ctx, db, since, logger)
+	})
 }
 
 // startHTTP starts the HTTP listener in wg. It returns the readiness for /readyz and the

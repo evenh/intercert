@@ -40,6 +40,34 @@ jobs:
             GOOS=${target%/*} GOARCH=${target#*/} CGO_ENABLED=0 go build -o /dev/null . || exit 1
           done
 
+  # Orders certificates from Pebble, the test CA of Let's Encrypt, with the DNS-01 challenge.
+  pebble:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18
+        env:
+          POSTGRES_PASSWORD: intercert
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd pg_isready --health-interval 2s --health-timeout 5s --health-retries 15
+    env:
+      INTERCERT_TEST_DATABASE_URL: postgres://postgres:intercert@localhost:5432/postgres?sslmode=disable
+      INTERCERT_TEST_PEBBLE: "1"
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Start Pebble
+        run: |
+          docker compose -f hack/test/pebble/compose.yaml up -d
+          curl --silent --insecure --fail --retry 30 --retry-delay 1 --retry-all-errors https://localhost:14000/dir > /dev/null
+      - run: go test -race -run Pebble -v ./pkg/server/
+      - name: Pebble log
+        if: failure()
+        run: docker compose -f hack/test/pebble/compose.yaml logs
+
   lint:
     runs-on: ubuntu-latest
     steps:

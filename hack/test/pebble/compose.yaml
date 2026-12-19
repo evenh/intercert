@@ -1,0 +1,26 @@
+# A test ACME CA (Pebble) with a mock DNS server. The end-to-end tests of the server use them.
+# Start: docker compose -f hack/test/pebble/compose.yaml up -d --wait
+# Test:  INTERCERT_TEST_PEBBLE=1 go test -race -run Pebble ./pkg/server/
+services:
+  challtestsrv:
+    image: ghcr.io/letsencrypt/pebble-challtestsrv:latest@sha256:0152c8cb506e2ecba2900ed47d23932e27e3e6575a7d2c8ef93c7719ee3dea4c
+    # Only DNS-01 runs here. The management API is on port 8055.
+    command: -http01 "" -https01 "" -tlsalpn01 "" -doh "" -dnsserver :8053 -management :8055
+    ports:
+      - "8053:8053/udp"
+      - "8055:8055"
+  pebble:
+    image: ghcr.io/letsencrypt/pebble:latest@sha256:0c81f05db371f436c97fb894bd6d2ab8fc9c8e2ce40f8bef8a8e15941bcd75ef
+    # The CA checks the DNS-01 challenge with the mock DNS server.
+    command: -config /config/pebble-config.json -dnsserver challtestsrv:8053
+    volumes:
+      # The default configuration with a retry time of 1 second, so that a test is fast. The
+      # certificates in it are in the image.
+      - ./pebble-config.json:/config/pebble-config.json:ro
+    environment:
+      PEBBLE_VA_NOSLEEP: "1" # No random wait before a validation.
+    ports:
+      - "14000:14000" # ACME directory: https://localhost:14000/dir
+      - "15000:15000" # Management: the root and intermediate certificates.
+    depends_on:
+      - challtestsrv
