@@ -8,6 +8,7 @@ import (
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -186,5 +187,38 @@ func TestAdminAuthentication(t *testing.T) {
 	off := newAuthenticator(nil, slog.New(slog.DiscardHandler))
 	if _, err = off.authenticate(withToken(t.Context(), token), method); status.Code(err) != codes.Unimplemented {
 		t.Errorf("admin method without OIDC = %v, want Unimplemented", err)
+	}
+}
+
+// TestThrottle makes sure that the OIDC client sends at most one GET for each URL in each
+// keyFetchInterval, so that tokens with unknown key IDs cannot flood the provider.
+func TestThrottle(t *testing.T) {
+	t.Parallel()
+	var gets atomic.Int32
+	provider := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { gets.Add(1) }))
+	defer provider.Close()
+	client := oidcClient()
+	get := func(path string) error {
+		req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, provider.URL+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		res, err := client.Do(req)
+		if err == nil {
+			_ = res.Body.Close()
+		}
+		return err
+	}
+	if err := get("/keys"); err != nil {
+		t.Fatal(err)
+	}
+	if err := get("/keys"); err == nil {
+		t.Error("a second GET of the same URL at once succeeded")
+	}
+	if err := get("/other"); err != nil {
+		t.Errorf("a GET of another URL = %v, want nil", err)
+	}
+	if got := gets.Load(); got != 2 {
+		t.Errorf("the provider got %d requests, want 2", got)
 	}
 }

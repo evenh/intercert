@@ -407,6 +407,9 @@ func (u *ui) callback(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	u.setCookie(w, loginCookie, "", -1)
+	if u.tokens.client != nil {
+		ctx = oidc.ClientContext(ctx, u.tokens.client)
+	}
 	token, err := u.oauth.Exchange(ctx, r.URL.Query().Get("code"), oauth2.VerifierOption(l.Verifier))
 	if err != nil {
 		u.loginFailed(w, r, fmt.Errorf("exchange the code: %w", err))
