@@ -352,7 +352,7 @@ func (s *AdminService) RenewCertificate(ctx context.Context, req *api.RenewCerti
 	if err != nil {
 		return nil, s.unavailable(ctx, err)
 	}
-	if !claimed {
+	if claimed.IsZero() {
 		return nil, status.Errorf(codes.ResourceExhausted,
 			"%s had a forced renewal not long ago. Try again in %s", name, wait.Round(time.Minute))
 	}
@@ -360,25 +360,30 @@ func (s *AdminService) RenewCertificate(ctx context.Context, req *api.RenewCerti
 	renewCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), renewTimeout)
 	defer cancel()
 	s.logger.InfoContext(ctx, "forced renewal", "dns_name", name, "actor", p.actor())
-	stopBeat := s.holdClaim(renewCtx, name)
+	stopBeat := s.holdClaim(renewCtx, name, claimed)
 	action, detail := "renew_certificate", ""
 	err = s.renew(renewCtx, name)
 	stopBeat()
 	if err != nil {
 		action, detail = "renew_certificate_failed", clip(err.Error())
 		// A failed renewal does not start the wait, so that the administrator can try again.
-		if relErr := store.ReleaseRenewal(context.WithoutCancel(ctx), s.db, name); relErr != nil {
+		releaseCtx, cancelRelease := writeContext(ctx)
+		relErr := store.ReleaseRenewal(releaseCtx, s.db, name, claimed)
+		cancelRelease()
+		if relErr != nil {
 			s.logger.ErrorContext(ctx, "cannot release the renewal claim", "dns_name", name, "error", relErr)
 		}
 		s.logger.ErrorContext(ctx, "the forced renewal failed", "dns_name", name, "error", err)
 	} else {
-		s.finishClaim(ctx, name)
+		s.finishClaim(ctx, name, claimed)
 		if cert, certErr := s.certificate(ctx, name); certErr == nil {
 			detail = "new serial " + tlscheck.Info(cert).GetSerial()
 		}
 	}
 	// The audit entry also records a failure, because the ACME CA counted the attempt.
-	if auditErr := store.RecordAdminAction(context.WithoutCancel(ctx), s.db, store.AdminAction{
+	auditCtx, cancelAudit := writeContext(ctx)
+	defer cancelAudit()
+	if auditErr := store.RecordAdminAction(auditCtx, s.db, store.AdminAction{
 		Actor: p.actor(), Action: action, DNSNames: []string{name}, Detail: detail,
 	}); auditErr != nil {
 		s.logger.ErrorContext(ctx, "cannot write the audit entry", "dns_name", name, "error", auditErr)
@@ -504,7 +509,7 @@ func nameState(s store.NameState) api.NameState {
 
 // holdClaim extends the lease of the claim of name until the returned function is called or ctx
 // ends. A failed extension only logs, because the renewal itself is still valid.
-func (s *AdminService) holdClaim(ctx context.Context, name string) func() {
+func (s *AdminService) holdClaim(ctx context.Context, name string, claimed time.Time) func() {
 	ctx, cancel := context.WithCancel(ctx)
 	done := make(chan struct{})
 	go func() {
@@ -515,7 +520,7 @@ func (s *AdminService) holdClaim(ctx context.Context, name string) func() {
 				return
 			case <-time.After(renewHeartbeat):
 				attemptCtx, cancelAttempt := context.WithTimeout(ctx, renewHeartbeat)
-				err := store.ExtendRenewal(attemptCtx, s.db, name, renewLease)
+				err := store.ExtendRenewal(attemptCtx, s.db, name, claimed, renewLease)
 				cancelAttempt()
 				if err != nil && ctx.Err() == nil {
 					s.logger.WarnContext(ctx, "cannot extend the renewal claim", "dns_name", name, "error", err)
@@ -529,8 +534,10 @@ func (s *AdminService) holdClaim(ctx context.Context, name string) func() {
 // finishClaim ends the lease of the claim of name. A failure only logs. Then the claim looks like
 // the claim of a stopped replica. The name can then have the next forced renewal after the lease
 // and not after the interval. ponytail: the interval limit is lost only if the database fails at this point.
-func (s *AdminService) finishClaim(ctx context.Context, name string) {
-	if err := store.FinishRenewal(context.WithoutCancel(ctx), s.db, name); err != nil {
+func (s *AdminService) finishClaim(ctx context.Context, name string, claimed time.Time) {
+	ctx, cancel := writeContext(ctx)
+	defer cancel()
+	if err := store.FinishRenewal(ctx, s.db, name, claimed); err != nil {
 		s.logger.ErrorContext(ctx, "cannot finish the renewal claim", "dns_name", name, "error", err)
 	}
 }

@@ -35,7 +35,7 @@ func writeContext(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(context.WithoutCancel(ctx), dbWriteTimeout)
 }
 
-// dbWriteTimeout is the longest time of one write for the history of the ACME orders.
+// dbWriteTimeout is the longest time of one short write that must finish after the request.
 const dbWriteTimeout = 5 * time.Second
 
 func trackOrder(ctx context.Context, db *sql.DB, logger *slog.Logger, event string, data map[string]any) {
