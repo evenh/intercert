@@ -99,7 +99,13 @@ func (s *EnrollmentService) Enroll(ctx context.Context, req *api.EnrollRequest) 
 	}
 
 	ip := peerIP(ctx)
-	keyName, state, err := s.decideEnrollment(ctx, id, hostname, ip)
+	// The call is public, so it reads the policy once and not once for each DNS name.
+	pol, err := s.policy.current(ctx)
+	if err != nil {
+		s.logger.ErrorContext(ctx, "cannot load the policy", "error", err)
+		return nil, status.Error(codes.Unavailable, "cannot load the policy")
+	}
+	keyName, state, err := s.decideEnrollment(ctx, pol, id, hostname, ip)
 	if err != nil {
 		return nil, err
 	}
@@ -127,7 +133,7 @@ func (s *EnrollmentService) Enroll(ctx context.Context, req *api.EnrollRequest) 
 	// Record the names that wait for an administrator, so that the administrator can decide
 	// them together with the machine.
 	for _, name := range req.GetDnsNames() {
-		_, err = s.policy.authorize(ctx, m, name, ip)
+		_, err = pol.authorize(ctx, m, name, ip)
 		if errors.Is(err, store.ErrTooManyPending) {
 			s.logger.WarnContext(ctx, "the machine has too many pending names", "machine_id", id)
 			break
@@ -148,12 +154,7 @@ func (s *EnrollmentService) Enroll(ctx context.Context, req *api.EnrollRequest) 
 // decideEnrollment returns the name of the enrollment key of the call and the state that the
 // policy gives to the new machine. A key that is not valid or a policy that refuses the machine
 // gives an error.
-func (s *EnrollmentService) decideEnrollment(ctx context.Context, id, hostname, ip string) (string, store.MachineState, error) {
-	policy, err := s.policy.current(ctx)
-	if err != nil {
-		s.logger.ErrorContext(ctx, "cannot load the policy", "error", err)
-		return "", "", status.Error(codes.Unavailable, "cannot load the policy")
-	}
+func (s *EnrollmentService) decideEnrollment(ctx context.Context, policy *policy, id, hostname, ip string) (string, store.MachineState, error) {
 	keyName, err := policy.enrollmentKey(ctx, time.Now())
 	if err != nil {
 		s.logger.WarnContext(ctx, "refused an enrollment key", "machine_id", id, "hostname", hostname, "ip", ip, "error", err)

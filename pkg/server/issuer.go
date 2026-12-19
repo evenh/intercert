@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"slices"
 	"strings"
 	"time"
 
@@ -26,6 +27,7 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
+	"google.golang.org/protobuf/proto"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 )
@@ -377,12 +379,13 @@ func (s *IssuerService) OnCertificateRenewal(
 				return err
 			}
 		case event, open := <-events:
+			batch, open := waiting(events, event, open)
+			if err := s.sendEvents(ctx, res, m, batch); err != nil {
+				return err
+			}
 			if !open {
 				// The queue was full. The client connects again and then reconciles.
 				return status.Error(codes.Unavailable, "the client is too slow, connect again")
-			}
-			if err := s.sendEvent(ctx, res, m, event); err != nil {
-				return err
 			}
 		}
 	}
@@ -408,19 +411,73 @@ func (s *IssuerService) markSeen(ctx context.Context, machineID string) error {
 	return nil
 }
 
-// sendEvent sends event to the machine m if the machine is still approved and the policy
-// allows the name of a renewal event.
-func (s *IssuerService) sendEvent(
+// waiting returns first and the other events that wait in the queue now, without duplicates.
+// A reconcile puts an event for each name in the queue, and one batch reads the policy only once.
+// open is false if the queue is closed.
+func waiting(
+	events <-chan *api.OnCertificateRenewalResponse,
+	first *api.OnCertificateRenewalResponse,
+	open bool,
+) ([]*api.OnCertificateRenewalResponse, bool) {
+	if !open {
+		return nil, false
+	}
+	batch := []*api.OnCertificateRenewalResponse{first}
+	for {
+		select {
+		case event, ok := <-events:
+			if !ok {
+				return batch, false
+			}
+			if !slices.ContainsFunc(batch, func(e *api.OnCertificateRenewalResponse) bool { return proto.Equal(e, event) }) {
+				batch = append(batch, event)
+			}
+		default:
+			return batch, true
+		}
+	}
+}
+
+// sendEvents sends the events to the machine m if the machine is still approved and the policy
+// allows the name of each renewal event.
+func (s *IssuerService) sendEvents(
 	ctx context.Context,
 	res api.CertificateIssuerService_OnCertificateRenewalServer,
 	m store.Machine,
-	event *api.OnCertificateRenewalResponse,
+	events []*api.OnCertificateRenewalResponse,
 ) error {
-	// A revoke does not close the stream, so each event reads the state again.
+	if len(events) == 0 {
+		return nil
+	}
+	// A revoke does not close the stream, so each batch reads the state again.
 	if err := s.approved(ctx, m.ID); err != nil {
 		s.logger.WarnContext(ctx, "closed the renewal stream of a machine that is not approved", "machine_id", m.ID, "error", err)
 		return err
 	}
+	// The policy applies at each batch, so a change of the policy applies at once.
+	pol, err := s.policy.current(ctx)
+	if err != nil {
+		// End the stream, so that the client connects again and reconciles. A dropped event
+		// would wait for the next reconcile.
+		s.logger.WarnContext(ctx, "cannot load the policy, closed the stream", "machine_id", m.ID, "error", err)
+		return status.Error(codes.Unavailable, "cannot load the policy")
+	}
+	for _, event := range events {
+		if err = s.sendEvent(ctx, res, pol, m, event); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// sendEvent sends event to the machine m if pol allows the name of a renewal event.
+func (s *IssuerService) sendEvent(
+	ctx context.Context,
+	res api.CertificateIssuerService_OnCertificateRenewalServer,
+	pol *policy,
+	m store.Machine,
+	event *api.OnCertificateRenewalResponse,
+) error {
 	if event.GetCheckId() != "" {
 		if err := res.Send(event); err != nil {
 			return err
@@ -429,11 +486,8 @@ func (s *IssuerService) sendEvent(
 		return nil
 	}
 	name := event.GetDnsName()
-	// The policy applies at each event, so a change of the policy applies at once.
-	allowed, err := s.policy.allowed(ctx, m, name, peerIP(ctx))
+	allowed, err := pol.allowed(ctx, m, name, peerIP(ctx))
 	if err != nil {
-		// End the stream, so that the client connects again and reconciles. A dropped event
-		// would wait for the next reconcile.
 		s.logger.WarnContext(ctx, "cannot authorize a renewal event, closed the stream", "dns_name", name, "machine_id", m.ID, "error", err)
 		return status.Error(codes.Unavailable, "cannot authorize the DNS name")
 	}

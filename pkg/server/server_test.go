@@ -8,7 +8,9 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials/insecure"
+	"google.golang.org/grpc/status"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 	"github.com/evenh/intercert/pkg/store"
@@ -57,5 +59,33 @@ func TestServeStopsWithOpenRenewalStream(t *testing.T) {
 		}
 	case <-time.After(5 * time.Second):
 		t.Fatal("serve did not return after shutdown with an open stream")
+	}
+}
+
+// TestRecoveryTurnsPanicIntoError makes sure that a panic in a handler gives Internal and does
+// not stop the replica.
+func TestRecoveryTurnsPanicIntoError(t *testing.T) {
+	t.Parallel()
+	r := recovery{logger: slog.New(slog.DiscardHandler)}
+	_, err := r.unary(t.Context(), nil, &grpc.UnaryServerInfo{FullMethod: "/test"}, func(context.Context, any) (any, error) {
+		panic("bad input")
+	})
+	if status.Code(err) != codes.Internal {
+		t.Errorf("unary = %v, want Internal", err)
+	}
+}
+
+// TestWaitingTakesQueueOnce makes sure that a stream takes all events that wait, without
+// duplicates, so that a reconcile reads the policy once.
+func TestWaitingTakesQueueOnce(t *testing.T) {
+	t.Parallel()
+	events := make(chan *api.OnCertificateRenewalResponse, 4)
+	for _, name := range []string{"b", "a", "b"} {
+		events <- &api.OnCertificateRenewalResponse{DnsName: name}
+	}
+	close(events)
+	batch, open := waiting(events, &api.OnCertificateRenewalResponse{DnsName: "a"}, true)
+	if open || len(batch) != 2 || batch[0].GetDnsName() != "a" || batch[1].GetDnsName() != "b" {
+		t.Errorf("waiting = %v, open %v, want a and b, closed", batch, open)
 	}
 }

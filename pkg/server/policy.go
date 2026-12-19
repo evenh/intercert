@@ -33,7 +33,8 @@ type policy struct {
 }
 
 // current returns the policy with the keys, rules and defaults of now. Without load, it returns
-// p. ponytail: a decision reads three small tables. Add a cache with a short time if the load
+// p. The result does not load again, so a caller with many decisions can read the policy once.
+// ponytail: a decision reads three small tables. Add a cache with a short time if the load
 // matters.
 func (p *policy) current(ctx context.Context) (*policy, error) {
 	if p.load == nil {
@@ -45,6 +46,7 @@ func (p *policy) current(ctx context.Context) (*policy, error) {
 	}
 	c := *p
 	c.Policy = loaded
+	c.load = nil
 	return &c, nil
 }
 
