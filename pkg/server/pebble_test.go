@@ -17,6 +17,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -38,10 +39,14 @@ import (
 // DNS-01 challenge. hack/test/pebble/compose.yaml starts Pebble and its mock DNS server. The
 // tests skip unless INTERCERT_TEST_PEBBLE is set.
 const (
-	pebbleDirectory = "https://localhost:14000/dir"
-	challtestsrvAPI = "http://localhost:8055"
-	challtestsrvDNS = "127.0.0.1:8053"
-	pebbleRootsFile = "testdata/pebble.minica.pem"
+	// pebbleEABDirectory is a Pebble that requires External Account Binding. Its key is in
+	// hack/test/pebble/pebble-eab-config.json.
+	pebbleEABDirectory = "https://localhost:14001/dir"
+	pebbleEABKeyID     = "kid-1"
+	pebbleEABMACKey    = "zWNDZM6eQGHWpSRTPal5eIUYFTu7EajVIoguysqZ9wG44nMEtx3MUAsUDkMTQ12W"
+	challtestsrvAPI    = "http://localhost:8055"
+	challtestsrvDNS    = "127.0.0.1:8053"
+	pebbleRootsFile    = "testdata/pebble.minica.pem"
 )
 
 // challtestsrv is a libdns provider for the mock DNS server of Pebble. It puts the TXT records of
@@ -219,6 +224,9 @@ type pebbleCA struct {
 	directory string
 	trusted   *x509.CertPool
 	counts    *caCounts
+	// eabMACKeyFile holds the MAC key of the External Account Binding. If it is empty, the
+	// account has no binding.
+	eabMACKeyFile string
 }
 
 // newPebbleCA skips the test unless INTERCERT_TEST_PEBBLE is set. If directory is not empty, the
@@ -243,16 +251,23 @@ func newPebbleCA(t *testing.T, directory string) *pebbleCA {
 	return ca
 }
 
-// use makes m order from the CA. profile is the ACME profile of the orders.
-func (c *pebbleCA) use(m *certmagic.Config, profile string) {
-	// The solver is the one that the server uses. The propagation check needs the NS records of
-	// a real zone, which the mock DNS server does not have, so the test turns it off.
-	solver := newDNSSolver(&config.ServerConfig{DNSResolver: c.resolver}, c.dns, zap.NewNop())
-	solver.PropagationTimeout = -1
-	m.Issuers = []certmagic.Issuer{certmagic.NewACMEIssuer(m, certmagic.ACMEIssuer{
-		CA: c.directory, Email: "test@example.com", Agreed: true, TrustedRoots: c.trusted, Profile: profile,
-		DisableHTTPChallenge: true, DisableTLSALPNChallenge: true, DNS01Solver: solver,
-	})}
+// use makes m order from the CA with the ACME issuer of the server. profile is the ACME profile
+// of the orders.
+func (c *pebbleCA) use(t *testing.T, m *certmagic.Config, profile string) {
+	t.Helper()
+	cfg := &config.ServerConfig{Directory: c.directory, Email: "test@example.com", Agree: true, DNSResolver: c.resolver}
+	if c.eabMACKeyFile != "" {
+		cfg.EABKeyID, cfg.EABMACKeyFile = pebbleEABKeyID, c.eabMACKeyFile
+	}
+	template, err := acmeTemplate(cfg, c.dns, zap.NewNop())
+	if err != nil {
+		t.Fatal(err)
+	}
+	template.TrustedRoots, template.Profile = c.trusted, profile
+	// The propagation check needs the NS records of a real zone, which the mock DNS server does
+	// not have, so the test turns it off.
+	template.DNS01Solver.(*certmagic.DNS01Solver).PropagationTimeout = -1
+	m.Issuers = []certmagic.Issuer{certmagic.NewACMEIssuer(m, template)}
 }
 
 func newPebbleEnv(t *testing.T, opt pebbleOptions) *pebbleEnv {
@@ -267,7 +282,7 @@ func newPebbleEnv(t *testing.T, opt pebbleOptions) *pebbleEnv {
 	}
 	env.machines = approvedMachines(t, db, opt.machines)
 	for _, r := range env.replicas {
-		ca.use(r.issuer.magic, opt.profile)
+		ca.use(t, r.issuer.magic, opt.profile)
 		if len(opt.domains) > 0 {
 			r.issuer.policy.allowlist = newAllowlist(opt.domains, slog.New(slog.DiscardHandler))
 		}
@@ -502,5 +517,42 @@ func TestPebbleCADown(t *testing.T) { //nolint:paralleltest // NewIssuerService 
 	}
 	if c := countLimits(events, time.Now()); c.orders != 0 || len(c.failure) != 0 {
 		t.Errorf("limit counts = %+v, want none", c)
+	}
+}
+
+// TestPebbleExternalAccount makes sure that the server gets a certificate from a CA that requires
+// External Account Binding, as DigiCert does, and that the CA refuses an account without it.
+func TestPebbleExternalAccount(t *testing.T) { //nolint:paralleltest // NewIssuerService sets a global of CertMagic.
+	keyFile := filepath.Join(t.TempDir(), "eab-mac-key")
+	if err := os.WriteFile(keyFile, []byte(pebbleEABMACKey+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct { //nolint:paralleltest // NewIssuerService sets a global of CertMagic.
+		name    string
+		keyFile string
+		wantErr bool
+	}{
+		{name: "without binding", wantErr: true},
+		{name: "with binding", keyFile: keyFile},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			ca := newPebbleCA(t, pebbleEABDirectory)
+			ca.eabMACKeyFile = tc.keyFile
+			db := storetest.OpenDB(t)
+			r := newReplicasChecking(t, db, newFakeCA(t, 0), 1, time.Hour)[0]
+			ca.use(t, r.issuer.magic, "")
+			m := approvedMachines(t, db, 1)[0]
+			ctx, cancel := context.WithTimeout(withMachine(t.Context(), m), 90*time.Second)
+			defer cancel()
+			res, err := r.issuer.IssueCert(ctx, &api.IssueCertRequest{DnsName: "eab.example.com"})
+			if gotErr := err != nil; gotErr != tc.wantErr {
+				t.Fatalf("IssueCert = %v, want error %v", err, tc.wantErr)
+			}
+			if err == nil {
+				if pairErr := checkPair(res); pairErr != nil {
+					t.Fatal(pairErr)
+				}
+			}
+		})
 	}
 }

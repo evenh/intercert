@@ -47,6 +47,8 @@ func init() {
 	flags.IntP("port", "p", defaultPort, "TCP port for the gRPC API")
 	flags.Bool("agree", false, "Accept the Terms of Service of the ACME CA. The server does not start without it.")
 	flags.StringP("directory", "D", "https://acme-staging-v02.api.letsencrypt.org/directory", "URL of the ACME directory")
+	flags.String("eab-key-id", "", "Key ID of the External Account Binding, for a CA such as DigiCert")
+	flags.String("eab-mac-key-file", "", "File with the base64url-encoded MAC key of the External Account Binding")
 	flags.StringP("dns-provider", "P", "", "DNS provider for DNS-01 challenges (digitalocean, route53, clouddns)")
 	flags.StringSliceP("domains", "d", nil, "Domain allowlist: the domains that the server issues certificates for, and the names under them")
 	flags.StringP("email", "e", "", "Contact email for the ACME account")
@@ -89,6 +91,8 @@ var serveCmd = &cobra.Command{
 			ShutdownDelay:     viper.GetDuration("server.shutdown-delay"),
 			Agree:             viper.GetBool("server.agree"),
 			Directory:         viper.GetString("server.directory"),
+			EABKeyID:          viper.GetString("server.eab-key-id"),
+			EABMACKeyFile:     viper.GetString("server.eab-mac-key-file"),
 			DNSProvider:       viper.GetString("server.dns-provider"),
 			Domains:           viper.GetStringSlice("server.domains"),
 			Email:             viper.GetString("server.email"),
@@ -182,6 +186,8 @@ func validateServerConfig(c *config.ServerConfig) error {
 		// CertMagic #420: concurrent requests without an email can make an ACME account with
 		// the email "default".
 		return errors.New("set --email, the contact email for the ACME account")
+	case (c.EABKeyID == "") != (c.EABMACKeyFile == ""):
+		return errors.New("set both --eab-key-id and --eab-mac-key-file, or neither")
 	case (c.TLSCertFile == "") != (c.TLSKeyFile == ""):
 		return errors.New("set both --tls-cert-file and --tls-key-file, or neither")
 	case (c.IdentityCACertFile == "") != (c.IdentityCAKeyFile == ""):

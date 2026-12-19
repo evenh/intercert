@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"os"
 	"strings"
 	"time"
 
@@ -20,6 +21,7 @@ import (
 	"github.com/evenh/intercert/pkg/store"
 
 	"github.com/caddyserver/certmagic"
+	"github.com/mholt/acmez/v3/acme"
 	"github.com/prometheus/client_golang/prometheus"
 	"go.uber.org/zap"
 	"golang.org/x/sync/singleflight"
@@ -125,21 +127,11 @@ func NewIssuerService(
 		},
 	})
 
-	acmeIssuer := certmagic.NewACMEIssuer(magic, certmagic.ACMEIssuer{
-		CA:                      cfg.Directory,
-		Email:                   cfg.Email,
-		Agreed:                  cfg.Agree,
-		DisableHTTPChallenge:    true,
-		DisableTLSALPNChallenge: true,
-		Logger:                  cmLogger.Named("acme"),
-		DNS01Solver:             newDNSSolver(cfg, dnsProvider, cmLogger.Named("dnsprovider")),
-		// The ACME client finds the address of the CA with this DNS server. Empty means the
-		// system resolver.
-		Resolver: cfg.DNSResolver,
-		// The smallest chain has the leaf and the intermediate only, without cross-signed
-		// roots. The clients of the machines must trust the root of the intermediate.
-		PreferredChains: certmagic.ChainPreference{Smallest: new(true)},
-	})
+	template, err := acmeTemplate(cfg, dnsProvider, cmLogger)
+	if err != nil {
+		return nil, err
+	}
+	acmeIssuer := certmagic.NewACMEIssuer(magic, template)
 	magic.Issuers = []certmagic.Issuer{acmeIssuer}
 
 	issuer := &IssuerService{
@@ -162,6 +154,7 @@ func NewIssuerService(
 	}
 	issuerLogger.Info("configured the certificate issuer service",
 		slog.String("acme_directory", cfg.Directory),
+		slog.Bool("external_account", acmeIssuer.ExternalAccount != nil),
 		slog.String("key_type", string(keyType)),
 	)
 
@@ -564,4 +557,32 @@ func (s *IssuerService) allowNewOrder(ctx context.Context, reqLog *slog.Logger, 
 		return status.Errorf(codes.ResourceExhausted, "a machine can ask for at most %d new names in one hour", newOrdersPerHour)
 	}
 	return nil
+}
+
+// acmeTemplate returns the configuration of the ACME issuer: DNS-01 only, and the External
+// Account Binding of cfg if it has one.
+func acmeTemplate(cfg *config.ServerConfig, dnsProvider certmagic.DNSProvider, cmLogger *zap.Logger) (certmagic.ACMEIssuer, error) {
+	template := certmagic.ACMEIssuer{
+		CA:                      cfg.Directory,
+		Email:                   cfg.Email,
+		Agreed:                  cfg.Agree,
+		DisableHTTPChallenge:    true,
+		DisableTLSALPNChallenge: true,
+		Logger:                  cmLogger.Named("acme"),
+		DNS01Solver:             newDNSSolver(cfg, dnsProvider, cmLogger.Named("dnsprovider")),
+		// The ACME client finds the address of the CA with this DNS server. Empty means the
+		// system resolver.
+		Resolver: cfg.DNSResolver,
+		// The smallest chain has the leaf and the intermediate only, without cross-signed
+		// roots. The clients of the machines must trust the root of the intermediate.
+		PreferredChains: certmagic.ChainPreference{Smallest: new(true)},
+	}
+	if cfg.EABKeyID != "" {
+		mac, err := os.ReadFile(cfg.EABMACKeyFile)
+		if err != nil {
+			return certmagic.ACMEIssuer{}, fmt.Errorf("read the EAB MAC key: %w", err)
+		}
+		template.ExternalAccount = &acme.EAB{KeyID: cfg.EABKeyID, MACKey: strings.TrimSpace(string(mac))}
+	}
+	return template, nil
 }

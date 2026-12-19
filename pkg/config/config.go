@@ -25,9 +25,14 @@ type ServerConfig struct {
 	// administrators, the ACME events and the orders of the machines.
 	HistoryRetention time.Duration
 	// Agree is true when the operator accepts the Terms of Service of the ACME CA.
-	Agree       bool
-	Directory   string // URL of the ACME directory.
-	DNSProvider string // Name of the DNS provider that solves DNS-01 challenges.
+	Agree     bool
+	Directory string // URL of the ACME directory.
+	// EABKeyID and EABMACKeyFile are the External Account Binding of a commercial ACME CA, for
+	// example DigiCert. The file holds the base64url-encoded MAC key. Both are empty for Let's
+	// Encrypt.
+	EABKeyID      string
+	EABMACKeyFile string
+	DNSProvider   string // Name of the DNS provider that solves DNS-01 challenges.
 	// Domains is the domain allowlist, for example "example.com". Names under a domain are also allowed.
 	// An empty list allows all names.
 	Domains []string

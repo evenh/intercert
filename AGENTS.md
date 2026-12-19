@@ -62,6 +62,9 @@ certificates from Pebble with the DNS-01 challenge. It tests the real ACME flow 
 events that the server reads, the pause after a failed order, the problem types of the CA, the renewal
 of a certificate that lives 45 seconds (the `tiny` profile), the one ACME account of all replicas and
 the full path from the real client to the real server (`e2e_test.go`).
+A second Pebble on port 14001 requires External Account Binding, as DigiCert does
+(`TestPebbleExternalAccount`). The Pebble tests build their ACME issuer with `acmeTemplate`, as the
+server does.
 Pebble rejects 5 percent of the nonces, so the ACME client sends some requests again. Count a request
 at the CA only if the CA accepted it. The tests skip if
 `INTERCERT_TEST_PEBBLE` is empty. Pebble cannot test the rate limits or the ARI timing of Let's Encrypt.

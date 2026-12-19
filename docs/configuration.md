@@ -30,6 +30,8 @@ secret itself is never a key.
 | `server.agree` | `--agree` | `false` | Accept the Terms of Service of the ACME CA. The server does not start without it. |
 | `server.email` | `-e`, `--email` | | Contact email for the ACME account. Required. |
 | `server.directory` | `-D`, `--directory` | Let's Encrypt staging | URL of the ACME directory. For real certificates, use `https://acme-v02.api.letsencrypt.org/directory`. |
+| `server.eab-key-id` | `--eab-key-id` | | Key ID of the External Account Binding (EAB). A commercial CA, for example DigiCert, gives it with the ACME directory URL. Set it together with `server.eab-mac-key-file`. |
+| `server.eab-mac-key-file` | `--eab-mac-key-file` | | File with the HMAC key of the External Account Binding, base64url-encoded, as the CA gives it. The server reads the key from a file, so that it is not in the process list or the configuration file. |
 | `server.dns-provider` | `-P`, `--dns-provider` | | DNS provider for DNS-01 challenges: `digitalocean`, `route53` or `clouddns` (Google Cloud DNS). The credentials come from the environment (see below). |
 | `server.dns-propagation-delay` | `--dns-propagation-delay` | `0` | Time to wait after the server writes a DNS-01 record and before it queries the record. `0` means no wait, but `60s` if `server.dns-over-https` is set. A DNS over HTTPS resolver keeps a "not found" answer for the SOA minimum time of the zone. A query before the DNS provider has the record can then fail for a long time. |
 | `server.dns-over-https` | `--dns-over-https` | | URL of a DNS over HTTPS resolver (RFC 8484), for example `https://1.1.1.1/dns-query`. The DNS queries of CertMagic go to it: the address of the ACME CA, the DNS-01 zone lookup and the propagation check. Postgres, the OIDC issuer and the API of the DNS provider use the system resolver. With a host name in the URL, the system resolver finds the address of the resolver. Without the key, CertMagic uses the system resolver and queries the authoritative nameservers on port 53. |
@@ -49,6 +51,30 @@ secret itself is never a key.
 | `server.identity-lifetime` | `--identity-lifetime` | `720h` | Lifetime of an identity certificate, from `1h` to `8760h`. |
 | `server.database-max-connections` | `--database-max-connections` | `10` | The most connections of one replica to Postgres. Postgres allows 100 connections by default, so with the default value up to 9 replicas fit. A burst of requests waits for a free connection. |
 | `server.history-retention` | `--history-retention` | `2160h` | How long the database keeps the audit, the ACME events, the orders of the machines and the data about old certificates (90 days). Not less than `168h`. Each replica removes older rows each hour. |
+
+### A commercial CA with External Account Binding
+
+DigiCert, Sectigo, GlobalSign and other commercial CAs give ACME with External Account Binding
+(EAB). The binding connects the ACME account of the server to your account at the CA. The CA then
+applies your contract, your validation and your certificate type.
+
+1. In the portal of the CA, make an ACME directory URL. For DigiCert, use CertCentral.
+2. Keep the key ID and the HMAC key that the portal shows. The portal shows the HMAC key one time.
+3. Put the HMAC key in a file with mode `0400`, for example a Kubernetes Secret.
+4. Set these keys:
+
+```yaml
+server:
+  directory: <the ACME directory URL from the portal>
+  eab-key-id: <the key ID>
+  eab-mac-key-file: /etc/intercert/eab-mac-key
+  email: ops@example.com
+```
+
+The server uses the binding only when it makes its ACME account. The database keeps the account
+for each directory URL and email. If you change the directory URL or the email, the server makes
+a new account with the binding at the next order. If you change only the binding, the server
+keeps the old account.
 
 ### `server.oidc`
 

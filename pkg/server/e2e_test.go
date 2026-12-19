@@ -136,7 +136,7 @@ func startFullStackServer(ctx context.Context, t *testing.T, dir string, ca *peb
 	issuer := make(chan *IssuerService, 1)
 	go func() {
 		srv.done <- run(ctx, cfg, "test", slog.New(slog.DiscardHandler), func(s *IssuerService) {
-			ca.use(s.magic, "")
+			ca.use(t, s.magic, "")
 			s.magic.DisableARI = true
 			issuer <- s
 		})
