@@ -249,6 +249,48 @@ func TestPauseBeforeOrder(t *testing.T) {
 	assertAudit(t, db, map[string]int{"clear_acme_pause": 1})
 }
 
+// TestSkipUnusedRenewal makes sure that the server renews a name only if an approved machine
+// reported it, and that a forced renewal and the name of the server always continue.
+func TestSkipUnusedRenewal(t *testing.T) {
+	t.Parallel()
+	db := storetest.OpenDB(t)
+	ctx := t.Context()
+	logger := slog.New(slog.DiscardHandler)
+	cache := certmagic.NewCache(certmagic.CacheOptions{
+		GetConfigForCert: func(certmagic.Certificate) (*certmagic.Config, error) { return nil, errors.New("unused") },
+	})
+	t.Cleanup(cache.Stop)
+	m := approvedMachines(t, db, 1)[0]
+	renewal := func(name string, forced bool) error {
+		return skipUnusedRenewal(ctx, db, cache, "server.example.com", logger, "cert_obtaining",
+			map[string]any{"identifier": name, "renewal": true, "forced": forced})
+	}
+	var noRetry certmagic.ErrNoRetry
+	if err := renewal("old.example.com", false); !errors.As(err, &noRetry) {
+		t.Errorf("renewal of a name that no machine uses = %v, want ErrNoRetry", err)
+	}
+	for name, forced := range map[string]bool{"old.example.com": true, "SERVER.example.com": false} {
+		if err := renewal(name, forced); err != nil {
+			t.Errorf("renewal of %s, forced %v = %v, want nil", name, forced, err)
+		}
+	}
+	if err := skipUnusedRenewal(ctx, db, cache, "", logger, "cert_obtaining", map[string]any{"identifier": "new.example.com"}); err != nil {
+		t.Errorf("a first order = %v, want nil", err)
+	}
+	if err := store.ReportStatus(ctx, db, []store.CertificateStatus{{MachineID: m.ID, DNSName: "used.example.com"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := renewal("used.example.com", false); err != nil {
+		t.Errorf("renewal of a name that a machine uses = %v, want nil", err)
+	}
+	if _, err := db.ExecContext(ctx, "UPDATE machines SET state = 'denied'"); err != nil {
+		t.Fatal(err)
+	}
+	if err := renewal("used.example.com", false); !errors.As(err, &noRetry) {
+		t.Errorf("renewal of a name of a denied machine = %v, want ErrNoRetry", err)
+	}
+}
+
 // TestLimitKeys makes sure that each limit of acmeLimits has a label for the metrics.
 func TestLimitKeys(t *testing.T) {
 	t.Parallel()

@@ -393,6 +393,10 @@ func TestMaintenanceRenewsOnce(t *testing.T) { //nolint:paralleltest // NewIssue
 	if _, err := replicas[0].issuer.IssueCert(withMachine(t.Context(), machines[0]), &api.IssueCertRequest{DnsName: name}); err != nil {
 		t.Fatal(err)
 	}
+	// The server renews only a name that a machine reports.
+	if err := store.ReportStatus(t.Context(), db, []store.CertificateStatus{{MachineID: machines[0].ID, DNSName: name}}); err != nil {
+		t.Fatal(err)
+	}
 	for _, r := range replicas {
 		if _, err := r.issuer.magic.CacheManagedCertificate(t.Context(), name); err != nil {
 			t.Fatal(err)

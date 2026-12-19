@@ -256,6 +256,9 @@ func pauseBeforeOrder(ctx context.Context, db *sql.DB, logger *slog.Logger, even
 		return nil
 	}
 	name, _ := data["identifier"].(string)
+	// CertMagic gives no deadline in the background, and it waits for this function.
+	ctx, cancel := writeContext(ctx)
+	defer cancel()
 	pause, err := store.ACMEPauseOf(ctx, db, name)
 	if err != nil {
 		logger.WarnContext(ctx, "cannot read the pause of the DNS name", "dns_name", name, "error", err)
@@ -265,6 +268,48 @@ func pauseBeforeOrder(ctx context.Context, db *sql.DB, logger *slog.Logger, even
 		return nil
 	}
 	return certmagic.ErrNoRetry{Err: errors.New(pauseText(*pause))}
+}
+
+// unusedAfter is the time without a status report after which the server stops to renew a name.
+// A client reports at least once in 24 hours, so the margin covers a machine that is off for days.
+const unusedAfter = 7 * 24 * time.Hour
+
+// skipUnusedRenewal is the CertMagic OnEvent function that stops the renewal of a name that no
+// approved machine uses, for example after an administrator deleted the machine. CertMagic keeps
+// each name that a machine asked for until the replica stops. Without this check, the server
+// renews names that nobody uses, and each order counts against the limits of the CA. The function
+// also removes the name from the cache. If a machine asks for the name again, IssueCert adds it
+// again. A forced renewal and the name of the server itself always continue.
+func skipUnusedRenewal(
+	ctx context.Context,
+	db *sql.DB,
+	cache *certmagic.Cache,
+	serverName string,
+	logger *slog.Logger,
+	event string,
+	data map[string]any,
+) error {
+	name, _ := data["identifier"].(string)
+	if db == nil || event != eventObtaining || data["renewal"] != true || data["forced"] == true ||
+		strings.EqualFold(name, serverName) {
+		return nil
+	}
+	readCtx, cancel := writeContext(ctx) // CertMagic waits for this function.
+	defer cancel()
+	used, err := store.NameInUse(readCtx, db, strings.ToLower(name), time.Now().Add(-unusedAfter))
+	if err != nil {
+		logger.WarnContext(ctx, "cannot find the machines that use the DNS name", "dns_name", name, "error", err)
+		return nil // A renewal is better than a certificate that expires.
+	}
+	if used {
+		return nil
+	}
+	logger.InfoContext(ctx, "no approved machine uses the DNS name, so the server does not renew it", "dns_name", name)
+	// A renewal runs as a task outside the lock of the cache, so the removal cannot block.
+	// ponytail: a new machine that asks for the name before its first status report can get the
+	// old certificate. Its report then makes the next renewal continue.
+	cache.RemoveManaged([]certmagic.SubjectIssuer{{Subject: name}})
+	return certmagic.ErrNoRetry{Err: fmt.Errorf("no approved machine reported %s in the last %s", name, unusedAfter)}
 }
 
 // pauseText tells why an order waits and until when.

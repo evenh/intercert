@@ -44,6 +44,19 @@ func ReportStatus(ctx context.Context, db *sql.DB, statuses []CertificateStatus)
 // that the client dropped.
 const StatusMaxAge = 48 * time.Hour
 
+// NameInUse reports whether an approved machine reported a status for dnsName in the time since.
+func NameInUse(ctx context.Context, db Querier, dnsName string, since time.Time) (bool, error) {
+	var used bool
+	err := db.QueryRowContext(ctx, `
+		SELECT EXISTS (SELECT 1 FROM certificate_status s JOIN machines m ON m.id = s.machine_id
+			WHERE s.dns_name = $1 AND s.reported >= $2 AND m.state = 'approved')`,
+		dnsName, since).Scan(&used)
+	if err != nil {
+		return false, fmt.Errorf("look for machines that use %s: %w", dnsName, err)
+	}
+	return used, nil
+}
+
 // ListStatus returns the statuses of the machine, sorted by DNS name.
 func ListStatus(ctx context.Context, db *sql.DB, machineID string) ([]CertificateStatus, error) {
 	return queryStatuses(ctx, db, machineID, false)

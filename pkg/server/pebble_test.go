@@ -437,6 +437,10 @@ func TestPebbleNaturalRenewal(t *testing.T) { //nolint:paralleltest // NewIssuer
 	if err != nil {
 		t.Fatal(err)
 	}
+	// The machine reports that it uses the name, so that the server renews it.
+	if err = store.ReportStatus(t.Context(), env.db, []store.CertificateStatus{{MachineID: env.machines[0].ID, DNSName: name}}); err != nil {
+		t.Fatal(err)
+	}
 	select {
 	case event, open := <-events:
 		if !open || event.GetDnsName() != name {

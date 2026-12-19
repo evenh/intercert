@@ -117,6 +117,9 @@ func NewIssuerService(
 			if pauseErr := pauseBeforeOrder(ctx, db, issuerLogger, event, data); pauseErr != nil {
 				return pauseErr
 			}
+			if skipErr := skipUnusedRenewal(ctx, db, cache, cfg.Hostname, issuerLogger, event, data); skipErr != nil {
+				return skipErr
+			}
 			trackOrder(ctx, db, issuerLogger, event, data)
 			recordACMEEvent(ctx, db, issuerLogger, event, data)
 			if event == eventObtained {
