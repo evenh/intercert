@@ -52,9 +52,11 @@ var clientCmd = &cobra.Command{
 		}
 		if service, _ := cmd.Flags().GetBool("service"); service {
 			return runService(cmd.Context(), c.Storage, func(ctx context.Context) error {
+				logStart(logger, "client")
 				return client.Run(ctx, c, UserAgent(), logger.With("component", "client"))
 			})
 		}
+		logStart(logger, "client")
 		ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 		return client.Run(ctx, c, UserAgent(), logger.With("component", "client"))
@@ -74,6 +76,7 @@ Ansible play.`,
 		if err != nil {
 			return err
 		}
+		logStart(logger, "client enroll")
 		return client.Enroll(ctx, c, UserAgent(), logger.With("component", "client"))
 	},
 }

@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"runtime/debug"
 	"strings"
 
 	"github.com/spf13/cobra"
@@ -89,6 +90,36 @@ func newDefaultLogger(debug bool) *slog.Logger {
 	l := logging.NewLogger(os.Stdout, debug)
 	slog.SetDefault(l) // The standard log package also writes through slog.
 	return l
+}
+
+// buildAttrs returns the log attributes of this binary: the version, the commit, the time of the
+// commit, whether the tree had changes, the Go version and the platform. The commit and its time
+// come from -ldflags, or from the VCS data that go build adds.
+func buildAttrs() []any {
+	commit, built, modified := Commit, "", false
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, s := range info.Settings {
+			switch s.Key {
+			case "vcs.revision":
+				if commit == "N/A" {
+					commit = s.Value[:min(len(s.Value), 12)] //nolint:mnd // A short commit hash.
+				}
+			case "vcs.time":
+				built = s.Value
+			case "vcs.modified":
+				modified = s.Value == "true"
+			}
+		}
+	}
+	return []any{
+		"version", Version, "commit", commit, "commit_time", built, "modified", modified,
+		"go", runtime.Version(), "platform", runtime.GOOS + "/" + runtime.GOARCH,
+	}
+}
+
+// logStart logs the start of a command with the build of this binary.
+func logStart(l *slog.Logger, command string) {
+	l.Info("starting intercert", append([]any{"command", command}, buildAttrs()...)...)
 }
 
 // UserAgent returns the User-Agent string for ACME and gRPC requests.

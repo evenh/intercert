@@ -84,6 +84,7 @@ var serveCmd = &cobra.Command{
 	Short: "Start a server",
 	Long:  `Start the server. The server gets certificates from the ACME CA and delivers them to clients.`,
 	RunE: func(cmd *cobra.Command, _ []string) error {
+		logStart(logger, "serve")
 		ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
 
