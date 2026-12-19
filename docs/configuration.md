@@ -7,7 +7,8 @@ intercert reads its configuration from these sources. The first source that has 
    place of `.` and `-`. For example, `INTERCERT_SERVER_DATABASE_URL` sets
    `server.database-url`.
 3. The configuration file: `--config`, or `~/.intercert/config.yaml`. A missing default file
-   is not an error.
+   is not an error. If the process has no home directory, there is no default file and no
+   default storage directory. The admin command then does not cache its token.
 4. The default value.
 
 The list `client.certificates` comes only from the configuration file. The server has no

@@ -19,12 +19,14 @@ import (
 var (
 	logger = newDefaultLogger(false)
 
-	// DefaultIntercertDir is the default directory for all intercert data.
-	DefaultIntercertDir = constructDir()
+	// intercertDir is the default directory for all intercert data. It is empty if the process
+	// has no home directory.
+	intercertDir = constructDir()
 	// Version is the release version of this binary. The release build sets it with -ldflags.
 	Version = "DEV-SNAPSHOT"
-	// Commit is the git commit of this binary. The release build sets it with -ldflags.
-	Commit = "N/A"
+	// Commit is the git commit of this binary. The release build sets it with -ldflags. If it
+	// is empty, commit uses the revision that go build adds.
+	Commit = ""
 )
 
 var rootCmd = &cobra.Command{
@@ -37,26 +39,33 @@ var rootCmd = &cobra.Command{
 
 func init() {
 	cobra.OnInitialize(initConfig)
-	rootCmd.PersistentFlags().String("config", "", "Configuration file. The default is config.yaml in "+DefaultIntercertDir)
+	configHelp := "Configuration file. The default is config.yaml in " + intercertDir
+	if intercertDir == "" {
+		configHelp = "Configuration file. Without a home directory, there is no default"
+	}
+	rootCmd.PersistentFlags().String("config", "", configHelp)
 	rootCmd.PersistentFlags().Bool("debug", false, "Write debug messages to the log")
 	if err := viper.BindPFlag("debug", rootCmd.PersistentFlags().Lookup("debug")); err != nil {
-		PrintErrorAndExit(err)
+		printErrorAndExit(err)
 	}
 }
 
-// initConfig reads the configuration file of --config, or config.yaml from DefaultIntercertDir.
+// initConfig reads the configuration file of --config, or config.yaml from intercertDir.
 func initConfig() {
 	viper.SetConfigType("yaml")
 	readEnv()
-	if file, _ := rootCmd.PersistentFlags().GetString("config"); file != "" {
+	switch file, _ := rootCmd.PersistentFlags().GetString("config"); {
+	case file != "":
 		viper.SetConfigFile(file)
-	} else {
+	case intercertDir != "":
 		viper.SetConfigName("config")
-		viper.AddConfigPath(DefaultIntercertDir)
+		viper.AddConfigPath(intercertDir)
+	default:
+		return
 	}
 	// Without a configuration file, the flags and their defaults apply.
 	if err := viper.ReadInConfig(); err != nil && !errors.As(err, &viper.ConfigFileNotFoundError{}) {
-		PrintErrorAndExit(fmt.Errorf("read configuration: %w", err))
+		printErrorAndExit(fmt.Errorf("read configuration: %w", err))
 	}
 	if viper.GetBool("debug") {
 		logger = newDefaultLogger(true)
@@ -74,14 +83,24 @@ func readEnv() {
 // Execute runs the root command.
 func Execute() {
 	if err := rootCmd.Execute(); err != nil {
-		PrintErrorAndExit(err)
+		printErrorAndExit(err)
 	}
+}
+
+// constructDir returns ~/.intercert, or an empty string if the process has no home directory.
+// inIntercertDir returns the path of name in intercertDir, or "" if there is no intercertDir.
+// A default path must not be relative to the working directory.
+func inIntercertDir(name string) string {
+	if intercertDir == "" {
+		return ""
+	}
+	return filepath.Join(intercertDir, name)
 }
 
 func constructDir() string {
 	home, err := os.UserHomeDir()
 	if err != nil {
-		PrintErrorAndExit(fmt.Errorf("find the home directory: %w", err))
+		return ""
 	}
 	return filepath.Join(home, ".intercert")
 }
@@ -92,18 +111,30 @@ func newDefaultLogger(debug bool) *slog.Logger {
 	return l
 }
 
+// commit returns the git commit of this binary: Commit from -ldflags, or the revision that go
+// build adds, or "N/A".
+func commit() string {
+	if Commit != "" {
+		return Commit
+	}
+	if info, ok := debug.ReadBuildInfo(); ok {
+		for _, s := range info.Settings {
+			if s.Key == "vcs.revision" {
+				return s.Value[:min(len(s.Value), 12)]
+			}
+		}
+	}
+	return "N/A"
+}
+
 // buildAttrs returns the log attributes of this binary: the version, the commit, the time of the
-// commit, whether the tree had changes, the Go version and the platform. The commit and its time
-// come from -ldflags, or from the VCS data that go build adds.
+// commit, whether the tree had changes, the Go version and the platform. The time and the
+// changes come from the VCS data that go build adds.
 func buildAttrs() []any {
-	commit, built, modified := Commit, "", false
+	built, modified := "", false
 	if info, ok := debug.ReadBuildInfo(); ok {
 		for _, s := range info.Settings {
 			switch s.Key {
-			case "vcs.revision":
-				if commit == "N/A" {
-					commit = s.Value[:min(len(s.Value), 12)] //nolint:mnd // A short commit hash.
-				}
 			case "vcs.time":
 				built = s.Value
 			case "vcs.modified":
@@ -112,7 +143,7 @@ func buildAttrs() []any {
 		}
 	}
 	return []any{
-		"version", Version, "commit", commit, "commit_time", built, "modified", modified,
+		"version", Version, "commit", commit(), "commit_time", built, "modified", modified,
 		"go", runtime.Version(), "platform", runtime.GOOS + "/" + runtime.GOARCH,
 	}
 }
@@ -122,7 +153,7 @@ func logStart(l *slog.Logger, command string) {
 	l.Info("starting intercert", append([]any{"command", command}, buildAttrs()...)...)
 }
 
-// UserAgent returns the User-Agent string for ACME and gRPC requests.
-func UserAgent() string {
-	return fmt.Sprintf("intercert v%s (%s); %s-%s", Version, Commit, runtime.GOOS, runtime.GOARCH)
+// userAgent returns the User-Agent string for ACME and gRPC requests.
+func userAgent() string {
+	return fmt.Sprintf("intercert v%s (%s); %s-%s", Version, commit(), runtime.GOOS, runtime.GOARCH)
 }

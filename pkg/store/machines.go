@@ -52,25 +52,23 @@ func scanMachine(row interface{ Scan(dest ...any) error }) (Machine, error) {
 // LookupMachine returns the machine with the ID id. If there is no such machine, the error
 // wraps ErrMachineNotFound.
 func LookupMachine(ctx context.Context, db Querier, id string) (Machine, error) {
-	m, err := scanMachine(db.QueryRowContext(ctx, "SELECT "+machineColumns+" FROM machines WHERE id = $1", id))
-	if errors.Is(err, sql.ErrNoRows) {
-		return Machine{}, fmt.Errorf("look up machine %s: %w", id, ErrMachineNotFound)
-	}
-	if err != nil {
-		return Machine{}, fmt.Errorf("look up machine %s: %w", id, err)
-	}
-	return m, nil
+	return machineByID(ctx, db, id, "")
 }
 
 // LockMachine returns the machine with the ID id and locks its row until the end of the
 // transaction. If there is no such machine, the error wraps ErrMachineNotFound.
-func LockMachine(ctx context.Context, tx Querier, id string) (Machine, error) {
-	m, err := scanMachine(tx.QueryRowContext(ctx, "SELECT "+machineColumns+" FROM machines WHERE id = $1 FOR UPDATE", id))
+func LockMachine(ctx context.Context, tx *sql.Tx, id string) (Machine, error) {
+	return machineByID(ctx, tx, id, " FOR UPDATE")
+}
+
+// machineByID reads the machine with the ID id. The query ends with suffix.
+func machineByID(ctx context.Context, db Querier, id, suffix string) (Machine, error) {
+	m, err := scanMachine(db.QueryRowContext(ctx, "SELECT "+machineColumns+" FROM machines WHERE id = $1"+suffix, id))
 	if errors.Is(err, sql.ErrNoRows) {
-		return Machine{}, fmt.Errorf("lock machine %s: %w", id, ErrMachineNotFound)
+		return Machine{}, fmt.Errorf("read machine %s: %w", id, ErrMachineNotFound)
 	}
 	if err != nil {
-		return Machine{}, fmt.Errorf("lock machine %s: %w", id, err)
+		return Machine{}, fmt.Errorf("read machine %s: %w", id, err)
 	}
 	return m, nil
 }
@@ -151,9 +149,8 @@ var ErrTooManyPendingMachines = errors.New("too many machines wait for an admini
 func EnrollPendingMachine(ctx context.Context, db *sql.DB, m Machine, limit int) (Machine, error) {
 	var stored Machine
 	err := InTx(ctx, db, func(tx *sql.Tx) error {
-		var one int
-		if err := tx.QueryRowContext(ctx, "SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtext('intercert.pending_machines'))) AS l").Scan(&one); err != nil {
-			return fmt.Errorf("lock the pending machines: %w", err)
+		if err := xactLock(ctx, tx, "intercert.pending_machines"); err != nil {
+			return err
 		}
 		_, err := LookupMachine(ctx, tx, m.ID)
 		if errors.Is(err, ErrMachineNotFound) {

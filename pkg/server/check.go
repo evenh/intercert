@@ -94,18 +94,9 @@ func (s *AdminService) checkOnMachine(
 	machineID, name string,
 	current *api.CertificateInfo,
 ) (*api.CheckCertificateResponse, error) {
-	m, err := store.LookupMachine(ctx, s.db, machineID)
-	if errors.Is(err, store.ErrMachineNotFound) {
-		return nil, status.Errorf(codes.NotFound, "no machine %s", machineID)
-	}
+	m, err := s.approvedMachine(ctx, machineID)
 	if err != nil {
-		return nil, s.unavailable(ctx, err)
-	}
-	if m.State != store.MachineApproved {
-		return nil, status.Errorf(codes.FailedPrecondition, "machine %s is %s, not approved", m.Hostname, m.State)
-	}
-	if s.checks == nil {
-		return nil, status.Error(codes.Unimplemented, "the server cannot send check requests")
+		return nil, err
 	}
 	done, stop, err := s.checks.request(ctx, machineID, name)
 	if err != nil {

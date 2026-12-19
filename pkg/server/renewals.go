@@ -26,8 +26,7 @@ type subscriber struct {
 type renewalSubscriptions struct {
 	mu          sync.Mutex
 	subscribers map[chan *api.OnCertificateRenewalResponse]subscriber
-	// notify tells all replicas about a renewal. Each replica then calls deliver. If notify is
-	// nil, publish delivers to the streams of this replica only.
+	// notify tells all replicas about a renewal. Each replica then calls deliver.
 	notify func(ctx context.Context, dnsName string) error
 }
 
@@ -62,7 +61,7 @@ func (s *renewalSubscriptions) subscribe(machineID string, names []string) (<-ch
 		wanted[renewalName(name)] = struct{}{}
 	}
 	// The queue holds two events for each name, so a reconcile and a renewal do not fill it.
-	events := make(chan *api.OnCertificateRenewalResponse, 2*len(wanted)+2) //nolint:mnd // Two events for each name.
+	events := make(chan *api.OnCertificateRenewalResponse, 2*len(wanted)+2)
 	s.mu.Lock()
 	if s.subscribers == nil {
 		s.subscribers = make(map[chan *api.OnCertificateRenewalResponse]subscriber)
@@ -82,12 +81,8 @@ func (s *renewalSubscriptions) publish(ctx context.Context, event string, data m
 	if event != eventObtained || data["renewal"] != true {
 		return nil
 	}
-	identifier, _ := data["identifier"].(string)
+	identifier, _ := orderEvent(data)
 	if identifier == "" {
-		return nil
-	}
-	if s.notify == nil {
-		s.deliver(identifier)
 		return nil
 	}
 	// The renewal is complete, so the notification must not stop with the ctx of CertMagic. Each
@@ -231,7 +226,7 @@ func (s *renewalSubscriptions) deliverChanged(ctx context.Context, db *sql.DB, s
 // CertMagic writes a wildcard as "wildcard_".
 func certificateName(key string) (string, bool) {
 	parts := strings.Split(key, "/")
-	if len(parts) < 4 { //nolint:mnd // certificates, issuer, name, file.
+	if len(parts) < 4 {
 		return "", false
 	}
 	name := strings.TrimSuffix(parts[len(parts)-1], ".crt")

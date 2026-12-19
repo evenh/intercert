@@ -60,7 +60,10 @@ func TestPolicyRules(t *testing.T) {
 	db := testDB(t)
 	ctx := t.Context()
 	for _, c := range []string{"a", "b", "c"} {
-		if _, err := AddPolicyRule(ctx, db, PolicyRule{Rule: config.Rule{Action: config.ActionAllow}, Comment: c}); err != nil {
+		if err := InTx(ctx, db, func(tx *sql.Tx) error {
+			_, err := AddPolicyRule(ctx, tx, PolicyRule{Rule: config.Rule{Action: config.ActionAllow}, Comment: c})
+			return err
+		}); err != nil {
 			t.Fatal(err)
 		}
 	}

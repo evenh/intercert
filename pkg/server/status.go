@@ -29,7 +29,7 @@ type checkRequest struct {
 // answer is in the database.
 type machineChecks struct {
 	streams *renewalSubscriptions
-	// notify sends a notification to all replicas. If it is nil, the checks stay on this replica.
+	// notify sends a notification to all replicas.
 	notify func(ctx context.Context, channel, payload string) error
 
 	mu      sync.Mutex
@@ -52,10 +52,6 @@ func (c *machineChecks) request(ctx context.Context, machineID, dnsName string) 
 		delete(c.waiters, req.ID)
 		c.mu.Unlock()
 	}
-	if c.notify == nil {
-		c.streams.deliverCheck(req.MachineID, req.DNSName, req.ID)
-		return done, stop, nil
-	}
 	payload, _ := json.Marshal(req)
 	if err := c.notify(ctx, store.ChannelCheck, string(payload)); err != nil {
 		stop()
@@ -66,10 +62,6 @@ func (c *machineChecks) request(ctx context.Context, machineID, dnsName string) 
 
 // finish tells the replica that waits for the check id that the answer is in the database.
 func (c *machineChecks) finish(ctx context.Context, id string) error {
-	if c.notify == nil {
-		c.done(id)
-		return nil
-	}
 	return c.notify(ctx, store.ChannelCheckDone, id)
 }
 
@@ -85,10 +77,6 @@ func (c *machineChecks) done(id string) {
 // reconcile tells the streams of the machine on all replicas to ask for their certificates again.
 // An empty machineID means all machines.
 func (c *machineChecks) reconcile(ctx context.Context, machineID string) error {
-	if c.notify == nil {
-		c.streams.deliverReconcile(machineID)
-		return nil
-	}
 	payload, _ := json.Marshal(reconcileRequest{MachineID: machineID})
 	return c.notify(ctx, store.ChannelReconcile, string(payload))
 }
@@ -128,8 +116,11 @@ func (s *IssuerService) ReportStatus(ctx context.Context, req *api.ReportStatusR
 	if len(req.GetStatuses()) > maxStatuses {
 		return nil, status.Errorf(codes.InvalidArgument, "a report can have not more than %d statuses", maxStatuses)
 	}
-	if s.db == nil {
-		return nil, status.Error(codes.Unavailable, "the server has no database")
+	// A machine reports only the names that it can have, so it cannot fill the table.
+	pol, err := s.policy.current(ctx)
+	if err != nil {
+		s.logger.ErrorContext(ctx, "cannot load the policy", "machine_id", m.ID, "error", err)
+		return nil, status.Error(codes.Unavailable, "cannot authorize the DNS names")
 	}
 	statuses := make([]store.CertificateStatus, 0, len(req.GetStatuses()))
 	for _, st := range req.GetStatuses() {
@@ -137,10 +128,9 @@ func (s *IssuerService) ReportStatus(ctx context.Context, req *api.ReportStatusR
 		if !validDNSName(name) {
 			return nil, status.Errorf(codes.InvalidArgument, "%q is not a valid DNS name", st.GetDnsName())
 		}
-		// A machine reports only the names that it can have, so it cannot fill the table.
-		can, err := s.policy.allowed(ctx, m, name, peerIP(ctx))
-		if err != nil {
-			s.logger.ErrorContext(ctx, "cannot authorize the DNS name", "machine_id", m.ID, "error", err)
+		can, allowErr := pol.allowed(ctx, m, name, peerIP(ctx))
+		if allowErr != nil {
+			s.logger.ErrorContext(ctx, "cannot authorize the DNS name", "machine_id", m.ID, "error", allowErr)
 			return nil, status.Error(codes.Unavailable, "cannot authorize the DNS names")
 		}
 		if !can {
@@ -153,12 +143,12 @@ func (s *IssuerService) ReportStatus(ctx context.Context, req *api.ReportStatusR
 			Served: marshalInfo(st.GetServed()), CheckError: clip(st.GetCheckError()),
 		})
 	}
-	if err := store.ReportStatus(ctx, s.db, statuses); err != nil {
+	if err = store.ReportStatus(ctx, s.db, statuses); err != nil {
 		s.logger.ErrorContext(ctx, "cannot record the status", "machine_id", m.ID, "error", err)
 		return nil, status.Error(codes.Unavailable, "cannot record the status")
 	}
 	if id := req.GetCheckId(); id != "" {
-		if err := s.checks.finish(ctx, id); err != nil {
+		if err = s.checks.finish(ctx, id); err != nil {
 			s.logger.WarnContext(ctx, "cannot tell the replicas about the answer to a check", "machine_id", m.ID, "error", err)
 		}
 	}
@@ -192,4 +182,19 @@ func toAPIStatus(s store.CertificateStatus) *api.CertificateStatus {
 		DnsName: s.DNSName, Delivered: unmarshalInfo(s.Delivered), CheckAddress: s.CheckAddress,
 		Served: unmarshalInfo(s.Served), CheckError: s.CheckError, Reported: s.Reported.Unix(),
 	}
+}
+
+// toAPIPause returns p for the admin API.
+func toAPIPause(p store.ACMEPause) *api.AcmePause {
+	return &api.AcmePause{DnsName: p.DNSName, Until: p.Until.Unix(), Failures: int32(p.Failures), Reason: p.Reason} //nolint:gosec // A small count.
+}
+
+// toAPIOrder returns o for the admin API.
+func toAPIOrder(o store.ACMEOrder) *api.AcmeOrder {
+	return &api.AcmeOrder{DnsName: o.DNSName, Renewal: o.Renewal, Started: o.Started.Unix()}
+}
+
+// toAPIFailure returns the failed order e for the admin API.
+func toAPIFailure(e store.ACMEEvent) *api.AcmeFailure {
+	return &api.AcmeFailure{Time: e.Time.Unix(), DnsName: e.DNSName, Renewal: e.Renewal, Error: e.Error, Problem: e.Problem}
 }

@@ -2,6 +2,7 @@ package cmd
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/signal"
@@ -25,7 +26,7 @@ func init() {
 	clientCmd.PersistentFlags().StringP("host", "H", "localhost", "Host name of the server")
 	clientCmd.PersistentFlags().IntP("port", "p", defaultPort, "gRPC port of the server")
 	clientCmd.PersistentFlags().
-		StringP("storage", "s", DefaultIntercertDir+"/client-data", "Directory for certificates and other client data")
+		StringP("storage", "s", inIntercertDir("client-data"), "Directory for certificates and other client data")
 	clientCmd.PersistentFlags().String("enrollment-key-file", "",
 		"File with the enrollment key. The client reads it only to enroll. If a policy rule allows the key, the server approves the machine at once")
 	clientCmd.PersistentFlags().String("server-ca-file", "",
@@ -36,8 +37,7 @@ func init() {
 		"How long the client tries again after a failed certificate request. Then it asks again at each reconcile (each hour by default)")
 	clientCmd.Flags().Bool("service", false, "Run under the Windows service control manager. The log goes to client.log in the storage directory")
 
-	// The configuration file can also set each flag, under the "client" key.
-	bindPrefixedFlags(clientCmd, "client", "host", "port", "storage", "server-ca-file", "enrollment-key-file", "metrics-addr", "retry-period")
+	bindFlags(clientCmd, "client")
 	clientCmd.AddCommand(enrollCmd)
 }
 
@@ -50,16 +50,17 @@ var clientCmd = &cobra.Command{
 		if err != nil {
 			return err
 		}
-		if service, _ := cmd.Flags().GetBool("service"); service {
-			return runService(cmd.Context(), c.Storage, func(ctx context.Context) error {
-				logStart(logger, "client")
-				return client.Run(ctx, c, UserAgent(), logger.With("component", "client"))
-			})
+		// run reads logger when it starts, because the service changes the logger first.
+		run := func(ctx context.Context) error {
+			logStart(logger, "client")
+			return client.Run(ctx, c, userAgent(), logger.With("component", "client"))
 		}
-		logStart(logger, "client")
+		if service, _ := cmd.Flags().GetBool("service"); service {
+			return runService(cmd.Context(), c.Storage, run)
+		}
 		ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
 		defer stop()
-		return client.Run(ctx, c, UserAgent(), logger.With("component", "client"))
+		return run(ctx)
 	},
 }
 
@@ -77,7 +78,7 @@ Ansible play.`,
 			return err
 		}
 		logStart(logger, "client enroll")
-		return client.Enroll(ctx, c, UserAgent(), logger.With("component", "client"))
+		return client.Enroll(ctx, c, userAgent(), logger.With("component", "client"))
 	},
 }
 
@@ -90,11 +91,15 @@ func clientConfig() (*config.ClientConfig, error) {
 	}); err != nil {
 		return nil, fmt.Errorf("read client.certificates: %w", err)
 	}
+	storage := viper.GetString("client.storage")
+	if storage == "" {
+		return nil, errors.New("the storage directory is empty: set --storage or client.storage")
+	}
 	return &config.ClientConfig{
 		Certificates:      certs,
 		Hostname:          viper.GetString("client.host"),
 		Port:              viper.GetInt("client.port"),
-		Storage:           viper.GetString("client.storage"),
+		Storage:           storage,
 		ServerCAFile:      viper.GetString("client.server-ca-file"),
 		EnrollmentKeyFile: viper.GetString("client.enrollment-key-file"),
 		MetricsAddr:       viper.GetString("client.metrics-addr"),

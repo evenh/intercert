@@ -3,6 +3,8 @@ package logging
 import (
 	"context"
 	"log/slog"
+	"maps"
+	"slices"
 
 	"go.uber.org/zap"
 	"go.uber.org/zap/zapcore"
@@ -60,11 +62,11 @@ func slogAttrs(fields []zapcore.Field) []slog.Attr {
 		field.AddTo(encoder)
 	}
 	attrs := make([]slog.Attr, 0, len(encoder.Fields))
-	for key, value := range encoder.Fields {
+	for _, key := range slices.Sorted(maps.Keys(encoder.Fields)) {
 		if key == "cache" { // CertMagic logs the address of its cache. It has no use in a log.
 			continue
 		}
-		attrs = append(attrs, slog.Any(key, value))
+		attrs = append(attrs, slog.Any(key, encoder.Fields[key]))
 	}
 	return attrs
 }

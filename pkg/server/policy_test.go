@@ -2,10 +2,10 @@ package server
 
 import (
 	"context"
+	"database/sql"
 	"log/slog"
 	"net/netip"
 	"testing"
-	"testing/synctest"
 
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
@@ -265,30 +265,20 @@ func TestApprovedAfterRevoke(t *testing.T) {
 // the policy does not allow.
 func TestRenewalStreamAppliesPolicy(t *testing.T) {
 	t.Parallel()
-	synctest.Test(t, func(t *testing.T) {
-		p := allowAll()
-		p.Rules = []config.Rule{{Names: []string{"denied.example.com"}, Action: config.ActionDeny}}
-		s := &IssuerService{renewals: &renewalSubscriptions{}, logger: slog.New(slog.DiscardHandler), policy: p}
-		ctx, cancel := context.WithCancel(withMachine(t.Context(), store.Machine{ID: "m1"}))
-		defer cancel()
-		sent := make(chan string, 2)
-		go func() {
-			_ = s.OnCertificateRenewal(&api.OnCertificateRenewalRequest{
-				DnsNames: []string{"denied.example.com", "allowed.example.com"},
-			}, &testRenewalServer{ctx: ctx, sent: sent})
-		}()
-		synctest.Wait()
-		for _, name := range []string{"denied.example.com", "allowed.example.com"} {
-			data := map[string]any{"identifier": name, "renewal": true}
-			if err := s.renewals.publish(ctx, "cert_obtained", data); err != nil {
-				t.Fatal(err)
-			}
+	p := allowAll()
+	p.Rules = []config.Rule{{Names: []string{"denied.example.com"}, Action: config.ActionDeny}}
+	s := &IssuerService{logger: slog.New(slog.DiscardHandler)}
+	sent := make(chan string, 2)
+	stream := &testRenewalServer{ctx: t.Context(), sent: sent}
+	for _, name := range []string{"denied.example.com", "allowed.example.com"} {
+		event := &api.OnCertificateRenewalResponse{DnsName: name}
+		if err := s.sendEvent(t.Context(), stream, p, store.Machine{ID: "m1"}, event); err != nil {
+			t.Fatal(err)
 		}
-		synctest.Wait()
-		if len(sent) != 1 || <-sent != "allowed.example.com" {
-			t.Fatal("the stream sent an event for a name that the policy denies")
-		}
-	})
+	}
+	if len(sent) != 1 || <-sent != "allowed.example.com" {
+		t.Fatal("the stream sent an event for a name that the policy denies")
+	}
 }
 
 // TestPolicyFromDatabase makes sure that a change of the rules in the database applies to the
@@ -316,7 +306,12 @@ func TestPolicyFromDatabase(t *testing.T) {
 	if got := state(); got != store.NamePending {
 		t.Fatalf("without a rule: state = %s, want pending", got)
 	}
-	id, err := store.AddPolicyRule(ctx, db, store.PolicyRule{Rule: config.Rule{Names: []string{"web.example.com"}, Action: config.ActionAllow}})
+	var id int64
+	err = store.InTx(ctx, db, func(tx *sql.Tx) error {
+		var addErr error
+		id, addErr = store.AddPolicyRule(ctx, tx, store.PolicyRule{Rule: config.Rule{Names: []string{"web.example.com"}, Action: config.ActionAllow}})
+		return addErr
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

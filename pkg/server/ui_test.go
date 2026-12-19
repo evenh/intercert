@@ -46,7 +46,7 @@ func newUITest(t *testing.T) *uiTest {
 		t.Context(),
 		c,
 		tokens,
-		NewAdminService(db, noCertificate, nil, nil, logger),
+		NewAdminService(db, noCertificate, localChecks(), nil, logger),
 		&certmagic.FileStorage{Path: t.TempDir()},
 		newAuditLog(logger),
 		logger,

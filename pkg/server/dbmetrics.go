@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/caddyserver/certmagic"
 	"github.com/prometheus/client_golang/prometheus"
 
 	"github.com/evenh/intercert/pkg/store"
@@ -19,10 +20,6 @@ import (
 // snapshotTTL is the time that a scrape can reuse the numbers of the last scrape. The numbers
 // need many reads from the database, and a scrape every 15 seconds is usual.
 const snapshotTTL = 30 * time.Second
-
-// limitKeys are the label values of intercert_acme_limit_used_ratio. They have the order of the
-// limits that acmeLimits returns.
-var limitKeys = [...]string{"new_orders", "certificates_per_domain", "duplicate_certificates", "failed_validations"} //nolint:gochecknoglobals // A constant list.
 
 // Certificate states for intercert_certificates.
 const (
@@ -41,7 +38,7 @@ type certMetrics struct {
 	machines map[string]float64
 	online   float64
 	statuses map[string]float64
-	limits   []float64
+	limits   map[string]float64 // The use of each rate limit of the CA, by key.
 	pauses   map[string]time.Time
 	names    map[string]float64
 }
@@ -50,44 +47,48 @@ type certMetrics struct {
 // dashboards and alerts must use max() and not sum().
 type dbCollector struct {
 	db          *sql.DB
-	certificate func(ctx context.Context, dnsName string) (*x509.Certificate, error)
+	certificate certificateFunc
 	logger      *slog.Logger
-	descs       map[string]*prometheus.Desc
+	descs       dbDescs
 
 	mu       sync.Mutex
 	cached   *certMetrics
 	cachedAt time.Time
 }
 
-func newDBCollector(
-	db *sql.DB,
-	certificate func(ctx context.Context, dnsName string) (*x509.Certificate, error),
-	logger *slog.Logger,
-) *dbCollector {
+// dbDescs are the descriptors of the metrics of dbCollector.
+type dbDescs struct {
+	machines, online, names, expiry, start, renewal, states, statuses, limit, paused, pauseTime *prometheus.Desc
+}
+
+func newDBCollector(db *sql.DB, certificate certificateFunc, logger *slog.Logger) *dbCollector {
 	d := func(name, help string, labels ...string) *prometheus.Desc {
 		return prometheus.NewDesc("intercert_"+name, help, labels, nil)
 	}
 	return &dbCollector{
 		db: db, certificate: certificate, logger: logger,
-		descs: map[string]*prometheus.Desc{
-			"machines":  d("machines", "Machines by state.", "state"),
-			"online":    d("machines_online", "Machines that the server saw in the last minute."),
-			"names":     d("policy_names", "DNS names that wait for or have a decision of an administrator, by state.", "state"),
-			"expiry":    d("certificate_expiry_timestamp_seconds", "End of validity of the certificate of each allowed DNS name.", "name"),
-			"start":     d("certificate_start_timestamp_seconds", "Start of validity of the certificate of each allowed DNS name.", "name"),
-			"renewal":   d("certificate_renewal_timestamp_seconds", "Time when CertMagic starts to renew the certificate of each allowed DNS name.", "name"),
-			"states":    d("certificates", "Allowed DNS names by the state of their certificate: valid, expired or missing.", "state"),
-			"statuses":  d("machine_certificates", "Certificates on machines by state: current, delivered, outdated, check_failed or unknown.", "state"),
-			"limit":     d("acme_limit_used_ratio", "Estimate of the use of a rate limit of the ACME CA, from 0 to 1 and more.", "limit"),
-			"paused":    d("acme_paused_names", "DNS names that wait after a failed ACME order."),
-			"pauseTime": d("acme_pause_until_timestamp_seconds", "End of the wait after a failed ACME order, for each DNS name that waits.", "name"),
+		descs: dbDescs{
+			machines:  d("machines", "Machines by state.", "state"),
+			online:    d("machines_online", "Machines that the server saw in the last minute."),
+			names:     d("policy_names", "DNS names that wait for or have a decision of an administrator, by state.", "state"),
+			expiry:    d("certificate_expiry_timestamp_seconds", "End of validity of the certificate of each allowed DNS name.", "name"),
+			start:     d("certificate_start_timestamp_seconds", "Start of validity of the certificate of each allowed DNS name.", "name"),
+			renewal:   d("certificate_renewal_timestamp_seconds", "Time when CertMagic starts to renew the certificate of each allowed DNS name.", "name"),
+			states:    d("certificates", "Allowed DNS names by the state of their certificate: valid, expired or missing.", "state"),
+			statuses:  d("machine_certificates", "Certificates on machines by state: current, delivered, outdated, check_failed or unknown.", "state"),
+			limit:     d("acme_limit_used_ratio", "Estimate of the use of a rate limit of the ACME CA, from 0 to 1 and more.", "limit"),
+			paused:    d("acme_paused_names", "DNS names that wait after a failed ACME order."),
+			pauseTime: d("acme_pause_until_timestamp_seconds", "End of the wait after a failed ACME order, for each DNS name that waits.", "name"),
 		},
 	}
 }
 
 func (c *dbCollector) Describe(ch chan<- *prometheus.Desc) {
-	for _, d := range c.descs {
-		ch <- d
+	d := c.descs
+	for _, desc := range []*prometheus.Desc{
+		d.machines, d.online, d.names, d.expiry, d.start, d.renewal, d.states, d.statuses, d.limit, d.paused, d.pauseTime,
+	} {
+		ch <- desc
 	}
 }
 
@@ -100,37 +101,38 @@ func (c *dbCollector) Collect(ch chan<- prometheus.Metric) {
 		c.logger.WarnContext(ctx, "cannot collect the metrics from the database", "error", err)
 		return
 	}
-	gauge := func(key string, v float64, labels ...string) {
-		ch <- prometheus.MustNewConstMetric(c.descs[key], prometheus.GaugeValue, v, labels...)
+	gauge := func(desc *prometheus.Desc, v float64, labels ...string) {
+		ch <- prometheus.MustNewConstMetric(desc, prometheus.GaugeValue, v, labels...)
 	}
+	d := c.descs
 	for state, n := range m.machines {
-		gauge("machines", n, state)
+		gauge(d.machines, n, state)
 	}
-	gauge("online", m.online)
+	gauge(d.online, m.online)
 	for state, n := range m.names {
-		gauge("names", n, state)
+		gauge(d.names, n, state)
 	}
 	for name, t := range m.expiry {
-		gauge("expiry", float64(t.Unix()), name)
+		gauge(d.expiry, float64(t.Unix()), name)
 	}
 	for name, t := range m.start {
-		gauge("start", float64(t.Unix()), name)
+		gauge(d.start, float64(t.Unix()), name)
 	}
 	for name, t := range m.renewal {
-		gauge("renewal", float64(t.Unix()), name)
+		gauge(d.renewal, float64(t.Unix()), name)
 	}
 	for state, n := range m.states {
-		gauge("states", n, state)
+		gauge(d.states, n, state)
 	}
 	for state, n := range m.statuses {
-		gauge("statuses", n, state)
+		gauge(d.statuses, n, state)
 	}
-	for i, ratio := range m.limits {
-		gauge("limit", ratio, limitKeys[i])
+	for key, ratio := range m.limits {
+		gauge(d.limit, ratio, key)
 	}
-	gauge("paused", float64(len(m.pauses)))
+	gauge(d.paused, float64(len(m.pauses)))
 	for name, t := range m.pauses {
-		gauge("pauseTime", float64(t.Unix()), name)
+		gauge(d.pauseTime, float64(t.Unix()), name)
 	}
 }
 
@@ -165,12 +167,12 @@ func (c *dbCollector) read(ctx context.Context) (*certMetrics, error) {
 		},
 		names:    map[string]float64{string(store.NamePending): 0},
 		states:   map[string]float64{certValid: 0, certExpired: 0, certMissing: 0},
-		statuses: map[string]float64{},
-		expiry:   map[string]time.Time{}, start: map[string]time.Time{}, renewal: map[string]time.Time{}, pauses: map[string]time.Time{},
+		statuses: map[string]float64{}, limits: map[string]float64{},
+		expiry: map[string]time.Time{}, start: map[string]time.Time{}, renewal: map[string]time.Time{}, pauses: map[string]time.Time{},
 	}
 	for _, mc := range machines {
 		m.machines[string(mc.State)]++
-		if !mc.LastSeen.IsZero() && time.Since(mc.LastSeen) <= onlineWindow {
+		if online(mc.LastSeen) {
 			m.online++
 		}
 	}
@@ -186,7 +188,7 @@ func (c *dbCollector) read(ctx context.Context) (*certMetrics, error) {
 		return nil, fmt.Errorf("list the ACME events: %w", err)
 	}
 	for _, l := range acmeLimits(events, time.Now()) {
-		m.limits = append(m.limits, float64(l.GetUsed())/float64(l.GetLimit()))
+		m.limits[l.key] = float64(l.GetUsed()) / float64(l.GetLimit())
 	}
 	pauses, err := store.ListACMEPauses(ctx, c.db)
 	if err != nil {
@@ -202,27 +204,19 @@ func (c *dbCollector) read(ctx context.Context) (*certMetrics, error) {
 // administrator allowed. It returns the certificates by name.
 func (c *dbCollector) readCertificates(ctx context.Context, names []store.MachineName, m *certMetrics) map[string]*x509.Certificate {
 	certs := map[string]*x509.Certificate{}
-	if c.certificate == nil {
-		return certs
-	}
-	seen := map[string]bool{}
-	for _, n := range names {
-		name := strings.ToLower(n.DNSName)
-		if n.State != store.NameAllowed || seen[name] {
-			continue
-		}
-		seen[name] = true
-		cert, err := c.certificate(ctx, name)
-		if err != nil {
+	for _, a := range allowedCertificates(ctx, names, c.certificate) {
+		cert := a.cert
+		if cert == nil {
 			m.states[certMissing]++
 			continue
 		}
-		certs[name] = cert
-		m.expiry[name] = cert.NotAfter
-		m.start[name] = cert.NotBefore
-		// CertMagic renews when a third of the lifetime is left (RenewalWindowRatio). A renewal
-		// that the CA asks for with ARI can come earlier.
-		m.renewal[name] = cert.NotAfter.Add(-cert.NotAfter.Sub(cert.NotBefore) / renewalRatio)
+		certs[a.name] = cert
+		m.expiry[a.name] = cert.NotAfter
+		m.start[a.name] = cert.NotBefore
+		// intercert does not set RenewalWindowRatio, so CertMagic uses its default. A renewal that
+		// the CA asks for with ARI can come earlier.
+		window := time.Duration(float64(cert.NotAfter.Sub(cert.NotBefore)) * certmagic.DefaultRenewalWindowRatio)
+		m.renewal[a.name] = cert.NotAfter.Add(-window)
 		if time.Now().After(cert.NotAfter) {
 			m.states[certExpired]++
 		} else {
@@ -231,9 +225,6 @@ func (c *dbCollector) readCertificates(ctx context.Context, names []store.Machin
 	}
 	return certs
 }
-
-// renewalRatio is the part of the lifetime that is left when CertMagic starts to renew.
-const renewalRatio = 3
 
 // readStatuses counts the certificates on the machines by state.
 func (c *dbCollector) readStatuses(ctx context.Context, certs map[string]*x509.Certificate, m *certMetrics) error {
@@ -248,7 +239,7 @@ func (c *dbCollector) readStatuses(ctx context.Context, certs map[string]*x509.C
 		api := toAPIStatus(s)
 		name := strings.ToLower(s.DNSName)
 		cert, known := certs[name]
-		if !known && c.certificate != nil {
+		if !known {
 			// A name that is not allowed is read once. A name without a certificate is remembered.
 			var certErr error
 			if cert, certErr = c.certificate(ctx, name); certErr != nil {

@@ -57,37 +57,25 @@ func NameInUse(ctx context.Context, db Querier, dnsName string, since time.Time)
 	return used, nil
 }
 
+// statusColumns are the columns that scanStatuses reads, in order.
+const statusColumns = "SELECT machine_id, dns_name, delivered, check_address, served, check_error, reported FROM certificate_status"
+
 // ListStatus returns the statuses of the machine, sorted by DNS name.
 func ListStatus(ctx context.Context, db *sql.DB, machineID string) ([]CertificateStatus, error) {
-	return queryStatuses(ctx, db, machineID, false)
+	return scanStatuses(db.QueryContext(ctx, statusColumns+" WHERE machine_id = $1 ORDER BY dns_name", machineID))
 }
 
 // ListAllStatus returns the current statuses of all approved machines. It leaves out a report
 // that is older than StatusMaxAge, and the reports of a machine that is not approved, so that a
 // dropped name or a revoked machine does not stay in the counts and in the alerts.
 func ListAllStatus(ctx context.Context, db *sql.DB) ([]CertificateStatus, error) {
-	return queryStatuses(ctx, db, "", true)
+	return scanStatuses(db.QueryContext(ctx, statusColumns+`
+		WHERE reported > now() - make_interval(secs => $1)
+		AND machine_id IN (SELECT id FROM machines WHERE state = 'approved')
+		ORDER BY machine_id, dns_name`, StatusMaxAge.Seconds()))
 }
 
-// queryStatuses reads the statuses of one machine, or of all machines if machineID is empty. With
-// current, it reads only the reports that ListAllStatus describes. The two reads are two
-// queries, because one query with "$1 = ” OR machine_id = $1" gets a plan that cannot use the
-// primary key.
-func queryStatuses(ctx context.Context, db *sql.DB, machineID string, current bool) ([]CertificateStatus, error) {
-	const columns = "SELECT machine_id, dns_name, delivered, check_address, served, check_error, reported FROM certificate_status"
-	var rows *sql.Rows
-	var err error
-	switch {
-	case machineID != "":
-		rows, err = db.QueryContext(ctx, columns+" WHERE machine_id = $1 ORDER BY dns_name", machineID)
-	case current:
-		rows, err = db.QueryContext(ctx, columns+`
-			WHERE reported > now() - make_interval(secs => $1)
-			AND machine_id IN (SELECT id FROM machines WHERE state = 'approved')
-			ORDER BY machine_id, dns_name`, StatusMaxAge.Seconds())
-	default:
-		rows, err = db.QueryContext(ctx, columns+" ORDER BY machine_id, dns_name")
-	}
+func scanStatuses(rows *sql.Rows, err error) ([]CertificateStatus, error) {
 	if err != nil {
 		return nil, fmt.Errorf("list the statuses: %w", err)
 	}

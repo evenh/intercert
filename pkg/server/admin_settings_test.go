@@ -19,7 +19,7 @@ import (
 func TestSettings(t *testing.T) {
 	t.Parallel()
 	db := storetest.OpenDB(t)
-	s := NewAdminService(db, nil, nil, nil, slog.New(slog.DiscardHandler))
+	s := newTestAdmin(db, slog.New(slog.DiscardHandler))
 	issuer := &IssuerService{db: db, logger: slog.New(slog.DiscardHandler)}
 	admin, viewer := withPrincipal(t.Context(), roleAdmin), withPrincipal(t.Context(), roleViewer)
 	update := func(seconds int64) error {

@@ -120,6 +120,15 @@ func TestMutualTLS(t *testing.T) {
 	})
 }
 
+// pingServer answers Ping without a database.
+type pingServer struct {
+	api.UnimplementedCertificateIssuerServiceServer
+}
+
+func (pingServer) Ping(context.Context, *api.PingRequest) (*api.PingResponse, error) {
+	return &api.PingResponse{}, nil
+}
+
 // startMTLSServer starts a gRPC server with mTLS and the PROXY listener on a local port. It
 // returns the address and the roots for the server certificate.
 func startMTLSServer(t *testing.T, ca *identity.CA, fake *fakeMachines) (string, *x509.CertPool) {
@@ -139,7 +148,7 @@ func startMTLSServer(t *testing.T, ca *identity.CA, fake *fakeMachines) (string,
 		newGRPCMetrics(prometheus.NewRegistry()),
 		newAuditLog(logger),
 		newAuthenticator(fake.seen, logger),
-		&IssuerService{renewals: &renewalSubscriptions{}, logger: logger},
+		pingServer{},
 		&EnrollmentService{logger: logger},
 		&AdminService{logger: logger},
 		logger,

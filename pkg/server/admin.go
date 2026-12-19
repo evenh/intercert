@@ -42,23 +42,24 @@ const (
 type AdminService struct {
 	api.UnimplementedAdminServiceServer
 
-	db *sql.DB
-	// certificate returns the leaf certificate that intercert has now for a DNS name, or
-	// fs.ErrNotExist.
-	certificate func(ctx context.Context, dnsName string) (*x509.Certificate, error)
-	checks      *machineChecks // Nil if the server cannot send check requests to machines.
-	// renew renews the certificate of a DNS name now, also if it is not near its expiry. Nil if
-	// the server cannot renew.
+	db          *sql.DB
+	certificate certificateFunc
+	checks      *machineChecks
+	// renew renews the certificate of a DNS name now, also if it is not near its expiry.
 	renew  func(ctx context.Context, dnsName string) error
 	logger *slog.Logger
 }
+
+// certificateFunc returns the leaf certificate that intercert has now for a DNS name, or
+// [fs.ErrNotExist].
+type certificateFunc func(ctx context.Context, dnsName string) (*x509.Certificate, error)
 
 // NewAdminService returns an AdminService on db. certificate returns the certificate that
 // intercert has now for a DNS name, or [fs.ErrNotExist]. checks sends check requests to the
 // machines. renew renews a certificate.
 func NewAdminService(
 	db *sql.DB,
-	certificate func(ctx context.Context, dnsName string) (*x509.Certificate, error),
+	certificate certificateFunc,
 	checks *machineChecks,
 	renew func(ctx context.Context, dnsName string) error,
 	logger *slog.Logger,
@@ -198,11 +199,8 @@ func (s *AdminService) DeleteMachine(ctx context.Context, req *api.DeleteMachine
 			Actor: p.actor(), Action: "delete_machine", MachineID: id, Detail: "hostname " + m.Hostname,
 		})
 	})
-	if errors.Is(err, store.ErrMachineNotFound) {
-		return nil, status.Errorf(codes.NotFound, "no machine %s", id)
-	}
 	if err != nil {
-		return nil, s.unavailable(ctx, err)
+		return nil, s.machineError(ctx, id, err)
 	}
 	return &api.DeleteMachineResponse{}, nil
 }
@@ -230,14 +228,8 @@ func (s *AdminService) DecideNames(ctx context.Context, req *api.DecideNamesRequ
 	if _, err = s.machine(ctx, id); err != nil {
 		return nil, err
 	}
-	err = store.InTx(ctx, s.db, func(tx *sql.Tx) error {
-		if decideErr := store.DecideNames(ctx, tx, id, state, req.GetDnsNames()); decideErr != nil {
-			return decideErr
-		}
-		return store.RecordAdminAction(ctx, tx, store.AdminAction{
-			Actor: p.actor(), Action: action, MachineID: id, DNSNames: req.GetDnsNames(),
-		})
-	})
+	err = s.audited(ctx, store.AdminAction{Actor: p.actor(), Action: action, MachineID: id, DNSNames: req.GetDnsNames()},
+		func(tx *sql.Tx) error { return store.DecideNames(ctx, tx, id, state, req.GetDnsNames()) })
 	if err != nil {
 		return nil, s.unavailable(ctx, err)
 	}
@@ -255,9 +247,6 @@ func (s *AdminService) DecideNames(ctx context.Context, req *api.DecideNamesRequ
 // is empty. A failure only logs. The machine then reconciles at its next interval, or when an
 // administrator calls ReconcileMachine.
 func (s *AdminService) reconcileNow(ctx context.Context, machineID string) {
-	if s.checks == nil {
-		return
-	}
 	if err := s.checks.reconcile(context.WithoutCancel(ctx), machineID); err != nil {
 		s.logger.WarnContext(ctx, "cannot tell the machines to reconcile", "machine_id", machineID, "error", err)
 	}
@@ -273,23 +262,15 @@ func (s *AdminService) ReconcileMachine(ctx context.Context, req *api.ReconcileM
 		return nil, err
 	}
 	id := req.GetMachineId()
-	m, err := store.LookupMachine(ctx, s.db, id)
-	if errors.Is(err, store.ErrMachineNotFound) {
-		return nil, status.Errorf(codes.NotFound, "no machine %s", id)
-	}
-	if err != nil {
-		return nil, s.unavailable(ctx, err)
-	}
-	if m.State != store.MachineApproved {
-		return nil, status.Errorf(codes.FailedPrecondition, "machine %s is %s, not approved", m.Hostname, m.State)
-	}
-	if s.checks == nil {
-		return nil, status.Error(codes.Unimplemented, "the server cannot send requests to machines")
+	if _, err = s.approvedMachine(ctx, id); err != nil {
+		return nil, err
 	}
 	if err = s.checks.reconcile(ctx, id); err != nil {
 		return nil, s.unavailable(ctx, err)
 	}
-	if auditErr := store.RecordAdminAction(context.WithoutCancel(ctx), s.db, store.AdminAction{
+	auditCtx, cancel := writeContext(ctx)
+	defer cancel()
+	if auditErr := store.RecordAdminAction(auditCtx, s.db, store.AdminAction{
 		Actor: p.actor(), Action: "reconcile_machine", MachineID: id,
 	}); auditErr != nil {
 		s.logger.ErrorContext(ctx, "cannot write the audit entry", "machine_id", id, "error", auditErr)
@@ -333,9 +314,6 @@ func (s *AdminService) RenewCertificate(ctx context.Context, req *api.RenewCerti
 	if !validDNSName(name) {
 		return nil, status.Errorf(codes.InvalidArgument, "%q is not a valid DNS name", req.GetDnsName())
 	}
-	if s.renew == nil || s.certificate == nil {
-		return nil, status.Error(codes.FailedPrecondition, "this server cannot renew certificates")
-	}
 	if _, err = s.certificate(ctx, name); errors.Is(err, fs.ErrNotExist) {
 		return nil, status.Errorf(codes.NotFound, "intercert has no certificate for %s", name)
 	} else if err != nil {
@@ -364,6 +342,10 @@ func (s *AdminService) RenewCertificate(ctx context.Context, req *api.RenewCerti
 	action, detail := "renew_certificate", ""
 	err = s.renew(renewCtx, name)
 	stopBeat()
+	var (
+		cert    *x509.Certificate
+		certErr error
+	)
 	if err != nil {
 		action, detail = "renew_certificate_failed", clip(err.Error())
 		// A failed renewal does not start the wait, so that the administrator can try again.
@@ -376,7 +358,7 @@ func (s *AdminService) RenewCertificate(ctx context.Context, req *api.RenewCerti
 		s.logger.ErrorContext(ctx, "the forced renewal failed", "dns_name", name, "error", err)
 	} else {
 		s.finishClaim(ctx, name, claimed)
-		if cert, certErr := s.certificate(ctx, name); certErr == nil {
+		if cert, certErr = s.certificate(ctx, name); certErr == nil {
 			detail = "new serial " + tlscheck.Info(cert).GetSerial()
 		}
 	}
@@ -391,9 +373,8 @@ func (s *AdminService) RenewCertificate(ctx context.Context, req *api.RenewCerti
 	if err != nil {
 		return nil, status.Errorf(codes.Unavailable, "cannot renew %s: %v", name, err)
 	}
-	cert, err := s.certificate(ctx, name)
-	if err != nil {
-		return nil, s.unavailable(ctx, err)
+	if certErr != nil {
+		return nil, s.unavailable(ctx, certErr)
 	}
 	return &api.RenewCertificateResponse{Certificate: tlscheck.Info(cert)}, nil
 }
@@ -403,17 +384,10 @@ func (s *AdminService) decideMachine(ctx context.Context, id string, state store
 	if err != nil {
 		return nil, err
 	}
-	err = store.InTx(ctx, s.db, func(tx *sql.Tx) error {
-		if setErr := store.SetMachineState(ctx, tx, id, state); setErr != nil {
-			return setErr
-		}
-		return store.RecordAdminAction(ctx, tx, store.AdminAction{Actor: p.actor(), Action: action, MachineID: id})
-	})
-	if errors.Is(err, store.ErrMachineNotFound) {
-		return nil, status.Errorf(codes.NotFound, "no machine %s", id)
-	}
+	err = s.audited(ctx, store.AdminAction{Actor: p.actor(), Action: action, MachineID: id},
+		func(tx *sql.Tx) error { return store.SetMachineState(ctx, tx, id, state) })
 	if err != nil {
-		return nil, s.unavailable(ctx, err)
+		return nil, s.machineError(ctx, id, err)
 	}
 	if state == store.MachineApproved {
 		// An approved machine can now get the names that the policy allows.
@@ -425,11 +399,8 @@ func (s *AdminService) decideMachine(ctx context.Context, id string, state store
 // machine returns the machine id with its names.
 func (s *AdminService) machine(ctx context.Context, id string) (*api.Machine, error) {
 	m, err := store.LookupMachine(ctx, s.db, id)
-	if errors.Is(err, store.ErrMachineNotFound) {
-		return nil, status.Errorf(codes.NotFound, "no machine %s", id)
-	}
 	if err != nil {
-		return nil, s.unavailable(ctx, err)
+		return nil, s.machineError(ctx, id, err)
 	}
 	// ponytail: reads the names of all machines. Fewer than 500 machines are expected.
 	names, err := store.ListNames(ctx, s.db)
@@ -446,10 +417,8 @@ func (s *AdminService) machine(ctx context.Context, id string) (*api.Machine, er
 	}
 	for _, st := range statuses {
 		a := toAPIStatus(st)
-		if s.certificate != nil {
-			if c, certErr := s.certificate(ctx, st.DNSName); certErr == nil {
-				a.Current = tlscheck.Info(c)
-			}
+		if c, certErr := s.certificate(ctx, st.DNSName); certErr == nil {
+			a.Current = tlscheck.Info(c)
 		}
 		out.Certificates = append(out.Certificates, a)
 	}
@@ -477,15 +446,51 @@ func (s *AdminService) unavailable(ctx context.Context, err error) error {
 	return status.Error(codes.Unavailable, "the database is not available")
 }
 
+// machineError returns NotFound if the machine id does not exist, and Unavailable for another
+// error. err must not be nil.
+func (s *AdminService) machineError(ctx context.Context, id string, err error) error {
+	if errors.Is(err, store.ErrMachineNotFound) {
+		return status.Errorf(codes.NotFound, "no machine %s", id)
+	}
+	return s.unavailable(ctx, err)
+}
+
+// approvedMachine returns the machine with the ID id. If the machine is not approved, it
+// returns FailedPrecondition.
+func (s *AdminService) approvedMachine(ctx context.Context, id string) (store.Machine, error) {
+	m, err := store.LookupMachine(ctx, s.db, id)
+	if err != nil {
+		return store.Machine{}, s.machineError(ctx, id, err)
+	}
+	if m.State != store.MachineApproved {
+		return store.Machine{}, status.Errorf(codes.FailedPrecondition, "machine %s is %s, not approved", m.Hostname, m.State)
+	}
+	return m, nil
+}
+
+// audited runs change and writes the audit entry a in the same transaction.
+func (s *AdminService) audited(ctx context.Context, a store.AdminAction, change func(tx *sql.Tx) error) error {
+	return store.InTx(ctx, s.db, func(tx *sql.Tx) error {
+		if err := change(tx); err != nil {
+			return err
+		}
+		return store.RecordAdminAction(ctx, tx, a)
+	})
+}
+
+// online reports whether a machine that the server saw last at lastSeen is online now.
+func online(lastSeen time.Time) bool {
+	return !lastSeen.IsZero() && time.Since(lastSeen) <= onlineWindow
+}
+
 // toAPIMachine returns m with the names of m from names.
 func toAPIMachine(m store.Machine, names []store.MachineName) *api.Machine {
 	out := &api.Machine{
 		Id: m.ID, Hostname: m.Hostname, State: enrollmentState(m.State), EnrollmentKey: m.EnrollmentKey,
-		LastIp: m.LastIP, Created: m.Created.Unix(),
+		LastIp: m.LastIP, Created: m.Created.Unix(), Online: online(m.LastSeen),
 	}
 	if !m.LastSeen.IsZero() {
 		out.LastSeen = m.LastSeen.Unix()
-		out.Online = time.Since(m.LastSeen) <= onlineWindow
 	}
 	for _, n := range names {
 		if n.MachineID == m.ID {

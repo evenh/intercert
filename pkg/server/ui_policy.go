@@ -62,7 +62,7 @@ func (u *ui) policy(w http.ResponseWriter, r *http.Request, p principal) {
 			}
 		}
 	}
-	u.render(w, r, http.StatusOK, "policy", u.page(p, "Policy", "policy", data))
+	u.render(w, r, http.StatusOK, "policy", newPage(p, "Policy", "policy", data))
 }
 
 // saveRule adds a rule, or changes the rule in the path.
@@ -143,7 +143,7 @@ func (u *ui) keys(w http.ResponseWriter, r *http.Request, p principal) {
 		u.fail(w, r, p, err)
 		return
 	}
-	u.render(w, r, http.StatusOK, "keys", u.page(p, "Enrollment keys", "keys", res.GetKeys()))
+	u.render(w, r, http.StatusOK, "keys", newPage(p, "Enrollment keys", "keys", res.GetKeys()))
 }
 
 // createKey makes a key and shows it. The server does not keep the key. The page that shows it
@@ -164,7 +164,7 @@ func (u *ui) createKey(w http.ResponseWriter, r *http.Request, p principal) {
 		return
 	}
 	w.Header().Set("Cache-Control", "no-store")
-	u.render(w, r, http.StatusOK, "key_created", u.page(p, "Enrollment key", "keys", res))
+	u.render(w, r, http.StatusOK, "key_created", newPage(p, "Enrollment key", "keys", res))
 }
 
 func (u *ui) deleteKey(w http.ResponseWriter, r *http.Request, p principal) {
@@ -207,7 +207,7 @@ func (u *ui) insights(w http.ResponseWriter, r *http.Request, p principal) {
 		u.fail(w, r, p, err)
 		return
 	}
-	u.render(w, r, http.StatusOK, "insights", u.page(p, "Insights", "insights", res))
+	u.render(w, r, http.StatusOK, "insights", newPage(p, "Insights", "insights", res))
 }
 
 // limitLevel tells how close an ACME limit is: "ok", "warn" at 70 percent, or "danger" at the limit.
@@ -221,10 +221,12 @@ func limitLevel(l *api.AcmeLimit) string {
 	return "ok"
 }
 
-// windowText returns the length of a time window in hours or days.
-func windowText(seconds int64) string {
+// windowText returns the length of a time window of the given seconds in hours or days.
+func windowText(seconds int64) string { return durationText(time.Duration(seconds) * time.Second) }
+
+// durationText returns d in hours or days.
+func durationText(d time.Duration) string {
 	const day = 24 * time.Hour
-	d := time.Duration(seconds) * time.Second
 	if d >= day {
 		return fmt.Sprintf("%d days", d/day)
 	}
@@ -243,7 +245,7 @@ func expiresIn(unix int64) string {
 	case left < 48*time.Hour:
 		return fmt.Sprintf("in %d hours", int(left.Hours()))
 	}
-	return fmt.Sprintf("in %d days", int(left.Hours()/24)) //nolint:mnd // Hours in a day.
+	return fmt.Sprintf("in %d days", int(left.Hours()/24))
 }
 
 // clearPause removes the pause of a DNS name.
@@ -265,7 +267,7 @@ func (u *ui) settings(w http.ResponseWriter, r *http.Request, p principal) {
 		u.fail(w, r, p, err)
 		return
 	}
-	u.render(w, r, http.StatusOK, "settings", u.page(p, "Settings", "settings", res.GetSettings()))
+	u.render(w, r, http.StatusOK, "settings", newPage(p, "Settings", "settings", res.GetSettings()))
 }
 
 // saveSettings changes the settings. The form has the reconcile interval in minutes.
@@ -276,7 +278,7 @@ func (u *ui) saveSettings(w http.ResponseWriter, r *http.Request, p principal) {
 		return
 	}
 	_, err = u.admin.UpdateSettings(r.Context(), &api.UpdateSettingsRequest{
-		Settings: &api.Settings{ReconcileIntervalSeconds: minutes * 60}, //nolint:mnd // Seconds in a minute.
+		Settings: &api.Settings{ReconcileIntervalSeconds: minutes * 60},
 	})
 	u.logWeb(r, p, "update_settings", err)
 	if err != nil {

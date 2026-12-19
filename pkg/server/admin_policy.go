@@ -61,12 +61,8 @@ func (s *AdminService) CreateEnrollmentKey(ctx context.Context, req *api.CreateE
 	secret, hash := identity.NewEnrollmentKey()
 	k := store.EnrollmentKey{CreatedBy: p.actor()}
 	k.Name, k.SHA256, k.Expires = name, hash, expires
-	err = store.InTx(ctx, s.db, func(tx *sql.Tx) error {
-		if addErr := store.AddEnrollmentKey(ctx, tx, k); addErr != nil {
-			return addErr
-		}
-		return store.RecordAdminAction(ctx, tx, store.AdminAction{Actor: p.actor(), Action: "create_enrollment_key", Detail: "key " + name})
-	})
+	err = s.audited(ctx, store.AdminAction{Actor: p.actor(), Action: "create_enrollment_key", Detail: "key " + name},
+		func(tx *sql.Tx) error { return store.AddEnrollmentKey(ctx, tx, k) })
 	if errors.Is(err, store.ErrKeyExists) {
 		return nil, status.Errorf(codes.AlreadyExists, "an enrollment key named %s exists", name)
 	}
@@ -85,19 +81,17 @@ func (s *AdminService) DeleteEnrollmentKey(ctx context.Context, req *api.DeleteE
 		return nil, err
 	}
 	name := req.GetName()
-	err = store.InTx(ctx, s.db, func(tx *sql.Tx) error {
-		used, useErr := store.KeyInUse(ctx, tx, name)
-		if useErr != nil {
-			return useErr
-		}
-		if used {
-			return errKeyInUse
-		}
-		if delErr := store.DeleteEnrollmentKey(ctx, tx, name); delErr != nil {
-			return delErr
-		}
-		return store.RecordAdminAction(ctx, tx, store.AdminAction{Actor: p.actor(), Action: "delete_enrollment_key", Detail: "key " + name})
-	})
+	err = s.audited(ctx, store.AdminAction{Actor: p.actor(), Action: "delete_enrollment_key", Detail: "key " + name},
+		func(tx *sql.Tx) error {
+			used, useErr := store.KeyInUse(ctx, tx, name)
+			if useErr != nil {
+				return useErr
+			}
+			if used {
+				return errKeyInUse
+			}
+			return store.DeleteEnrollmentKey(ctx, tx, name)
+		})
 	switch {
 	case errors.Is(err, errKeyInUse):
 		return nil, status.Errorf(codes.FailedPrecondition, "a policy rule uses the key %s. Change the rule first", name)
@@ -170,12 +164,8 @@ func (s *AdminService) UpdatePolicyRule(ctx context.Context, req *api.UpdatePoli
 		return nil, err
 	}
 	rule.ID = req.GetRule().GetId()
-	err = store.InTx(ctx, s.db, func(tx *sql.Tx) error {
-		if updErr := store.UpdatePolicyRule(ctx, tx, rule); updErr != nil {
-			return updErr
-		}
-		return store.RecordAdminAction(ctx, tx, store.AdminAction{Actor: p.actor(), Action: "update_policy_rule", Detail: describeRule(rule)})
-	})
+	err = s.audited(ctx, store.AdminAction{Actor: p.actor(), Action: "update_policy_rule", Detail: describeRule(rule)},
+		func(tx *sql.Tx) error { return store.UpdatePolicyRule(ctx, tx, rule) })
 	if errors.Is(err, store.ErrRuleNotFound) {
 		return nil, status.Errorf(codes.NotFound, "no policy rule %d", rule.ID)
 	}
@@ -192,12 +182,8 @@ func (s *AdminService) DeletePolicyRule(ctx context.Context, req *api.DeletePoli
 	if err != nil {
 		return nil, err
 	}
-	err = store.InTx(ctx, s.db, func(tx *sql.Tx) error {
-		if delErr := store.DeletePolicyRule(ctx, tx, req.GetId()); delErr != nil {
-			return delErr
-		}
-		return store.RecordAdminAction(ctx, tx, store.AdminAction{Actor: p.actor(), Action: "delete_policy_rule", Detail: fmt.Sprintf("rule %d", req.GetId())})
-	})
+	err = s.audited(ctx, store.AdminAction{Actor: p.actor(), Action: "delete_policy_rule", Detail: fmt.Sprintf("rule %d", req.GetId())},
+		func(tx *sql.Tx) error { return store.DeletePolicyRule(ctx, tx, req.GetId()) })
 	if errors.Is(err, store.ErrRuleNotFound) {
 		return nil, status.Errorf(codes.NotFound, "no policy rule %d", req.GetId())
 	}
@@ -253,15 +239,9 @@ func (s *AdminService) SetPolicyDefaults(ctx context.Context, req *api.SetPolicy
 	if err != nil {
 		return nil, err
 	}
-	err = store.InTx(ctx, s.db, func(tx *sql.Tx) error {
-		if setErr := store.SetPolicyDefaults(ctx, tx, withKey, withoutKey); setErr != nil {
-			return setErr
-		}
-		return store.RecordAdminAction(ctx, tx, store.AdminAction{
-			Actor: p.actor(), Action: "set_policy_defaults",
-			Detail: fmt.Sprintf("with key %s, without key %s", withKey, withoutKey),
-		})
-	})
+	err = s.audited(ctx, store.AdminAction{
+		Actor: p.actor(), Action: "set_policy_defaults", Detail: fmt.Sprintf("with key %s, without key %s", withKey, withoutKey),
+	}, func(tx *sql.Tx) error { return store.SetPolicyDefaults(ctx, tx, withKey, withoutKey) })
 	if err != nil {
 		return nil, s.unavailable(ctx, err)
 	}
@@ -324,7 +304,7 @@ func describeRule(r store.PolicyRule) string {
 	for _, f := range []struct {
 		name   string
 		values []string
-	}{{sortByNames, r.Rule.Names}, {"hostnames", r.Rule.Hostnames}, {"keys", r.Rule.Keys}} {
+	}{{"names", r.Rule.Names}, {"hostnames", r.Rule.Hostnames}, {"keys", r.Rule.Keys}} {
 		if len(f.values) > 0 {
 			parts = append(parts, f.name+"="+strings.Join(f.values, ","))
 		}

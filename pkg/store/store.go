@@ -26,29 +26,33 @@ var migrations embed.FS
 // migrationLockID is the key of the advisory lock that serializes migrations across replicas.
 const migrationLockID = 7_423_617_001
 
-// Session timeouts that Open sets on each connection, in milliseconds. A parameter in the
-// database URL has priority. The lock timeout also applies to advisory locks, so a transaction
+// The TCP keepalive of a database connection, on the side of the server and of the replica.
+// Each side finds a peer that stopped without a close in about one minute. The default of Go
+// is 15 seconds idle and 9 probes, and the kernel default is hours.
+const (
+	keepAliveIdle     = 30 * time.Second
+	keepAliveInterval = 10 * time.Second
+	keepAliveCount    = 3
+)
+
+// Session timeouts that Open sets on each connection. A parameter in the database URL has
+// priority. The lock timeout also applies to advisory locks, so a transaction
 // that waits for a lock cannot hold a connection of the pool for a long time. The ponytail
 // limit: the statement timeout is also the longest query of a replica, so a very large history
 // can need a higher value in the URL.
 func sessionDefaults() map[string]string {
 	return map[string]string{
 		"application_name":                    "intercert",
-		"statement_timeout":                   "60000",
-		"lock_timeout":                        "10000",
-		"idle_in_transaction_session_timeout": "60000",
-		// The database finds a replica that stopped without a close in about one minute, and
-		// then ends its session and releases its locks.
-		"tcp_keepalives_idle":              "30",
-		"tcp_keepalives_interval":          "10",
-		"tcp_keepalives_count":             "3",
-		"client_connection_check_interval": "10000",
+		"statement_timeout":                   "60s",
+		"lock_timeout":                        "10s",
+		"idle_in_transaction_session_timeout": "60s",
+		// The database ends the session of a replica that stopped and releases its locks.
+		"tcp_keepalives_idle":              keepAliveIdle.String(),
+		"tcp_keepalives_interval":          keepAliveInterval.String(),
+		"tcp_keepalives_count":             strconv.Itoa(keepAliveCount),
+		"client_connection_check_interval": "10s",
 	}
 }
-
-// keepAlive makes the replica find a connection that a failover left half-open in about one
-// minute. The default of Go is 15 seconds idle and 9 probes, and the kernel default is hours.
-var keepAlive = net.KeepAliveConfig{Enable: true, Idle: 30 * time.Second, Interval: 10 * time.Second, Count: 3} //nolint:gochecknoglobals,mnd // A fixed configuration.
 
 // Open connects to the Postgres database at url and applies the migrations.
 func Open(ctx context.Context, url string) (*sql.DB, error) {
@@ -65,7 +69,10 @@ func openConfig(ctx context.Context, cfg *pgx.ConnConfig) (*sql.DB, error) {
 			cfg.RuntimeParams[name] = value
 		}
 	}
-	cfg.DialFunc = (&net.Dialer{KeepAliveConfig: keepAlive}).DialContext
+	// The replica finds a connection that a failover left half-open.
+	cfg.DialFunc = (&net.Dialer{KeepAliveConfig: net.KeepAliveConfig{
+		Enable: true, Idle: keepAliveIdle, Interval: keepAliveInterval, Count: keepAliveCount,
+	}}).DialContext
 	db := stdlib.OpenDB(*cfg)
 	if err := db.PingContext(ctx); err != nil {
 		_ = db.Close()
@@ -91,6 +98,10 @@ const (
 	lockPollInterval = 200 * time.Millisecond
 	// lockNotAvailable is the SQLSTATE of a lock timeout.
 	lockNotAvailable = "55P03"
+	// migrationFirstDelay and migrationMaxDelay are the limits of the wait between two tries
+	// of a migration. The wait doubles after each try.
+	migrationFirstDelay = 500 * time.Millisecond
+	migrationMaxDelay   = 8 * time.Second
 )
 
 // migrate applies each migrations/NNN_*.sql file with a number above the schema version.
@@ -173,7 +184,7 @@ func lockSchema(ctx context.Context, conn *sql.Conn) error {
 // applyMigration runs one migration file and records its version. It tries again if the lock
 // times out.
 func applyMigration(ctx context.Context, conn *sql.Conn, file string, version int, script string) error {
-	delay := 500 * time.Millisecond //nolint:mnd // The first wait. It doubles up to 8 seconds.
+	delay := migrationFirstDelay
 	for attempt := 1; ; attempt++ {
 		err := runMigration(ctx, conn, version, script)
 		if err == nil {
@@ -188,7 +199,7 @@ func applyMigration(ctx context.Context, conn *sql.Conn, file string, version in
 			return fmt.Errorf("apply %s: %w", file, ctx.Err())
 		case <-time.After(delay):
 		}
-		delay = min(delay*2, 8*time.Second) //nolint:mnd // Exponential backoff.
+		delay = min(delay*2, migrationMaxDelay)
 	}
 }
 

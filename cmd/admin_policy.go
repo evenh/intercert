@@ -103,7 +103,7 @@ var policyCmd = &cobra.Command{
 			w := newTable(out)
 			_, _ = fmt.Fprintln(w, "ORDER\tID\tACTION\tNAMES\tHOSTNAMES\tCIDRS\tKEYS\tCOMMENT")
 			for i, r := range res.GetRules() {
-				_, _ = fmt.Fprintf(w, "%d\t%d\t%s\t%s\t%s\t%s\t%s\t%s\n", i+1, r.GetId(), actionText(r.GetAction()),
+				_, _ = fmt.Fprintf(w, "%d\t%d\t%s\t%s\t%s\t%s\t%s\t%s\n", i+1, r.GetId(), enumText(r.GetAction(), "POLICY_ACTION_"),
 					strings.Join(r.GetNames(), ","), strings.Join(r.GetHostnames(), ","),
 					strings.Join(r.GetCidrs(), ","), strings.Join(r.GetKeys(), ","), r.GetComment())
 			}
@@ -111,7 +111,7 @@ var policyCmd = &cobra.Command{
 				return err
 			}
 			_, err = fmt.Fprintf(out, "\nIf no rule matches: with a key %s, without a key %s.\n",
-				actionText(res.GetDefaultWithKey()), actionText(res.GetDefaultWithoutKey()))
+				enumText(res.GetDefaultWithKey(), "POLICY_ACTION_"), enumText(res.GetDefaultWithoutKey(), "POLICY_ACTION_"))
 			return err
 		})
 	},
@@ -167,7 +167,7 @@ var ruleDeleteCmd = &cobra.Command{
 var ruleMoveCmd = &cobra.Command{
 	Use:   "rule-move <rule ID> <up|down>",
 	Short: "Move a policy rule one place earlier (up) or later (down)",
-	Args:  cobra.ExactArgs(2), //nolint:mnd // A rule ID and a direction.
+	Args:  cobra.ExactArgs(2),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		id, err := strconv.ParseInt(args[0], 10, 64)
 		if err != nil {
@@ -206,7 +206,7 @@ var policyDefaultsCmd = &cobra.Command{
 }
 
 func newTable(out io.Writer) *tabwriter.Writer {
-	return tabwriter.NewWriter(out, 0, 0, 2, ' ', 0) //nolint:mnd // Column padding.
+	return tabwriter.NewWriter(out, 0, 0, 2, ' ', 0)
 }
 
 // unixOr returns the time of the Unix seconds t as a date and time, or def if t is 0.
@@ -217,20 +217,18 @@ func unixOr(t int64, def string) string {
 	return time.Unix(t, 0).Format(time.RFC3339)
 }
 
-func actionText(a api.PolicyAction) string {
-	return strings.ToLower(strings.TrimPrefix(a.String(), "POLICY_ACTION_"))
+// enumText returns the name of the enum value v in lowercase, without the prefix.
+func enumText(v fmt.Stringer, prefix string) string {
+	return strings.ToLower(strings.TrimPrefix(v.String(), prefix))
 }
 
+// parseAPIAction returns the API value of the action s.
 func parseAPIAction(s string) (api.PolicyAction, error) {
-	switch strings.ToLower(s) {
-	case "allow":
-		return api.PolicyAction_POLICY_ACTION_ALLOW, nil
-	case "manual":
-		return api.PolicyAction_POLICY_ACTION_MANUAL, nil
-	case "deny":
-		return api.PolicyAction_POLICY_ACTION_DENY, nil
+	a, err := config.ParseAction(s)
+	if err != nil {
+		return api.PolicyAction_POLICY_ACTION_UNSPECIFIED, err
 	}
-	return api.PolicyAction_POLICY_ACTION_UNSPECIFIED, fmt.Errorf("the action %q is not allow, manual or deny", s)
+	return api.PolicyAction(api.PolicyAction_value["POLICY_ACTION_"+strings.ToUpper(string(a))]), nil
 }
 
 var resumeCmd = &cobra.Command{

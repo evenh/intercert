@@ -224,9 +224,9 @@ func TestEnrollOverTLS(t *testing.T) {
 		newGRPCMetrics(prometheus.NewRegistry()),
 		newAuditLog(slog.New(slog.NewJSONHandler(&auditJSON, nil))),
 		auth,
-		&IssuerService{renewals: &renewalSubscriptions{}, logger: logger, policy: testPolicy(db)},
+		&IssuerService{renewals: &renewalSubscriptions{}, db: db, logger: logger, policy: testPolicy(db)},
 		NewEnrollmentService(db, ca, testPolicy(db), time.Hour, logger),
-		NewAdminService(db, nil, nil, nil, logger),
+		newTestAdmin(db, logger),
 		logger,
 	)
 	var lc net.ListenConfig

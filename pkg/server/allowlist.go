@@ -10,7 +10,6 @@ import (
 // allowlist holds the domains that the server can issue certificates for.
 type allowlist struct {
 	domains []string // lowercase domains, for example "example.com"
-	logger  *slog.Logger
 }
 
 // newAllowlist returns an allowlist for domains. An empty list allows all names.
@@ -26,7 +25,7 @@ func newAllowlist(domains []string, logger *slog.Logger) *allowlist {
 		logger.Info("loaded the domain allowlist", slog.Any("domains", lowercased))
 	}
 
-	return &allowlist{domains: lowercased, logger: logger}
+	return &allowlist{domains: lowercased}
 }
 
 // isDNSNameAllowed returns nil when dnsName is a domain of the allowlist or a name under it.

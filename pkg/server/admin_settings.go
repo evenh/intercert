@@ -38,14 +38,8 @@ func (s *AdminService) UpdateSettings(ctx context.Context, req *api.UpdateSettin
 			store.MinReconcileInterval, store.MaxReconcileInterval)
 	}
 	settings := store.Settings{ReconcileInterval: interval}
-	err = store.InTx(ctx, s.db, func(tx *sql.Tx) error {
-		if saveErr := store.SaveSettings(ctx, tx, settings); saveErr != nil {
-			return saveErr
-		}
-		return store.RecordAdminAction(ctx, tx, store.AdminAction{
-			Actor: p.actor(), Action: "update_settings", Detail: fmt.Sprintf("reconcile interval %s", interval),
-		})
-	})
+	err = s.audited(ctx, store.AdminAction{Actor: p.actor(), Action: "update_settings", Detail: fmt.Sprintf("reconcile interval %s", interval)},
+		func(tx *sql.Tx) error { return store.SaveSettings(ctx, tx, settings) })
 	if err != nil {
 		return nil, s.unavailable(ctx, err)
 	}

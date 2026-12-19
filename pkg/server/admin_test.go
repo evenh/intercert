@@ -3,6 +3,7 @@ package server
 import (
 	"context"
 	"crypto/x509"
+	"database/sql"
 	"errors"
 	"io/fs"
 	"log/slog"
@@ -18,6 +19,32 @@ import (
 	"github.com/evenh/intercert/pkg/store"
 	"github.com/evenh/intercert/pkg/store/storetest"
 )
+
+// localChecks returns machineChecks with new renewal streams. Its notifications reach only
+// this replica.
+func localChecks() *machineChecks {
+	c := &machineChecks{streams: localRenewals()}
+	c.notify = func(_ context.Context, channel, payload string) error {
+		c.handle(channel, payload)
+		return nil
+	}
+	return c
+}
+
+// localRenewals returns renewal streams whose notifications reach only this replica.
+func localRenewals() *renewalSubscriptions {
+	r := &renewalSubscriptions{}
+	r.notify = func(_ context.Context, dnsName string) error {
+		r.deliver(dnsName)
+		return nil
+	}
+	return r
+}
+
+// newTestAdmin returns an AdminService on db. It has no certificates and cannot renew.
+func newTestAdmin(db *sql.DB, logger *slog.Logger) *AdminService {
+	return NewAdminService(db, noCertificate, localChecks(), nil, logger)
+}
 
 func withPrincipal(ctx context.Context, r role) context.Context {
 	return context.WithValue(ctx, principalKey{}, principal{subject: "user-1", name: "Ada", role: r})
@@ -37,7 +64,7 @@ func TestAdminService(t *testing.T) {
 	if _, err := store.RequestName(ctx, db, "m1", "vault.example.com", 10); err != nil {
 		t.Fatal(err)
 	}
-	s := NewAdminService(db, nil, nil, nil, slog.New(slog.DiscardHandler))
+	s := newTestAdmin(db, slog.New(slog.DiscardHandler))
 	viewer, admin := withPrincipal(ctx, roleViewer), withPrincipal(ctx, roleAdmin)
 	approve := &api.ApproveMachineRequest{MachineId: "m1"}
 
@@ -150,7 +177,7 @@ func TestRenewCertificate(t *testing.T) {
 		renewed = append(renewed, name)
 		return renewErr
 	}
-	s := NewAdminService(db, certificate, nil, renew, slog.New(slog.DiscardHandler))
+	s := NewAdminService(db, certificate, localChecks(), renew, slog.New(slog.DiscardHandler))
 	call := func(c context.Context, name string) codes.Code {
 		_, err := s.RenewCertificate(c, &api.RenewCertificateRequest{DnsName: name})
 		return status.Code(err)
@@ -234,7 +261,7 @@ func TestMarkSuperseded(t *testing.T) {
 func TestDeleteMachine(t *testing.T) {
 	t.Parallel()
 	ctx, db := t.Context(), storetest.OpenDB(t)
-	s := NewAdminService(db, nil, nil, nil, slog.New(slog.DiscardHandler))
+	s := newTestAdmin(db, slog.New(slog.DiscardHandler))
 	viewer, admin := withPrincipal(ctx, roleViewer), withPrincipal(ctx, roleAdmin)
 	for _, id := range []string{"idle", "online", "revoked"} {
 		if _, err := store.EnrollMachine(ctx, db, store.Machine{ID: id, Hostname: id, State: store.MachineApproved, PublicKey: []byte(id)}); err != nil {
@@ -288,8 +315,8 @@ func TestDeleteMachine(t *testing.T) {
 func TestReconcileMachine(t *testing.T) {
 	t.Parallel()
 	ctx, db := t.Context(), storetest.OpenDB(t)
-	renewals := &renewalSubscriptions{}
-	s := NewAdminService(db, nil, &machineChecks{streams: renewals}, nil, slog.New(slog.DiscardHandler))
+	s := newTestAdmin(db, slog.New(slog.DiscardHandler))
+	renewals := s.checks.streams
 	viewer, admin := withPrincipal(ctx, roleViewer), withPrincipal(ctx, roleAdmin)
 	for id, state := range map[string]store.MachineState{"ok": store.MachineApproved, "pending": store.MachinePending} {
 		if _, err := store.EnrollMachine(ctx, db, store.Machine{ID: id, Hostname: id, State: state, PublicKey: []byte(id)}); err != nil {

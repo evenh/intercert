@@ -6,8 +6,9 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
-	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"github.com/evenh/intercert/pkg/config"
 )
@@ -103,23 +104,22 @@ func KeyInUse(ctx context.Context, db Querier, name string) (bool, error) {
 // ListPolicyRules returns the rules in the order of evaluation.
 func ListPolicyRules(ctx context.Context, db *sql.DB) ([]PolicyRule, error) {
 	rows, err := db.QueryContext(ctx, `
-		SELECT id, action,
-			array_to_string(names, E'\x1f'), array_to_string(hostnames, E'\x1f'),
-			array_to_string(cidrs, E'\x1f'), array_to_string(keys, E'\x1f'), note
+		SELECT id, action, names, hostnames, cidrs, keys, note
 		FROM policy_rules ORDER BY rank, id`)
 	if err != nil {
 		return nil, fmt.Errorf("list the policy rules: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
+	types := pgtype.NewMap()
 	var rules []PolicyRule
 	for rows.Next() {
 		var r PolicyRule
-		var names, hostnames, cidrs, keys string
-		if err = rows.Scan(&r.ID, &r.Rule.Action, &names, &hostnames, &cidrs, &keys, &r.Comment); err != nil {
+		var cidrs []string
+		if err = rows.Scan(&r.ID, &r.Rule.Action, types.SQLScanner(&r.Rule.Names), types.SQLScanner(&r.Rule.Hostnames),
+			types.SQLScanner(&cidrs), types.SQLScanner(&r.Rule.Keys), &r.Comment); err != nil {
 			return nil, fmt.Errorf("list the policy rules: %w", err)
 		}
-		r.Rule.Names, r.Rule.Hostnames, r.Rule.Keys = splitArray(names), splitArray(hostnames), splitArray(keys)
-		for _, c := range splitArray(cidrs) {
+		for _, c := range cidrs {
 			prefix, parseErr := netip.ParsePrefix(c)
 			if parseErr != nil {
 				return nil, fmt.Errorf("list the policy rules: the rule %d has the address range %q: %w", r.ID, c, parseErr)
@@ -144,19 +144,19 @@ var ErrTooManyRules = errors.New("too many policy rules")
 // AddPolicyRule adds r at the end of the rules and returns its ID. If the policy has
 // MaxPolicyRules rules, it returns ErrTooManyRules. The count is after the lock, so parallel
 // calls on all replicas cannot pass the limit.
-func AddPolicyRule(ctx context.Context, db Querier, r PolicyRule) (int64, error) {
-	if err := lockRules(ctx, db); err != nil {
+func AddPolicyRule(ctx context.Context, tx *sql.Tx, r PolicyRule) (int64, error) {
+	if err := lockRules(ctx, tx); err != nil {
 		return 0, err
 	}
 	var n int
-	if err := db.QueryRowContext(ctx, "SELECT count(*) FROM policy_rules").Scan(&n); err != nil {
+	if err := tx.QueryRowContext(ctx, "SELECT count(*) FROM policy_rules").Scan(&n); err != nil {
 		return 0, fmt.Errorf("count the policy rules: %w", err)
 	}
 	if n >= MaxPolicyRules {
 		return 0, ErrTooManyRules
 	}
 	var id int64
-	err := db.QueryRowContext(ctx, `
+	err := tx.QueryRowContext(ctx, `
 		INSERT INTO policy_rules (rank, action, names, hostnames, cidrs, keys, note)
 		VALUES ((SELECT coalesce(max(rank), 0) + 1 FROM policy_rules), $1, $2, $3, $4, $5, $6)
 		RETURNING id`,
@@ -274,15 +274,6 @@ func LoadPolicy(ctx context.Context, db *sql.DB) (config.Policy, error) {
 	return p, nil
 }
 
-// splitArray returns the values of a text array that array_to_string joined with the unit
-// separator. A value cannot have this character. An empty array gives nil.
-func splitArray(s string) []string {
-	if s == "" {
-		return nil
-	}
-	return strings.Split(s, "\x1f")
-}
-
 func nullTime(t time.Time) sql.NullTime { return sql.NullTime{Time: t, Valid: !t.IsZero()} }
 
 func nonNil(s []string) []string {
@@ -302,10 +293,6 @@ func cidrStrings(prefixes []netip.Prefix) []string {
 
 // lockRules takes a lock on the order of the rules until the end of the transaction, so that
 // two replicas cannot add or move rules at the same time.
-func lockRules(ctx context.Context, db Querier) error {
-	var one int
-	if err := db.QueryRowContext(ctx, "SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtext('intercert.policy_rules'))) AS l").Scan(&one); err != nil {
-		return fmt.Errorf("lock the policy rules: %w", err)
-	}
-	return nil
+func lockRules(ctx context.Context, tx *sql.Tx) error {
+	return xactLock(ctx, tx, "intercert.policy_rules")
 }

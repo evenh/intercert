@@ -1,7 +1,11 @@
--- CertMagic storage. Each value is AES-256-GCM ciphertext: nonce || sealed data.
+-- DNS names are lowercase in all code paths. Each dns_name column refuses a name that is not, so
+-- that "Example.com" and "example.com" cannot be two rows of one key.
+
+-- CertMagic storage. Each value is AES-256-GCM ciphertext: nonce || sealed data. Compression
+-- cannot make ciphertext smaller, so the TOAST table stores the value without the attempt.
 CREATE TABLE certmagic_data (
     key      text PRIMARY KEY,
-    value    bytea NOT NULL,
+    value    bytea STORAGE EXTERNAL NOT NULL,
     size     bigint NOT NULL, -- length of the plaintext, for Stat
     modified timestamptz NOT NULL DEFAULT now()
 );
@@ -13,7 +17,9 @@ CREATE TABLE certmagic_locks (
     expires_at timestamptz NOT NULL
 );
 
--- Machines that have an identity. The ID is the hex SHA-256 of the public key (SPKI).
+-- Machines that have an identity. The ID is the hex SHA-256 of the public key (SPKI). Each
+-- authenticated call updates a machine. Free space in each page lets these updates stay in the
+-- page (HOT), because no index has the changed columns.
 CREATE TABLE machines (
     id             text PRIMARY KEY,
     hostname       text NOT NULL, -- The host name that the machine sent at its first enrollment.
@@ -23,12 +29,12 @@ CREATE TABLE machines (
     last_seen      timestamptz, -- The last enrollment or authenticated call.
     last_ip        inet, -- The source address of the last enrollment or authenticated call.
     enrollment_key text NOT NULL DEFAULT '' -- The key name of the last enrollment with a key.
-);
+) WITH (fillfactor = 80);
 
 -- The DNS names for which the policy gives "manual", and the decision of an administrator.
 CREATE TABLE machine_names (
     machine_id text NOT NULL REFERENCES machines (id) ON DELETE CASCADE,
-    dns_name   text NOT NULL,
+    dns_name   text NOT NULL CHECK (dns_name = lower(dns_name)),
     state      text NOT NULL CHECK (state IN ('pending', 'allowed', 'denied')),
     created    timestamptz NOT NULL DEFAULT now(),
     decided    timestamptz, -- The time of the decision of an administrator.
@@ -50,17 +56,17 @@ CREATE TABLE admin_audit (
 CREATE INDEX admin_audit_at ON admin_audit (at DESC, id DESC);
 
 -- The state of each certificate on a machine, as the machine reports it. Each report replaces
--- the row of the name.
+-- the row of the name, so the table has the same free space as machines.
 CREATE TABLE certificate_status (
     machine_id    text NOT NULL REFERENCES machines (id) ON DELETE CASCADE,
-    dns_name      text NOT NULL,
+    dns_name      text NOT NULL CHECK (dns_name = lower(dns_name)),
     delivered     jsonb, -- The CertificateInfo of the API that the client wrote last, as protojson.
     check_address text NOT NULL DEFAULT '',
     served        jsonb, -- The CertificateInfo that the check address shows, as protojson.
     check_error   text NOT NULL DEFAULT '',
     reported      timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (machine_id, dns_name)
-);
+) WITH (fillfactor = 80);
 
 -- Enrollment keys. The database holds only the hash. The administrator sees the key once, when
 -- the server makes it.
@@ -85,8 +91,7 @@ CREATE TABLE policy_rules (
     note      text NOT NULL DEFAULT ''
 );
 
--- The actions when no rule matches, and whether the server read the initial policy from its
--- configuration file. The table has one row.
+-- The actions when no rule matches. The table has one row.
 CREATE TABLE policy_defaults (
     singleton   boolean PRIMARY KEY DEFAULT true CHECK (singleton),
     with_key    text NOT NULL DEFAULT 'manual' CHECK (with_key IN ('allow', 'manual', 'deny')),
@@ -99,7 +104,7 @@ INSERT INTO policy_defaults DEFAULT VALUES;
 CREATE TABLE acme_events (
     id       bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     at       timestamptz NOT NULL DEFAULT now(),
-    dns_name text NOT NULL,
+    dns_name text NOT NULL CHECK (dns_name = lower(dns_name)),
     success  boolean NOT NULL,
     renewal  boolean NOT NULL,
     error    text NOT NULL DEFAULT '',
@@ -114,7 +119,7 @@ CREATE INDEX acme_events_at ON acme_events (at);
 CREATE TABLE machine_orders (
     id         bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
     machine_id text NOT NULL,
-    dns_name   text NOT NULL,
+    dns_name   text NOT NULL CHECK (dns_name = lower(dns_name)),
     at         timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX machine_orders_machine ON machine_orders (machine_id, at);
@@ -124,7 +129,7 @@ CREATE INDEX machine_orders_at ON machine_orders (at);
 -- starts the pause. The time grows with each failure and with the Retry-After hint of the CA.
 -- A success or an administrator removes the pause.
 CREATE TABLE acme_pauses (
-    dns_name text PRIMARY KEY,
+    dns_name text PRIMARY KEY CHECK (dns_name = lower(dns_name)),
     failures integer NOT NULL,
     until    timestamptz NOT NULL,
     reason   text NOT NULL DEFAULT '',
@@ -135,7 +140,7 @@ CREATE TABLE acme_pauses (
 -- forced renewal in each hour is the same on each replica. The lease is not null while a replica
 -- renews the name. If the replica stops, the lease ends and another replica can claim the name.
 CREATE TABLE renew_claims (
-    dns_name text PRIMARY KEY,
+    dns_name text PRIMARY KEY CHECK (dns_name = lower(dns_name)),
     claimed  timestamptz NOT NULL,
     lease    timestamptz
 );
@@ -153,7 +158,7 @@ CREATE TABLE settings (
 -- Insights page ignores a row that is older than the longest order (see ListOrders). The server
 -- removes old rows (see Prune).
 CREATE TABLE acme_orders (
-    dns_name text PRIMARY KEY,
+    dns_name text PRIMARY KEY CHECK (dns_name = lower(dns_name)),
     renewal  boolean NOT NULL,
     started  timestamptz NOT NULL DEFAULT now()
 );
@@ -163,7 +168,7 @@ CREATE TABLE acme_orders (
 -- certificate and no private key. The server removes old rows (see Prune).
 CREATE TABLE certificate_history (
     id       bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
-    dns_name text NOT NULL,
+    dns_name text NOT NULL CHECK (dns_name = lower(dns_name)),
     sha256   text NOT NULL,
     info     jsonb NOT NULL, -- The CertificateInfo of the API, as protojson.
     renewal  boolean NOT NULL,
@@ -171,20 +176,3 @@ CREATE TABLE certificate_history (
     UNIQUE (dns_name, sha256)
 );
 CREATE INDEX certificate_history_obtained ON certificate_history (obtained);
-
--- DNS names are lowercase in all code paths. The database refuses a name that is not, so that
--- "Example.com" and "example.com" cannot be two rows of one key.
-ALTER TABLE machine_names ADD CONSTRAINT machine_names_lower CHECK (dns_name = lower(dns_name));
-ALTER TABLE certificate_status ADD CONSTRAINT certificate_status_lower CHECK (dns_name = lower(dns_name));
-ALTER TABLE acme_pauses ADD CONSTRAINT acme_pauses_lower CHECK (dns_name = lower(dns_name));
-ALTER TABLE renew_claims ADD CONSTRAINT renew_claims_lower CHECK (dns_name = lower(dns_name));
-ALTER TABLE acme_orders ADD CONSTRAINT acme_orders_lower CHECK (dns_name = lower(dns_name));
-
--- Each authenticated call updates a machine, and each reconcile replaces a status. Free space in
--- each page lets these updates stay in the page (HOT), because no index has the changed columns.
-ALTER TABLE machines SET (fillfactor = 80);
-ALTER TABLE certificate_status SET (fillfactor = 80);
-
--- The values are AES-256-GCM ciphertext, so compression cannot make them smaller. Store them in
--- the TOAST table without the attempt to compress them.
-ALTER TABLE certmagic_data ALTER COLUMN value SET STORAGE EXTERNAL;

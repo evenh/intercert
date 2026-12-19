@@ -35,9 +35,8 @@ type MachineName struct {
 func RequestName(ctx context.Context, db *sql.DB, machineID, dnsName string, maxPending int) (NameState, error) {
 	var state NameState
 	err := InTx(ctx, db, func(tx *sql.Tx) error {
-		var one int
-		if err := tx.QueryRowContext(ctx, "SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtext($1))) AS l", "intercert.names."+machineID).Scan(&one); err != nil {
-			return fmt.Errorf("lock the names of machine %s: %w", machineID, err)
+		if err := xactLock(ctx, tx, "intercert.names."+machineID); err != nil {
+			return err
 		}
 		// The SELECT does not see the row of the INSERT, so not more than one part gives a row.
 		return tx.QueryRowContext(ctx, `

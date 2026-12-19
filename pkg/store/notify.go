@@ -80,7 +80,7 @@ func Listen(ctx context.Context, db *sql.DB, logger *slog.Logger, handle func(ch
 			return
 		case <-time.After(delay):
 		}
-		delay = min(delay*2, listenRetryLongest) //nolint:mnd // Exponential backoff.
+		delay = min(delay*2, listenRetryLongest)
 	}
 }
 

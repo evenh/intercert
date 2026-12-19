@@ -26,8 +26,8 @@ func TestReplicasShareState(t *testing.T) {
 	db := storetest.OpenDB(t)
 	ctx := t.Context()
 	logger := slog.New(slog.DiscardHandler)
-	a := NewAdminService(db, nil, nil, nil, logger)
-	b := NewAdminService(db, nil, nil, nil, logger)
+	a := newTestAdmin(db, logger)
+	b := newTestAdmin(db, logger)
 	admin := withPrincipal(ctx, roleAdmin)
 	allow := api.PolicyAction_POLICY_ACTION_ALLOW
 
@@ -110,8 +110,8 @@ func TestConcurrentForcedRenewal(t *testing.T) {
 	}
 	renew := func(context.Context, string) error { renews.Add(1); time.Sleep(50 * time.Millisecond); return nil }
 	logger := slog.New(slog.DiscardHandler)
-	a := NewAdminService(db, cert, nil, renew, logger)
-	b := NewAdminService(db, cert, nil, renew, logger)
+	a := NewAdminService(db, cert, localChecks(), renew, logger)
+	b := NewAdminService(db, cert, localChecks(), renew, logger)
 	admin := withPrincipal(t.Context(), roleAdmin)
 	var wg sync.WaitGroup
 	codesSeen := make(chan codes.Code, 2)
@@ -153,8 +153,8 @@ func TestFailedRenewalReleasesClaim(t *testing.T) {
 		}
 		return nil
 	}
-	a := NewAdminService(db, cert, nil, renew, slog.New(slog.DiscardHandler))
-	b := NewAdminService(db, cert, nil, renew, slog.New(slog.DiscardHandler))
+	a := NewAdminService(db, cert, localChecks(), renew, slog.New(slog.DiscardHandler))
+	b := NewAdminService(db, cert, localChecks(), renew, slog.New(slog.DiscardHandler))
 	admin := withPrincipal(t.Context(), roleAdmin)
 	if _, err := a.RenewCertificate(admin, &api.RenewCertificateRequest{DnsName: "web.example.com"}); err == nil {
 		t.Fatal("the first renewal must fail")

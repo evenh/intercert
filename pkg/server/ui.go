@@ -158,11 +158,14 @@ func staticVersion() string {
 	return hex.EncodeToString(h.Sum(nil))[:12]
 }
 
+// timeLayout is the layout of a time in the UI and in messages.
+const timeLayout = "2006-01-02 15:04 UTC"
+
 // templateFuncs returns the functions of the templates.
 func templateFuncs(version string) template.FuncMap {
 	return template.FuncMap{
 		"static":  func(name string) string { return "/static/" + name + "?v=" + version },
-		"minutes": func(seconds int64) int64 { return seconds / 60 }, //nolint:mnd // Seconds in a minute.
+		"minutes": func(seconds int64) int64 { return seconds / 60 },
 		"short": func(s string) string {
 			const n = 12
 			if len(s) <= n {
@@ -174,10 +177,10 @@ func templateFuncs(version string) template.FuncMap {
 			if unix == 0 {
 				return "never"
 			}
-			return time.Unix(unix, 0).UTC().Format("2006-01-02 15:04 UTC")
+			return time.Unix(unix, 0).UTC().Format(timeLayout)
 		},
 		// date formats a time of a certificate. Unlike when, 0 is a time, not "never".
-		"date": func(unix int64) string { return time.Unix(unix, 0).UTC().Format("2006-01-02 15:04 UTC") },
+		"date": func(unix int64) string { return time.Unix(unix, 0).UTC().Format(timeLayout) },
 		// join gives the values with a space between them, or with the separator in the second argument.
 		"join":       func(s []string, sep ...string) string { return strings.Join(s, cmp.Or(strings.Join(sep, ""), " ")) },
 		"actionText": actionText,
@@ -483,7 +486,8 @@ type userView struct{ Name, Role string }
 
 type message struct{ Title, Message string }
 
-func (u *ui) page(p principal, title, nav string, data any) page {
+// newPage returns the data of a template for the user p.
+func newPage(p principal, title, nav string, data any) page {
 	return page{
 		Title: title, Nav: nav, Admin: p.role >= roleAdmin, Data: data,
 		User: &userView{Name: cmp.Or(p.name, p.subject), Role: p.role.String()},
@@ -526,7 +530,7 @@ func httpStatus(err error) int {
 // fail renders the error page for an error of AdminService.
 func (u *ui) fail(w http.ResponseWriter, r *http.Request, p principal, err error) {
 	code := httpStatus(err)
-	u.render(w, r, code, "error", u.page(p, http.StatusText(code), "", message{
+	u.render(w, r, code, "error", newPage(p, http.StatusText(code), "", message{
 		http.StatusText(code), status.Convert(err).Message(),
 	}))
 }
@@ -560,7 +564,7 @@ func (u *ui) machines(w http.ResponseWriter, r *http.Request, p principal) {
 			online++
 		}
 	}
-	u.render(w, r, http.StatusOK, "machines", u.page(p, "Machines", "machines", struct {
+	u.render(w, r, http.StatusOK, "machines", newPage(p, "Machines", "machines", struct {
 		Machines        []*api.Machine
 		Query           string
 		Sort, Dir       string
@@ -573,7 +577,7 @@ const (
 	sortDesc = "desc"
 	// sortByState is the name of the state column in the query of the machine list.
 	sortByState = "state"
-	// sortByNames is the name of the DNS names column, and the name of the names field of a rule.
+	// sortByNames is the name of the DNS names column.
 	sortByNames = "names"
 )
 
@@ -647,13 +651,8 @@ func sortMark(col, sortKey, dir string) string {
 
 // waitRank is 0 for a machine that waits for a decision, and 1 for the others.
 func waitRank(m *api.Machine) int {
-	if m.GetState() == api.EnrollmentState_ENROLLMENT_STATE_PENDING {
+	if m.GetState() == api.EnrollmentState_ENROLLMENT_STATE_PENDING || pendingCount(m) > 0 {
 		return 0
-	}
-	for _, n := range m.GetNames() {
-		if n.GetState() == api.NameState_NAME_STATE_PENDING {
-			return 0
-		}
 	}
 	return 1
 }
@@ -680,7 +679,7 @@ func (u *ui) machine(w http.ResponseWriter, r *http.Request, p principal) {
 		return
 	}
 	m := res.GetMachine()
-	u.render(w, r, http.StatusOK, "machine", u.page(p, m.GetHostname(), "machines", struct {
+	u.render(w, r, http.StatusOK, "machine", newPage(p, m.GetHostname(), "machines", struct {
 		Machine *api.Machine
 	}{m}))
 }
@@ -726,8 +725,7 @@ func (u *ui) decide(w http.ResponseWriter, r *http.Request, p principal) {
 		http.NotFound(w, r)
 		return
 	}
-	u.audit.logger.InfoContext(ctx, "web action", logEvent, "ui", methodKey, action, "ip", clientIP(r),
-		"actor", p.actor(), "machine_id", id, "dns_names", names, logCode, status.Code(err).String())
+	u.logWeb(r, p, action, err, "machine_id", id, "dns_names", names)
 	if err != nil {
 		u.fail(w, r, p, err)
 		return
@@ -749,7 +747,7 @@ func (u *ui) certificates(w http.ResponseWriter, r *http.Request, p principal) {
 		u.fail(w, r, p, err)
 		return
 	}
-	u.render(w, r, http.StatusOK, "certificates", u.page(p, "Certificates", "certificates", struct {
+	u.render(w, r, http.StatusOK, "certificates", newPage(p, "Certificates", "certificates", struct {
 		Entries    []*api.CertificateEntry
 		Superseded bool
 	}{res.GetCertificates(), superseded}))
@@ -761,7 +759,7 @@ func (u *ui) auditPage(w http.ResponseWriter, r *http.Request, p principal) {
 		u.fail(w, r, p, err)
 		return
 	}
-	u.render(w, r, http.StatusOK, "audit", u.page(p, "Audit", "audit", struct {
+	u.render(w, r, http.StatusOK, "audit", newPage(p, "Audit", "audit", struct {
 		Entries []*api.AuditEntry
 	}{res.GetEntries()}))
 }
@@ -794,31 +792,12 @@ func (u *ui) check(w http.ResponseWriter, r *http.Request, p principal) {
 				DnsName: data.Name, Port: uint32(port), MachineId: data.MachineID,
 			})
 		}
-		u.audit.logger.InfoContext(
-			ctx,
-			"web check",
-			"event",
-			"ui",
-			methodKey,
-			"check",
-			"ip",
-			clientIP(r),
-			"actor",
-			p.actor(),
-			"dns_name",
-			data.Name,
-			"port",
-			data.Port,
-			"machine_id",
-			data.MachineID,
-			"code",
-			status.Code(err).String(),
-		)
+		u.logWeb(r, p, "check", err, "dns_name", data.Name, "port", data.Port, "machine_id", data.MachineID)
 		if err != nil {
 			code, data.Error = httpStatus(err), status.Convert(err).Message()
 		}
 	}
-	u.render(w, r, code, "check", u.page(p, "Check", "check", data))
+	u.render(w, r, code, "check", newPage(p, "Check", "check", data))
 }
 
 // clientIP returns the address of the browser for the audit log. Behind the Istio gateway,

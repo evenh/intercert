@@ -71,12 +71,7 @@ func init() {
 	flags.String("dns-over-https", "",
 		"URL of a DNS over HTTPS resolver. If set, the DNS queries of CertMagic and of the ACME client go to this resolver")
 
-	// The configuration file can also set each flag, under the "server" key.
-	bindPrefixedFlags(serveCmd, "server",
-		"port", "agree", "directory", "dns-provider", "domains", "email", "expiry",
-		"database-url", "database-max-connections", "encryption-key-file", "hostname", "tls-cert-file", "tls-key-file",
-		"identity-ca-cert-file", "identity-ca-key-file", "identity-lifetime", "dns-propagation-delay",
-		"dns-over-https", "history-retention", "http-addr", "shutdown-delay", "trusted-proxies")
+	bindFlags(serveCmd, "server")
 }
 
 var serveCmd = &cobra.Command{
@@ -146,7 +141,7 @@ var serveCmd = &cobra.Command{
 					"dns_propagation_delay", c.DNSPropagationDelay.String())
 			}
 		}
-		return server.Run(ctx, &c, UserAgent(), logger)
+		return server.Run(ctx, &c, userAgent(), logger)
 	},
 }
 

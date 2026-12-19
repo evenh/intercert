@@ -11,7 +11,6 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
-	"slices"
 	"strings"
 	"time"
 
@@ -27,7 +26,6 @@ import (
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
 	"google.golang.org/grpc/status"
-	"google.golang.org/protobuf/proto"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 )
@@ -41,10 +39,10 @@ type IssuerService struct {
 	renewals *renewalSubscriptions
 	checks   *machineChecks
 	policy   *policy
-	db       *sql.DB // Nil in tests that make an IssuerService directly.
+	db       *sql.DB
 	logger   *slog.Logger
 
-	acmeEvents *prometheus.CounterVec // Nil in tests that make an IssuerService directly.
+	acmeEvents *prometheus.CounterVec
 
 	obtains singleflight.Group // Concurrent requests for one name share one ManageSync.
 }
@@ -84,19 +82,16 @@ func NewIssuerService(
 	cmLogger := logging.CertMagicLogger(issuerLogger).Named("certmagic")
 
 	renewals := &renewalSubscriptions{}
-	checks := &machineChecks{streams: renewals}
-	if db != nil {
-		checks.notify = func(ctx context.Context, channel, payload string) error {
-			return store.Notify(ctx, db, channel, payload)
+	renewals.notify = func(ctx context.Context, dnsName string) error {
+		notifyErr := store.Notify(ctx, db, store.ChannelRenewed, dnsName)
+		if notifyErr != nil {
+			issuerLogger.WarnContext(ctx, "cannot notify the other replicas about a renewal", "dns_name", dnsName, "error", notifyErr)
 		}
-		renewals.notify = func(ctx context.Context, dnsName string) error {
-			notifyErr := store.Notify(ctx, db, store.ChannelRenewed, dnsName)
-			if notifyErr != nil {
-				issuerLogger.WarnContext(ctx, "cannot notify the other replicas about a renewal", "dns_name", dnsName, "error", notifyErr)
-			}
-			return notifyErr
-		}
+		return notifyErr
 	}
+	checks := &machineChecks{streams: renewals, notify: func(ctx context.Context, channel, payload string) error {
+		return store.Notify(ctx, db, channel, payload)
+	}}
 	acmeEvents := prometheus.NewCounterVec(prometheus.CounterOpts{
 		Name: "intercert_acme_events_total",
 		Help: "CertMagic events on this replica, for example cert_obtained and cert_failed.",
@@ -110,10 +105,9 @@ func NewIssuerService(
 		},
 	})
 	magic = certmagic.New(cache, certmagic.Config{
-		Logger:     cmLogger,
-		MustStaple: false,
-		KeySource:  certmagic.StandardKeyGenerator{KeyType: keyType},
-		Storage:    storage,
+		Logger:    cmLogger,
+		KeySource: certmagic.StandardKeyGenerator{KeyType: keyType},
+		Storage:   storage,
 		OnEvent: func(ctx context.Context, event string, data map[string]any) error {
 			acmeEvents.WithLabelValues(event).Inc()
 			if pauseErr := pauseBeforeOrder(ctx, db, issuerLogger, event, data); pauseErr != nil {
@@ -268,9 +262,6 @@ func (s *IssuerService) IssueCert(ctx context.Context, req *api.IssueCertRequest
 // uses, so a change of the settings reaches each client with its next ping.
 func (s *IssuerService) Ping(ctx context.Context, _ *api.PingRequest) (*api.PingResponse, error) {
 	res := &api.PingResponse{}
-	if s.db == nil {
-		return res, nil
-	}
 	// A failure does not fail the ping. The client keeps the value that it has.
 	settings, err := store.LoadSettings(ctx, s.db)
 	if err != nil {
@@ -396,9 +387,6 @@ func (s *IssuerService) OnCertificateRenewal(
 // that is not approved any more gets an error, so that the stream ends. A database failure only
 // logs, and the next tick tries again.
 func (s *IssuerService) markSeen(ctx context.Context, machineID string) error {
-	if s.db == nil {
-		return nil
-	}
 	m, err := store.SeenMachine(ctx, s.db, machineID, "")
 	switch {
 	case errors.Is(err, store.ErrMachineNotFound):
@@ -422,14 +410,18 @@ func waiting(
 	if !open {
 		return nil, false
 	}
+	// Two events are equal if they have the same name and check ID.
+	type key struct{ name, check string }
 	batch := []*api.OnCertificateRenewalResponse{first}
+	seen := map[key]bool{{first.GetDnsName(), first.GetCheckId()}: true}
 	for {
 		select {
 		case event, ok := <-events:
 			if !ok {
 				return batch, false
 			}
-			if !slices.ContainsFunc(batch, func(e *api.OnCertificateRenewalResponse) bool { return proto.Equal(e, event) }) {
+			if k := (key{event.GetDnsName(), event.GetCheckId()}); !seen[k] {
+				seen[k] = true
 				batch = append(batch, event)
 			}
 		default:
@@ -505,9 +497,6 @@ func (s *IssuerService) sendEvent(
 // approved returns PermissionDenied if the machine id is not approved now, for example after
 // an administrator revoked it.
 func (s *IssuerService) approved(ctx context.Context, id string) error {
-	if s.db == nil {
-		return nil
-	}
 	m, err := store.LookupMachine(ctx, s.db, id)
 	switch {
 	case errors.Is(err, store.ErrMachineNotFound):
@@ -564,9 +553,6 @@ func (s *IssuerService) allowNewOrder(ctx context.Context, reqLog *slog.Logger, 
 	} else if why != "" {
 		reqLog.WarnContext(ctx, "a new ACME order would break a rate limit", slog.String("reason", why))
 		return status.Errorf(codes.ResourceExhausted, "the server cannot order a certificate for %s now: %s", dnsName, why)
-	}
-	if s.db == nil {
-		return nil
 	}
 	allowed, err := store.AllowOrder(ctx, s.db, machineID, dnsName, newOrdersPerHour, time.Hour)
 	if err != nil {

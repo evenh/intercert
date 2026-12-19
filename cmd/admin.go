@@ -10,7 +10,6 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"text/tabwriter"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -42,7 +41,7 @@ func init() {
 	flags.String("client-id", "", "OIDC client ID of the CLI")
 	flags.StringSlice("scopes", []string{oidc.ScopeOpenID, "profile", oidc.ScopeOfflineAccess},
 		"OAuth scopes. For Entra ID, add the scope of the API, for example api://<client ID>/admin")
-	bindPrefixedFlags(adminCmd, "admin", "server", "server-ca-file", "issuer", "client-id", "scopes")
+	bindFlags(adminCmd, "admin")
 	checkCmd.Flags().String("machine", "", "ID of the machine that checks the address in its configuration. Without it, the server checks")
 	certificatesCmd.Flags().Bool("superseded", false, "Also show the certificates that a newer certificate replaced")
 	adminCmd.AddCommand(machinesCmd, approveCmd, denyCmd, revokeCmd, deleteCmd, reconcileCmd, certificatesCmd, whoamiCmd, auditCmd, checkCmd, renewCmd)
@@ -53,7 +52,7 @@ var adminCmd = &cobra.Command{
 	Short: "Manage machines and DNS names through the admin API",
 	Long: `Manage machines and DNS names through the admin API of the server.
 The first command opens a device login of the OIDC provider. The CLI keeps the token in
-` + DefaultIntercertDir + `/admin-token.json. To log out, remove the file.
+` + filepath.Join(intercertDir, "admin-token.json") + `. To log out, remove the file.
 A change applies to all replicas in not more than 30 seconds.`,
 }
 
@@ -186,21 +185,21 @@ var certificatesCmd = &cobra.Command{
 }
 
 func printCertificates(out io.Writer, entries []*api.CertificateEntry) error {
-	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0) //nolint:mnd // Column padding.
+	w := newTable(out)
 	_, _ = fmt.Fprintln(w, "DNS NAME\tSERIAL\tVALID UNTIL\tSTATUS\tMACHINES")
 	for _, e := range entries {
 		serial, until := "-", "-"
 		if cert := e.GetCertificate(); cert != nil {
-			serial, until = cert.GetSerial(), time.Unix(cert.GetNotAfter(), 0).Format(time.RFC3339)
+			serial, until = cert.GetSerial(), unixOr(cert.GetNotAfter(), "-")
 		}
 		state := "current"
 		switch {
 		case e.GetSuperseded():
 			state = "superseded"
 		case e.GetOrder() != nil:
-			state = "ordering since " + time.Unix(e.GetOrder().GetStarted(), 0).Format(time.RFC3339)
+			state = "ordering since " + unixOr(e.GetOrder().GetStarted(), "")
 		case e.GetPause() != nil:
-			state = "waits until " + time.Unix(e.GetPause().GetUntil(), 0).Format(time.RFC3339)
+			state = "waits until " + unixOr(e.GetPause().GetUntil(), "")
 		case e.GetCertificate() == nil:
 			state = "no certificate"
 		}
@@ -209,7 +208,7 @@ func printCertificates(out io.Writer, entries []*api.CertificateEntry) error {
 		}
 		var holders []string
 		for _, h := range e.GetHolders() {
-			holders = append(holders, h.GetHostname()+"="+strings.ToLower(strings.TrimPrefix(h.GetState().String(), "HOLDER_STATE_")))
+			holders = append(holders, h.GetHostname()+"="+enumText(h.GetState(), "HOLDER_STATE_"))
 		}
 		_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\n", e.GetDnsName(), serial, until, state, strings.Join(holders, " "))
 	}
@@ -246,10 +245,10 @@ var auditCmd = &cobra.Command{
 			if err != nil {
 				return err
 			}
-			w := tabwriter.NewWriter(cmd.OutOrStdout(), 0, 0, 2, ' ', 0) //nolint:mnd // Column padding.
+			w := newTable(cmd.OutOrStdout())
 			_, _ = fmt.Fprintln(w, "TIME\tACTOR\tACTION\tMACHINE ID\tDNS NAMES\tDETAIL")
 			for _, e := range res.GetEntries() {
-				_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", time.Unix(e.GetTime(), 0).Format(time.RFC3339),
+				_, _ = fmt.Fprintf(w, "%s\t%s\t%s\t%s\t%s\t%s\n", unixOr(e.GetTime(), ""),
 					e.GetActor(), e.GetAction(), e.GetMachineId(), strings.Join(e.GetDnsNames(), " "), e.GetDetail())
 			}
 			return w.Flush()
@@ -273,7 +272,7 @@ limits, so a name can have one forced renewal each hour. The command needs the a
 			}
 			cert := res.GetCertificate()
 			_, err = fmt.Fprintf(cmd.OutOrStdout(), "Renewed %s. Serial %s, valid until %s.\n",
-				args[0], cert.GetSerial(), time.Unix(cert.GetNotAfter(), 0).Format(time.RFC3339))
+				args[0], cert.GetSerial(), unixOr(cert.GetNotAfter(), "-"))
 			return err
 		})
 	},
@@ -287,11 +286,11 @@ The server connects to the host with TLS. The default port is 443.
 With --machine, the machine connects to the check address in its configuration instead.
 Use it if the server cannot reach the host. The machine must be connected.
 If the host shows another certificate, or if the check cannot connect, the command fails.`,
-	Args: cobra.RangeArgs(1, 2), //nolint:mnd // A host name and an optional port.
+	Args: cobra.RangeArgs(1, 2),
 	RunE: func(cmd *cobra.Command, args []string) error {
 		machine, _ := cmd.Flags().GetString("machine")
 		req := &api.CheckCertificateRequest{DnsName: args[0], MachineId: machine}
-		if len(args) == 2 { //nolint:mnd // The port is the second argument.
+		if len(args) == 2 {
 			port, err := strconv.ParseUint(args[1], 10, 16)
 			if err != nil {
 				return fmt.Errorf("%q is not a valid port", args[1])
@@ -312,17 +311,11 @@ If the host shows another certificate, or if the check cannot connect, the comma
 // certificate of intercert.
 func printCheck(out io.Writer, res *api.CheckCertificateResponse) error {
 	e, p := res.GetExpected(), res.GetPresented()
-	unix := func(t int64) string {
-		if t == 0 {
-			return ""
-		}
-		return time.Unix(t, 0).UTC().Format(time.RFC3339)
-	}
-	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0) //nolint:mnd // Column padding.
+	w := newTable(out)
 	_, _ = fmt.Fprintf(w, "ADDRESS\t%s\n\tINTERCERT\tHOST\n", res.GetAddress())
 	_, _ = fmt.Fprintf(w, "SERIAL\t%s\t%s\n", e.GetSerial(), p.GetSerial())
 	_, _ = fmt.Fprintf(w, "SHA-256\t%s\t%s\n", e.GetSha256(), p.GetSha256())
-	_, _ = fmt.Fprintf(w, "NOT AFTER\t%s\t%s\n", unix(e.GetNotAfter()), unix(p.GetNotAfter()))
+	_, _ = fmt.Fprintf(w, "NOT AFTER\t%s\t%s\n", unixOr(e.GetNotAfter(), ""), unixOr(p.GetNotAfter(), ""))
 	_, _ = fmt.Fprintf(w, "DNS NAMES\t%s\t%s\n", strings.Join(e.GetDnsNames(), " "), strings.Join(p.GetDnsNames(), " "))
 	if err := w.Flush(); err != nil {
 		return err
@@ -338,19 +331,16 @@ func printCheck(out io.Writer, res *api.CheckCertificateResponse) error {
 }
 
 func printMachines(out io.Writer, machines []*api.Machine) error {
-	w := tabwriter.NewWriter(out, 0, 0, 2, ' ', 0) //nolint:mnd // Column padding.
+	w := newTable(out)
 	_, _ = fmt.Fprintln(w, "MACHINE ID\tHOSTNAME\tSTATE\tONLINE\tLAST IP\tLAST SEEN\tENROLLMENT KEY\tDNS NAMES")
 	for _, m := range machines {
-		seen := ""
-		if m.GetLastSeen() != 0 {
-			seen = time.Unix(m.GetLastSeen(), 0).Format(time.RFC3339)
-		}
+		seen := unixOr(m.GetLastSeen(), "")
 		var names []string
 		for _, n := range m.GetNames() {
-			state := strings.ToLower(strings.TrimPrefix(n.GetState().String(), "NAME_STATE_"))
+			state := enumText(n.GetState(), "NAME_STATE_")
 			names = append(names, n.GetDnsName()+"="+state)
 		}
-		state := strings.ToLower(strings.TrimPrefix(m.GetState().String(), "ENROLLMENT_STATE_"))
+		state := enumText(m.GetState(), "ENROLLMENT_STATE_")
 		if state == "approved" {
 			state = "ready" // An approved machine works.
 		}
@@ -382,7 +372,7 @@ func withAdminTimeout(cmd *cobra.Command, timeout time.Duration, run func(contex
 		issuer:   viper.GetString("admin.issuer"),
 		clientID: viper.GetString("admin.client-id"),
 		scopes:   viper.GetStringSlice("admin.scopes"),
-		cache:    filepath.Join(DefaultIntercertDir, "admin-token.json"),
+		cache:    inIntercertDir("admin-token.json"),
 		prompt:   cmd.ErrOrStderr(),
 	})
 	if err != nil {
@@ -395,7 +385,7 @@ func withAdminTimeout(cmd *cobra.Command, timeout time.Duration, run func(contex
 		}
 	}
 	// The passthrough scheme makes the dialer of Go try IPv6 and IPv4 at the same time.
-	conn, err := grpc.NewClient("passthrough:///"+addr, grpc.WithTransportCredentials(credentials.NewTLS(tlsConfig)), grpc.WithUserAgent(UserAgent()+";"))
+	conn, err := grpc.NewClient("passthrough:///"+addr, grpc.WithTransportCredentials(credentials.NewTLS(tlsConfig)), grpc.WithUserAgent(userAgent()+";"))
 	if err != nil {
 		return fmt.Errorf("configure the connection to %s: %w", addr, err)
 	}
@@ -453,6 +443,9 @@ func adminToken(ctx context.Context, l oidcLogin) (string, error) {
 		if token, err = deviceLogin(ctx, c, l.prompt); err != nil {
 			return "", err
 		}
+	}
+	if l.cache == "" {
+		return token.AccessToken, nil
 	}
 	if err = writeToken(l.cache, l.key(), token); err != nil {
 		return "", err

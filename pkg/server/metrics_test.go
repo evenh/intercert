@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/caddyserver/certmagic"
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -36,7 +37,7 @@ func TestHTTPHandler(t *testing.T) {
 		t.Fatal(err)
 	}
 	reg := prometheus.NewRegistry()
-	reg.MustRegister(newDBCollector(db, nil, slog.New(slog.DiscardHandler)))
+	reg.MustRegister(newDBCollector(db, noCertificate, slog.New(slog.DiscardHandler)))
 	m := newGRPCMetrics(reg)
 	_, _ = m.unary(t.Context(), nil, &grpc.UnaryServerInfo{FullMethod: "/x.Service/IssueCert"},
 		func(context.Context, any) (any, error) { return nil, status.Error(codes.FailedPrecondition, "pending") })
@@ -107,6 +108,8 @@ func TestCertMetrics(t *testing.T) {
 	if _, err := store.RecordACMEEvent(ctx, db, store.ACMEEvent{DNSName: "c.example.com", Error: "rate limited", Problem: "rateLimited"}); err != nil {
 		t.Fatal(err)
 	}
+	a := certs["a.example.com"]
+	renewalStart := a.NotAfter.Add(-time.Duration(float64(a.NotAfter.Sub(a.NotBefore)) * certmagic.DefaultRenewalWindowRatio))
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(newDBCollector(db, certificate, slog.New(slog.DiscardHandler)))
 	h := newHTTPHandler(reg, &readiness{db: db, hasCertificate: func() bool { return true }})
@@ -116,8 +119,7 @@ func TestCertMetrics(t *testing.T) {
 	for _, want := range []string{
 		fmt.Sprintf(`intercert_certificate_expiry_timestamp_seconds{name="a.example.com"} %s`, promFloat(certs["a.example.com"].NotAfter.Unix())),
 		fmt.Sprintf(`intercert_certificate_start_timestamp_seconds{name="a.example.com"} %s`, promFloat(certs["a.example.com"].NotBefore.Unix())),
-		fmt.Sprintf(`intercert_certificate_renewal_timestamp_seconds{name="a.example.com"} %s`,
-			promFloat(certs["a.example.com"].NotAfter.Add(-certs["a.example.com"].NotAfter.Sub(certs["a.example.com"].NotBefore)/renewalRatio).Unix())),
+		fmt.Sprintf(`intercert_certificate_renewal_timestamp_seconds{name="a.example.com"} %s`, promFloat(renewalStart.Unix())),
 		`intercert_certificates{state="valid"} 1`,
 		`intercert_certificates{state="expired"} 1`,
 		`intercert_certificates{state="missing"} 1`,

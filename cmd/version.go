@@ -15,6 +15,6 @@ var versionCmd = &cobra.Command{
 	Short: "Show the version of intercert",
 	Long:  `Show the release version and the git commit of this binary.`,
 	Run: func(cmd *cobra.Command, _ []string) {
-		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "intercert %s (%s)\n", Version, Commit)
+		_, _ = fmt.Fprintf(cmd.OutOrStdout(), "intercert %s (%s)\n", Version, commit())
 	},
 }

@@ -16,8 +16,11 @@ import (
 const (
 	// proxyHeaderTimeout is the longest time to read a PROXY header.
 	proxyHeaderTimeout = 5 * time.Second
-	// maxProxyHeader is the largest PROXY header after the 16 fixed bytes. Larger headers
-	// have TLVs that intercert does not need.
+	// proxyFixedLen is the length of the fixed part of a PROXY v2 header: the 12 bytes of the
+	// signature, the version and command, the family, and the length of the rest (2 bytes).
+	proxyFixedLen = 16
+	// maxProxyHeader is the largest PROXY header after the fixed part. Larger headers have TLVs
+	// that intercert does not need.
 	maxProxyHeader = 1024
 
 	proxyCmdLocal = 0x20
@@ -143,14 +146,16 @@ func (c *proxyConn) trustedSource() bool {
 // readProxyHeader reads a PROXY v2 header from r. It returns the source address, or nil for a
 // LOCAL command or an address family other than TCP over IPv4 or IPv6.
 func readProxyHeader(r io.Reader) (net.Addr, error) {
-	var fixed [16]byte
+	var fixed [proxyFixedLen]byte
 	if _, err := io.ReadFull(r, fixed[:]); err != nil {
 		return nil, err
 	}
-	if string(fixed[:12]) != proxySignature {
+	sig := len(proxySignature)
+	if string(fixed[:sig]) != proxySignature {
 		return nil, errors.New("the connection does not start with a PROXY v2 header")
 	}
-	n := int(binary.BigEndian.Uint16(fixed[14:16]))
+	command, family := fixed[sig], fixed[sig+1]
+	n := int(binary.BigEndian.Uint16(fixed[sig+2:]))
 	if n > maxProxyHeader {
 		return nil, fmt.Errorf("the PROXY header has %d bytes, more than %d", n, maxProxyHeader)
 	}
@@ -158,18 +163,20 @@ func readProxyHeader(r io.Reader) (net.Addr, error) {
 	if _, err := io.ReadFull(r, rest); err != nil {
 		return nil, err
 	}
-	switch fixed[12] {
+	switch command {
 	case proxyCmdLocal:
 		return nil, nil //nolint:nilnil // A LOCAL header has no address. The caller keeps its own.
 	case proxyCmdProxy:
 	default:
-		return nil, fmt.Errorf("the PROXY header has the unknown command 0x%02x", fixed[12])
+		return nil, fmt.Errorf("the PROXY header has the unknown command 0x%02x", command)
 	}
+	// The address block has the source address, the destination address, the source port and the
+	// destination port.
 	switch {
-	case fixed[13] == proxyTCP4 && n >= proxyAddr4Len:
+	case family == proxyTCP4 && n >= proxyAddr4Len:
 		ip, _ := netip.AddrFromSlice(rest[0:4])
 		return net.TCPAddrFromAddrPort(netip.AddrPortFrom(ip, binary.BigEndian.Uint16(rest[8:10]))), nil
-	case fixed[13] == proxyTCP6 && n >= proxyAddr6Len:
+	case family == proxyTCP6 && n >= proxyAddr6Len:
 		ip, _ := netip.AddrFromSlice(rest[0:16])
 		return net.TCPAddrFromAddrPort(netip.AddrPortFrom(ip.Unmap(), binary.BigEndian.Uint16(rest[32:34]))), nil
 	default:

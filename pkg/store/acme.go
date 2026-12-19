@@ -66,7 +66,7 @@ func RecordACMEEvent(ctx context.Context, db *sql.DB, e ACMEEvent) (*ACMEPause, 
 			return fmt.Errorf("read the pause of %s: %w", name, err)
 		}
 		failures++
-		delay := min(PauseBase<<min(failures-1, 12), PauseMax) //nolint:mnd // The shift stops at 12 so it cannot overflow.
+		delay := min(PauseBase<<min(failures-1, 12), PauseMax)
 		until := time.Now().Add(delay)
 		if hint := e.RetryAfter; hint.After(until) {
 			until = minTime(hint, time.Now().Add(pauseHintMax))
@@ -256,9 +256,8 @@ func AllowOrder(ctx context.Context, db *sql.DB, machineID, dnsName string, limi
 	allowed := false
 	err := InTx(ctx, db, func(tx *sql.Tx) error {
 		// The lock makes two replicas count one after the other for the same machine.
-		var one int
-		if err := tx.QueryRowContext(ctx, "SELECT 1 FROM (SELECT pg_advisory_xact_lock(hashtext($1))) AS l", "intercert.orders."+machineID).Scan(&one); err != nil {
-			return fmt.Errorf("lock the orders of machine %s: %w", machineID, err)
+		if err := xactLock(ctx, tx, "intercert.orders."+machineID); err != nil {
+			return err
 		}
 		var n int
 		var again bool

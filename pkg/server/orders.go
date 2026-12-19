@@ -15,13 +15,14 @@ import (
 	"github.com/evenh/intercert/pkg/tlscheck"
 )
 
-// The CertMagic event that starts an order. eventObtained and eventFailed end it.
-const eventObtaining = "cert_obtaining"
+// The CertMagic events that the server uses. eventObtaining starts an order, and eventObtained
+// or eventFailed ends it.
+const (
+	eventObtaining = "cert_obtaining"
+	eventObtained  = "cert_obtained"
+	eventFailed    = "cert_failed"
+)
 
-// trackOrder logs the start and the end of an ACME order, so that the log shows an order that
-// takes minutes, and records the order that runs now for the Insights page and the Certificates
-// page. The result of the order ends the record (see store.RecordACMEEvent). A failed write only
-// goes to the log, so that it cannot stop an order.
 // orderEvent returns the name and the renewal flag from the data of a CertMagic event.
 func orderEvent(data map[string]any) (string, bool) {
 	name, _ := data["identifier"].(string)
@@ -38,14 +39,15 @@ func writeContext(ctx context.Context) (context.Context, context.CancelFunc) {
 // dbWriteTimeout is the longest time of one short write that must finish after the request.
 const dbWriteTimeout = 5 * time.Second
 
+// trackOrder logs the start and the end of an ACME order, so that the log shows an order that
+// takes minutes, and records the order that runs now for the Insights page and the Certificates
+// page. The result of the order ends the record (see store.RecordACMEEvent). A failed write only
+// goes to the log, so that it cannot stop an order.
 func trackOrder(ctx context.Context, db *sql.DB, logger *slog.Logger, event string, data map[string]any) {
 	name, renewal := orderEvent(data)
 	switch event {
 	case eventObtaining:
 		logger.InfoContext(ctx, "started an ACME order", "dns_name", name, "renewal", renewal)
-		if db == nil {
-			return
-		}
 		writeCtx, cancel := writeContext(ctx)
 		defer cancel()
 		if err := store.StartOrder(writeCtx, db, name, renewal); err != nil {
@@ -63,7 +65,7 @@ func trackOrder(ctx context.Context, db *sql.DB, logger *slog.Logger, event stri
 // write only goes to the log.
 func recordCertificate(ctx context.Context, db *sql.DB, magic *certmagic.Config, logger *slog.Logger, data map[string]any) {
 	name, renewal := orderEvent(data)
-	if db == nil || name == "" {
+	if name == "" {
 		return
 	}
 	ctx, cancel := writeContext(ctx)

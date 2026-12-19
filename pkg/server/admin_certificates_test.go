@@ -37,7 +37,7 @@ func TestListCertificates(t *testing.T) {
 		}
 		return nil, fs.ErrNotExist
 	}
-	s := NewAdminService(db, certificate, nil, nil, slog.New(slog.DiscardHandler))
+	s := NewAdminService(db, certificate, localChecks(), nil, slog.New(slog.DiscardHandler))
 	seedCertificates(t, db, oldCert, newCert)
 
 	if _, err := s.ListCertificates(ctx, &api.ListCertificatesRequest{}); status.Code(err) != codes.Unauthenticated &&

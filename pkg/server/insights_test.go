@@ -95,7 +95,7 @@ func TestGetInsights(t *testing.T) {
 	if _, err := store.RecordACMEEvent(ctx, db, store.ACMEEvent{DNSName: "none.example.com", Error: "DNS timeout"}); err != nil {
 		t.Fatal(err)
 	}
-	s := NewAdminService(db, certificate, nil, nil, slog.New(slog.DiscardHandler))
+	s := NewAdminService(db, certificate, localChecks(), nil, slog.New(slog.DiscardHandler))
 
 	_, err := s.GetInsights(ctx, &api.GetInsightsRequest{})
 	wantCode(t, "no principal", err, codes.Unauthenticated)
@@ -158,7 +158,7 @@ func TestBlockedBy(t *testing.T) {
 		{"domain", many(domainLimit, "b.example.com", true, 24*time.Hour), "a.example.com", "certificates for example.com"},
 		{"other domain", many(domainLimit, "b.example.net", true, 24*time.Hour), "a.example.com", ""},
 		{"same name", many(duplicateLimit, "A.example.com", true, 24*time.Hour), "a.example.com", "certificates for a.example.com"},
-		{"failed", many(validationLimit, "a.example.com", false, 10*time.Minute), "a.example.com", "failed in the last hour"},
+		{"failed", many(validationLimit, "a.example.com", false, 10*time.Minute), "a.example.com", "failed in the last 1 hour"},
 		{"failed other name", many(validationLimit, "b.example.com", false, 10*time.Minute), "a.example.com", ""},
 		{"failed before the CA", many2NoProblem(validationLimit, "a.example.com", 10*time.Minute), "a.example.com", ""},
 		{"failed long ago", many(validationLimit, "a.example.com", false, 2*time.Hour), "a.example.com", ""},
@@ -236,7 +236,7 @@ func TestPauseBeforeOrder(t *testing.T) {
 
 	// An administrator ends the pause, and the audit has an entry.
 	recordACMEEvent(ctx, db, logger, "cert_failed", map[string]any{"identifier": "web.example.com", "error": errors.New("local")})
-	s := NewAdminService(db, nil, nil, nil, logger)
+	s := newTestAdmin(db, logger)
 	if _, err = s.ClearAcmePause(withPrincipal(ctx, roleViewer), &api.ClearAcmePauseRequest{DnsName: "web.example.com"}); status.Code(err) != codes.PermissionDenied {
 		t.Errorf("clear as viewer = %v, want PermissionDenied", err)
 	}
@@ -288,13 +288,5 @@ func TestSkipUnusedRenewal(t *testing.T) {
 	}
 	if err := renewal("used.example.com", false); !errors.As(err, &noRetry) {
 		t.Errorf("renewal of a name of a denied machine = %v, want ErrNoRetry", err)
-	}
-}
-
-// TestLimitKeys makes sure that each limit of acmeLimits has a label for the metrics.
-func TestLimitKeys(t *testing.T) {
-	t.Parallel()
-	if got := len(acmeLimits(nil, time.Now())); got != len(limitKeys) {
-		t.Errorf("acmeLimits has %d limits, limitKeys has %d", got, len(limitKeys))
 	}
 }

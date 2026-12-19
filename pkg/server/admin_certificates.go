@@ -3,6 +3,7 @@ package server
 import (
 	"cmp"
 	"context"
+	"maps"
 	"slices"
 	"strings"
 	"time"
@@ -25,7 +26,7 @@ func (s *AdminService) ListCertificates(ctx context.Context, req *api.ListCertif
 	}
 	res := &api.ListCertificatesResponse{}
 	for _, name := range d.names() {
-		current, _ := s.storedCert(ctx, name) // An error means that the server has no certificate yet.
+		current, _ := s.certificate(ctx, name) // An error means that the server has no certificate yet.
 		var info *api.CertificateInfo
 		if current != nil {
 			info = tlscheck.Info(current)
@@ -46,15 +47,13 @@ func (d *certificateData) currentEntry(name string, info *api.CertificateInfo) *
 		entry.Obtained = rec.Obtained.Unix()
 	}
 	if o, ok := d.orders[name]; ok {
-		entry.Order = &api.AcmeOrder{DnsName: name, Renewal: o.Renewal, Started: o.Started.Unix()}
+		entry.Order = toAPIOrder(o)
 	}
 	if p, ok := d.pauses[name]; ok {
-		entry.Pause = &api.AcmePause{DnsName: name, Until: p.Until.Unix(), Failures: int32(p.Failures), Reason: p.Reason} //nolint:gosec // A small count.
+		entry.Pause = toAPIPause(p)
 	}
 	if e, ok := d.failures[name]; ok {
-		entry.LastFailure = &api.AcmeFailure{
-			Time: e.Time.Unix(), DnsName: name, Renewal: e.Renewal, Error: e.Error, Problem: e.Problem,
-		}
+		entry.LastFailure = toAPIFailure(e)
 	}
 	return entry
 }
@@ -62,7 +61,7 @@ func (d *certificateData) currentEntry(name string, info *api.CertificateInfo) *
 // supersededEntries returns the entries of the older certificates of name, the newest first.
 func (d *certificateData) supersededEntries(name string, current *api.CertificateInfo) []*api.CertificateEntry {
 	var out []*api.CertificateEntry
-	for _, rec := range d.recordsOf(name) {
+	for _, rec := range d.records[name] {
 		if rec.SHA256 == current.GetSha256() {
 			continue
 		}
@@ -80,7 +79,7 @@ type certificateData struct {
 	allowed  map[string][]string                           // The IDs of the machines that have an allowed name.
 	statuses map[string]map[string]store.CertificateStatus // The reports of each name by machine ID.
 	history  map[string]map[string]store.CertificateRecord // The history of each name by SHA-256.
-	ordered  []store.CertificateRecord                     // The history, the newest first.
+	records  map[string][]store.CertificateRecord          // The history of each name, the newest first.
 	orders   map[string]store.ACMEOrder
 	pauses   map[string]store.ACMEPause
 	failures map[string]store.ACMEEvent // The newest order of the last 7 days, if it failed.
@@ -90,8 +89,8 @@ func (s *AdminService) loadCertificateData(ctx context.Context) (*certificateDat
 	d := &certificateData{
 		machines: map[string]store.Machine{}, allowed: map[string][]string{},
 		statuses: map[string]map[string]store.CertificateStatus{},
-		history:  map[string]map[string]store.CertificateRecord{},
-		orders:   map[string]store.ACMEOrder{}, pauses: map[string]store.ACMEPause{}, failures: map[string]store.ACMEEvent{},
+		history:  map[string]map[string]store.CertificateRecord{}, records: map[string][]store.CertificateRecord{},
+		orders: map[string]store.ACMEOrder{}, pauses: map[string]store.ACMEPause{}, failures: map[string]store.ACMEEvent{},
 	}
 	machines, err := store.ListMachines(ctx, s.db)
 	if err != nil {
@@ -121,15 +120,17 @@ func (s *AdminService) loadCertificateData(ctx context.Context) (*certificateDat
 		}
 		d.statuses[name][st.MachineID] = st
 	}
-	if d.ordered, err = store.ListCertificateHistory(ctx, s.db); err != nil {
+	history, err := store.ListCertificateHistory(ctx, s.db)
+	if err != nil {
 		return nil, err
 	}
-	for _, rec := range d.ordered {
+	for _, rec := range history { // The newest first.
 		name := strings.ToLower(rec.DNSName)
 		if d.history[name] == nil {
 			d.history[name] = map[string]store.CertificateRecord{}
 		}
 		d.history[name][rec.SHA256] = rec
+		d.records[name] = append(d.records[name], rec)
 	}
 	orders, err := store.ListOrders(ctx, s.db)
 	if err != nil {
@@ -181,23 +182,7 @@ func (d *certificateData) names() []string {
 	for n := range d.pauses {
 		set[n] = struct{}{}
 	}
-	names := make([]string, 0, len(set))
-	for n := range set {
-		names = append(names, n)
-	}
-	slices.Sort(names)
-	return names
-}
-
-// recordsOf returns the history of a name, the newest first.
-func (d *certificateData) recordsOf(name string) []store.CertificateRecord {
-	var out []store.CertificateRecord
-	for _, rec := range d.ordered {
-		if strings.ToLower(rec.DNSName) == name {
-			out = append(out, rec)
-		}
-	}
-	return out
+	return slices.Sorted(maps.Keys(set))
 }
 
 // holders returns the machines for a certificate of name. For the current certificate (all is

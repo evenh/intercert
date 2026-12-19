@@ -7,7 +7,6 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"io/fs"
 	"log/slog"
 	"net/http"
 	"regexp"
@@ -53,21 +52,14 @@ func (s *AdminService) GetInsights(ctx context.Context, _ *api.GetInsightsReques
 		return nil, s.unavailable(ctx, err)
 	}
 	res := &api.GetInsightsResponse{}
-	machines := map[string]int{} // The number of machines for each name that an administrator allowed.
-	for _, n := range names {
-		if n.State == store.NameAllowed {
-			machines[strings.ToLower(n.DNSName)]++
-		}
-	}
 	now := time.Now()
-	for name, count := range machines {
+	for _, a := range allowedCertificates(ctx, names, s.certificate) {
 		res.Names++
-		cert, certErr := s.storedCert(ctx, name)
-		if certErr != nil {
+		if a.cert == nil {
 			res.WithoutCertificate++
 			continue
 		}
-		left := cert.NotAfter.Sub(now)
+		left := a.cert.NotAfter.Sub(now)
 		switch {
 		case left <= 0:
 			res.Expired++
@@ -78,7 +70,7 @@ func (s *AdminService) GetInsights(ctx context.Context, _ *api.GetInsightsReques
 			res.ExpiringMonth++
 		}
 		res.Certificates = append(res.Certificates, &api.InsightCertificate{
-			DnsName: name, NotAfter: cert.NotAfter.Unix(), Machines: int32(count), //nolint:gosec // A small count.
+			DnsName: a.name, NotAfter: a.cert.NotAfter.Unix(), Machines: int32(a.machines), //nolint:gosec // A small count.
 		})
 	}
 	certs := res.GetCertificates()
@@ -91,29 +83,55 @@ func (s *AdminService) GetInsights(ctx context.Context, _ *api.GetInsightsReques
 	if err != nil {
 		return nil, s.unavailable(ctx, err)
 	}
-	res.Limits = acmeLimits(events, now)
+	for _, l := range acmeLimits(events, now) {
+		res.Limits = append(res.Limits, l.AcmeLimit)
+	}
 	pauses, err := store.ListACMEPauses(ctx, s.db)
 	if err != nil {
 		return nil, s.unavailable(ctx, err)
 	}
 	for _, p := range pauses {
-		res.Pauses = append(res.Pauses, &api.AcmePause{DnsName: p.DNSName, Until: p.Until.Unix(), Failures: int32(p.Failures), Reason: p.Reason}) //nolint:gosec // A small count.
+		res.Pauses = append(res.Pauses, toAPIPause(p))
 	}
 	orders, err := store.ListOrders(ctx, s.db)
 	if err != nil {
 		return nil, s.unavailable(ctx, err)
 	}
 	for _, o := range orders {
-		res.Orders = append(res.Orders, &api.AcmeOrder{DnsName: o.DNSName, Renewal: o.Renewal, Started: o.Started.Unix()})
+		res.Orders = append(res.Orders, toAPIOrder(o))
 	}
 	for _, e := range events {
 		if !e.Success && len(res.GetFailures()) < insightsListLength {
-			res.Failures = append(res.Failures, &api.AcmeFailure{
-				Time: e.Time.Unix(), DnsName: e.DNSName, Renewal: e.Renewal, Error: e.Error, Problem: e.Problem,
-			})
+			res.Failures = append(res.Failures, toAPIFailure(e))
 		}
 	}
 	return res, nil
+}
+
+// allowedCert is a DNS name that an administrator allowed for at least one machine.
+type allowedCert struct {
+	name     string            // Lowercase.
+	machines int               // The number of machines that can have the name.
+	cert     *x509.Certificate // Nil if the server has no certificate for the name.
+}
+
+// allowedCertificates returns each name that an administrator allowed, with its certificate.
+func allowedCertificates(ctx context.Context, names []store.MachineName, certificate certificateFunc) []allowedCert {
+	machines := map[string]int{}
+	for _, n := range names {
+		if n.State == store.NameAllowed {
+			machines[strings.ToLower(n.DNSName)]++
+		}
+	}
+	out := make([]allowedCert, 0, len(machines))
+	for name, count := range machines {
+		cert, err := certificate(ctx, name)
+		if err != nil {
+			cert = nil
+		}
+		out = append(out, allowedCert{name: name, machines: count, cert: cert})
+	}
+	return out
 }
 
 // countsForCA tells whether the CA counted the order. A failure that has no ACME problem never
@@ -156,21 +174,29 @@ func countLimits(events []store.ACMEEvent, now time.Time) limitCounts {
 	return c
 }
 
-// acmeLimits counts the events against the limits and returns them in the order of limitKeys.
-func acmeLimits(events []store.ACMEEvent, now time.Time) []*api.AcmeLimit {
+// acmeLimit is the use of a rate limit of the CA. key is the label value of
+// intercert_acme_limit_used_ratio.
+type acmeLimit struct {
+	*api.AcmeLimit
+
+	key string
+}
+
+// acmeLimits counts the events against the limits.
+func acmeLimits(events []store.ACMEEvent, now time.Time) []acmeLimit {
 	c := countLimits(events, now)
-	limit := func(name string, used, most int, window time.Duration, counts map[string]int, what string) *api.AcmeLimit {
+	limit := func(key, name string, used, most int, window time.Duration, counts map[string]int, what string) acmeLimit {
 		l := &api.AcmeLimit{Name: name, Used: int32(used), Limit: int32(most), WindowSeconds: int64(window.Seconds())} //nolint:gosec // Small counts.
 		if len(counts) > 0 {
 			l.Detail = fmt.Sprintf("most for %s %s", what, topKey(counts))
 		}
-		return l
+		return acmeLimit{AcmeLimit: l, key: key}
 	}
-	return []*api.AcmeLimit{
-		limit("New orders for the account", c.orders, ordersLimit, ordersWindow, nil, ""),
-		limit("Certificates for a registered domain", maxValue(c.perDomain), domainLimit, weekWindow, c.perDomain, "domain"),
-		limit("Certificates for the same name", maxValue(c.perName), duplicateLimit, weekWindow, c.perName, "name"),
-		limit("Failed orders for a name", maxValue(c.failure), validationLimit, validationWindow, c.failure, "name"),
+	return []acmeLimit{
+		limit("new_orders", "New orders for the account", c.orders, ordersLimit, ordersWindow, nil, ""),
+		limit("certificates_per_domain", "Certificates for a registered domain", maxValue(c.perDomain), domainLimit, weekWindow, c.perDomain, "domain"),
+		limit("duplicate_certificates", "Certificates for the same name", maxValue(c.perName), duplicateLimit, weekWindow, c.perName, "name"),
+		limit("failed_validations", "Failed orders for a name", maxValue(c.failure), validationLimit, validationWindow, c.failure, "name"),
 	}
 }
 
@@ -193,18 +219,10 @@ func topKey(m map[string]int) string {
 	return top
 }
 
-// storedCert returns the stored certificate of a name, or an error if there is none.
-func (s *AdminService) storedCert(ctx context.Context, name string) (*x509.Certificate, error) {
-	if s.certificate == nil {
-		return nil, fs.ErrNotExist
-	}
-	return s.certificate(ctx, name)
-}
-
 // recordACMEEvent stores the result of an ACME order for the Insights page, and starts or ends
 // the pause of the name. A failed write only goes to the log, so that it cannot stop a renewal.
 func recordACMEEvent(ctx context.Context, db *sql.DB, logger *slog.Logger, event string, data map[string]any) {
-	if db == nil || (event != eventObtained && event != eventFailed) {
+	if event != eventObtained && event != eventFailed {
 		return
 	}
 	name, renewal := orderEvent(data)
@@ -252,10 +270,10 @@ func acmeProblem(err error) (string, time.Time) {
 // The error has ErrNoRetry, so that CertMagic does not try again at once. The next check of
 // the expiry tries again.
 func pauseBeforeOrder(ctx context.Context, db *sql.DB, logger *slog.Logger, event string, data map[string]any) error {
-	if db == nil || event != eventObtaining {
+	if event != eventObtaining {
 		return nil
 	}
-	name, _ := data["identifier"].(string)
+	name, _ := orderEvent(data)
 	// CertMagic gives no deadline in the background, and it waits for this function.
 	ctx, cancel := writeContext(ctx)
 	defer cancel()
@@ -289,8 +307,8 @@ func skipUnusedRenewal(
 	event string,
 	data map[string]any,
 ) error {
-	name, _ := data["identifier"].(string)
-	if db == nil || event != eventObtaining || data["renewal"] != true || data["forced"] == true ||
+	name, renewal := orderEvent(data)
+	if event != eventObtaining || !renewal || data["forced"] == true ||
 		strings.EqualFold(name, serverName) {
 		return nil
 	}
@@ -315,21 +333,12 @@ func skipUnusedRenewal(
 // pauseText tells why an order waits and until when.
 func pauseText(p store.ACMEPause) string {
 	return fmt.Sprintf("orders for %s wait until %s after %d failed orders. The last error was: %s",
-		p.DNSName, p.Until.UTC().Format("2006-01-02 15:04 UTC"), p.Failures, p.Reason)
+		p.DNSName, p.Until.UTC().Format(timeLayout), p.Failures, p.Reason)
 }
-
-// The CertMagic events that the server uses.
-const (
-	eventObtained = "cert_obtained"
-	eventFailed   = "cert_failed"
-)
 
 // acmeBlocked tells why a new ACME order for the DNS name would break a rate limit of the CA, or
 // returns an empty text. The events are in the database, so all replicas count the same orders.
 func acmeBlocked(ctx context.Context, db *sql.DB, dnsName string) (string, error) {
-	if db == nil {
-		return "", nil
-	}
 	pause, err := store.ACMEPauseOf(ctx, db, dnsName)
 	if err != nil {
 		return "", fmt.Errorf("read the pause: %w", err)
@@ -352,13 +361,13 @@ func blockedBy(events []store.ACMEEvent, dnsName string, now time.Time) string {
 	c := countLimits(events, now)
 	switch {
 	case c.orders >= ordersLimit:
-		return fmt.Sprintf("the server made %d ACME orders in the last 3 hours, the limit of the CA", c.orders)
+		return fmt.Sprintf("the server made %d ACME orders in the last %s, the limit of the CA", c.orders, durationText(ordersWindow))
 	case c.perDomain[domain] >= domainLimit:
-		return fmt.Sprintf("the server got %d certificates for %s in the last 7 days, the limit of the CA", c.perDomain[domain], domain)
+		return fmt.Sprintf("the server got %d certificates for %s in the last %s, the limit of the CA", c.perDomain[domain], domain, durationText(weekWindow))
 	case c.perName[name] >= duplicateLimit:
-		return fmt.Sprintf("the server got %d certificates for %s in the last 7 days, the limit of the CA", c.perName[name], name)
+		return fmt.Sprintf("the server got %d certificates for %s in the last %s, the limit of the CA", c.perName[name], name, durationText(weekWindow))
 	case c.failure[name] >= validationLimit:
-		return fmt.Sprintf("%d orders for %s failed in the last hour, the limit of the CA", c.failure[name], name)
+		return fmt.Sprintf("%d orders for %s failed in the last %s, the limit of the CA", c.failure[name], name, durationText(validationWindow))
 	}
 	return ""
 }
@@ -369,7 +378,7 @@ const pruneInterval = time.Hour
 // pruneHistory removes the history that is older than the retention, at start and then each
 // hour, until ctx is done. All replicas call it, and [store.Prune] lets only one replica work at a time.
 func pruneHistory(ctx context.Context, db *sql.DB, retention time.Duration, logger *slog.Logger) {
-	if db == nil || retention <= 0 {
+	if retention <= 0 {
 		return
 	}
 	ticker := time.NewTicker(pruneInterval)
@@ -402,14 +411,9 @@ func (s *AdminService) ClearAcmePause(ctx context.Context, req *api.ClearAcmePau
 	if !validDNSName(name) {
 		return nil, status.Errorf(codes.InvalidArgument, "%q is not a valid DNS name", req.GetDnsName())
 	}
-	err = store.InTx(ctx, s.db, func(tx *sql.Tx) error {
-		if clearErr := store.ClearACMEPause(ctx, tx, name); clearErr != nil {
-			return clearErr
-		}
-		return store.RecordAdminAction(ctx, tx, store.AdminAction{
-			Actor: p.actor(), Action: "clear_acme_pause", DNSNames: []string{name}, Detail: "orders can start at once",
-		})
-	})
+	err = s.audited(ctx, store.AdminAction{
+		Actor: p.actor(), Action: "clear_acme_pause", DNSNames: []string{name}, Detail: "orders can start at once",
+	}, func(tx *sql.Tx) error { return store.ClearACMEPause(ctx, tx, name) })
 	if err != nil {
 		return nil, s.unavailable(ctx, err)
 	}

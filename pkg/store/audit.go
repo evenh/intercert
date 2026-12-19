@@ -5,8 +5,9 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
-	"strings"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // Execer runs a statement. [*sql.DB] and [*sql.Tx] implement it, so a decision and its audit entry
@@ -30,6 +31,14 @@ func InTx(ctx context.Context, db *sql.DB, fn func(tx *sql.Tx) error) error {
 	return nil
 }
 
+// xactLock takes the advisory lock key until the end of tx.
+func xactLock(ctx context.Context, tx *sql.Tx, key string) error {
+	if _, err := tx.ExecContext(ctx, "SELECT pg_advisory_xact_lock(hashtext($1))", key); err != nil {
+		return fmt.Errorf("lock %s: %w", key, err)
+	}
+	return nil
+}
+
 // AdminAction is an action of an administrator.
 type AdminAction struct {
 	Time      time.Time
@@ -44,13 +53,9 @@ type AdminAction struct {
 
 // RecordAdminAction adds a to the audit table. The database sets the time.
 func RecordAdminAction(ctx context.Context, db Execer, a AdminAction) error {
-	names := a.DNSNames
-	if names == nil {
-		names = []string{}
-	}
 	if _, err := db.ExecContext(ctx,
 		"INSERT INTO admin_audit (actor, action, machine_id, dns_names, detail) VALUES ($1, $2, $3, $4, $5)",
-		a.Actor, a.Action, a.MachineID, names, a.Detail); err != nil {
+		a.Actor, a.Action, a.MachineID, nonNil(a.DNSNames), a.Detail); err != nil {
 		return fmt.Errorf("record the action %s: %w", a.Action, err)
 	}
 	return nil
@@ -59,20 +64,19 @@ func RecordAdminAction(ctx context.Context, db Execer, a AdminAction) error {
 // ListAdminActions returns the newest limit actions, the newest first.
 func ListAdminActions(ctx context.Context, db *sql.DB, limit int) ([]AdminAction, error) {
 	rows, err := db.QueryContext(ctx, `
-		SELECT at, actor, action, machine_id, array_to_string(dns_names, ' '), detail
+		SELECT at, actor, action, machine_id, dns_names, detail
 		FROM admin_audit ORDER BY at DESC, id DESC LIMIT $1`, limit)
 	if err != nil {
 		return nil, fmt.Errorf("list the audit: %w", err)
 	}
 	defer func() { _ = rows.Close() }()
+	types := pgtype.NewMap()
 	var actions []AdminAction
 	for rows.Next() {
 		var a AdminAction
-		var names string
-		if err = rows.Scan(&a.Time, &a.Actor, &a.Action, &a.MachineID, &names, &a.Detail); err != nil {
+		if err = rows.Scan(&a.Time, &a.Actor, &a.Action, &a.MachineID, types.SQLScanner(&a.DNSNames), &a.Detail); err != nil {
 			return nil, fmt.Errorf("list the audit: %w", err)
 		}
-		a.DNSNames = strings.Fields(names)
 		actions = append(actions, a)
 	}
 	if err = rows.Err(); err != nil {

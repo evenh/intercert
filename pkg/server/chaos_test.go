@@ -150,7 +150,10 @@ func approvedMachines(t *testing.T, db *sql.DB, n int) []store.Machine {
 		}
 		machines[i] = m
 	}
-	if _, err := store.AddPolicyRule(ctx, db, store.PolicyRule{Rule: config.Rule{Action: config.ActionAllow}}); err != nil {
+	if err := store.InTx(ctx, db, func(tx *sql.Tx) error {
+		_, err := store.AddPolicyRule(ctx, tx, store.PolicyRule{Rule: config.Rule{Action: config.ActionAllow}})
+		return err
+	}); err != nil {
 		t.Fatal(err)
 	}
 	return machines

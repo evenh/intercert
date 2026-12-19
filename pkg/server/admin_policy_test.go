@@ -27,7 +27,7 @@ func wantCode(t *testing.T, what string, err error, want codes.Code) {
 func TestAdminEnrollmentKeys(t *testing.T) {
 	t.Parallel()
 	db := storetest.OpenDB(t)
-	s := NewAdminService(db, nil, nil, nil, slog.New(slog.DiscardHandler))
+	s := newTestAdmin(db, slog.New(slog.DiscardHandler))
 	admin, viewer := withPrincipal(t.Context(), roleAdmin), withPrincipal(t.Context(), roleViewer)
 
 	_, err := s.CreateEnrollmentKey(viewer, &api.CreateEnrollmentKeyRequest{Name: "ansible"})
@@ -82,7 +82,7 @@ func TestAdminEnrollmentKeys(t *testing.T) {
 func TestAdminPolicy(t *testing.T) {
 	t.Parallel()
 	db := storetest.OpenDB(t)
-	s := NewAdminService(db, nil, nil, nil, slog.New(slog.DiscardHandler))
+	s := newTestAdmin(db, slog.New(slog.DiscardHandler))
 	ctx := t.Context()
 	admin, viewer := withPrincipal(ctx, roleAdmin), withPrincipal(ctx, roleViewer)
 	allow := api.PolicyAction_POLICY_ACTION_ALLOW
@@ -169,7 +169,7 @@ func assertAudit(t *testing.T, db *sql.DB, want map[string]int) {
 func TestAdminPolicyValidation(t *testing.T) {
 	t.Parallel()
 	db := storetest.OpenDB(t)
-	s := NewAdminService(db, nil, nil, nil, slog.New(slog.DiscardHandler))
+	s := newTestAdmin(db, slog.New(slog.DiscardHandler))
 	admin, viewer := withPrincipal(t.Context(), roleAdmin), withPrincipal(t.Context(), roleViewer)
 	allow := api.PolicyAction_POLICY_ACTION_ALLOW
 	for _, tt := range []struct {
