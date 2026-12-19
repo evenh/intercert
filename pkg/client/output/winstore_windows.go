@@ -70,9 +70,26 @@ func (o *winStore) Write(b Bundle) (bool, []string, error) {
 	defer func() { _ = windows.CertFreeCertificateContext(leaf) }()
 	err = windows.CertAddCertificateContextToStore(store, leaf, windows.CERT_STORE_ADD_REPLACE_EXISTING, nil)
 	if err != nil {
+		// The import kept the private key in MachineKeys. Nothing uses it, and each retry would
+		// add one more.
+		deleteKey(leaf)
 		return false, env, fmt.Errorf(`add the certificate to LocalMachine\%s: %w`, o.Store, err)
 	}
 	return true, env, nil
+}
+
+// deleteKey deletes the persisted CNG private key of c. An ECDSA key is always a CNG key.
+func deleteKey(c *windows.CertContext) {
+	var key windows.Handle
+	var spec uint32
+	var callerFrees bool
+	err := windows.CryptAcquireCertificatePrivateKey(c,
+		windows.CRYPT_ACQUIRE_ONLY_NCRYPT_KEY_FLAG|windows.CRYPT_ACQUIRE_SILENT_FLAG, nil, &key, &spec, &callerFrees)
+	if err != nil {
+		return
+	}
+	// NCryptDeleteKey also frees the handle.
+	_, _, _ = windows.NewLazySystemDLL("ncrypt.dll").NewProc("NCryptDeleteKey").Call(uintptr(key), 0)
 }
 
 // findLeaf returns the leaf certificate of b in store, or nil.
