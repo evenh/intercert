@@ -241,6 +241,7 @@ func (d *delivery) runHooks(ctx context.Context, cert *certificate, serial strin
 		cmd := exec.CommandContext(hookCtx, h.Command[0], h.Command[1:]...)
 		cmd.Env = append(os.Environ(), env...)
 		cmd.WaitDelay = hookWaitDelay
+		killTree(cmd)
 		out, runErr := cmd.CombinedOutput()
 		cancel()
 		// A hook can print secrets, so the output goes to the log only when the hook fails, and
