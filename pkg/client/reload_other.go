@@ -26,3 +26,11 @@ func reloadOnSignal(ctx context.Context, schedule *reconcileSchedule, logger *sl
 		}
 	}
 }
+
+// kick asks for a reconcile now. Many kicks before the reconcile start make one.
+func (r *reconcileSchedule) kick() {
+	select {
+	case r.kicks <- struct{}{}:
+	default:
+	}
+}

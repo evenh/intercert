@@ -74,14 +74,6 @@ func (r *reconcileSchedule) sync() {
 	}
 }
 
-// kick asks for a reconcile now. Many kicks before the reconcile start make one.
-func (r *reconcileSchedule) kick() {
-	select {
-	case r.kicks <- struct{}{}:
-	default:
-	}
-}
-
 // set uses the interval of the server. 0 means that the server did not tell, and the client keeps
 // its value. The client does not trust a value outside the limits of the server.
 func (r *reconcileSchedule) set(seconds int64) {

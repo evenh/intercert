@@ -137,7 +137,8 @@ func (d *delivery) deliver(ctx context.Context, name string, response *api.Issue
 	cert.mu.Lock()
 	defer cert.mu.Unlock()
 
-	serial := b.Leaf().SerialNumber.Text(16)
+	info := tlscheck.Info(b.Leaf())
+	serial := info.GetSerial()
 	env := []string{
 		"INTERCERT_NAME=" + cert.name,
 		"INTERCERT_SERIAL=" + serial,
@@ -158,7 +159,7 @@ func (d *delivery) deliver(ctx context.Context, name string, response *api.Issue
 	if err = errors.Join(errs...); err != nil {
 		return fmt.Errorf("write the certificate for %s: %w", cert.name, err)
 	}
-	cert.delivered.Store(tlscheck.Info(b.Leaf()))
+	cert.delivered.Store(info)
 	d.metrics.expiry.WithLabelValues(cert.name).Set(float64(b.Leaf().NotAfter.Unix()))
 	d.metrics.start.WithLabelValues(cert.name).Set(float64(b.Leaf().NotBefore.Unix()))
 	if err = d.runHooks(ctx, cert, serial, env); err != nil {

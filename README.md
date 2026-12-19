@@ -292,8 +292,8 @@ the client at the start.
 The hooks of a name run in order after a new certificate. The client runs a command without a
 shell. A hook gets these environment variables:
 
-- `INTERCERT_NAME`, `INTERCERT_SERIAL`, `INTERCERT_THUMBPRINT` (SHA-1, as Windows shows it) and
-  `INTERCERT_NOT_AFTER`.
+- `INTERCERT_NAME`, `INTERCERT_SERIAL` (uppercase hex, as `openssl x509 -serial` and the web UI
+  show it), `INTERCERT_THUMBPRINT` (SHA-1, as Windows shows it) and `INTERCERT_NOT_AFTER`.
 - From the outputs: `INTERCERT_CERT_PATH`, `INTERCERT_KEY_PATH`, `INTERCERT_BUNDLE_PATH`,
   `INTERCERT_PFX_PATH` and `INTERCERT_STORE`. If two outputs of the same type set the same
   variable, the last output wins.
