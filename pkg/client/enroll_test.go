@@ -1,6 +1,7 @@
 package client
 
 import (
+	"cmp"
 	"context"
 	"crypto/x509"
 	"errors"
@@ -14,7 +15,9 @@ import (
 
 	"github.com/caddyserver/certmagic"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 	"github.com/evenh/intercert/pkg/identity"
@@ -28,7 +31,10 @@ type fakeEnrollment struct {
 	csr        *x509.CertificateRequest
 	authHeader []string
 	gets       int
+	getErr     error // If set, GetEnrollment returns it.
 	renewErr   error // If set, RenewIdentity returns it.
+	renews     int
+	lifetime   time.Duration // The lifetime of a renewed identity. Zero means 30 days.
 }
 
 func (f *fakeEnrollment) next() (*api.Enrollment, error) {
@@ -59,6 +65,9 @@ func (f *fakeEnrollment) Enroll(ctx context.Context, in *api.EnrollRequest, _ ..
 
 func (f *fakeEnrollment) GetEnrollment(context.Context, *api.GetEnrollmentRequest, ...grpc.CallOption) (*api.GetEnrollmentResponse, error) {
 	f.gets++
+	if f.getErr != nil {
+		return nil, f.getErr
+	}
 	e, err := f.next()
 	return &api.GetEnrollmentResponse{Enrollment: e}, err
 }
@@ -67,7 +76,8 @@ func (f *fakeEnrollment) RenewIdentity(context.Context, *api.RenewIdentityReques
 	if f.renewErr != nil {
 		return nil, f.renewErr
 	}
-	der, err := f.ca.Sign(f.csr.PublicKey, f.csr.Subject.CommonName, 30*24*time.Hour)
+	f.renews++
+	der, err := f.ca.Sign(f.csr.PublicKey, f.csr.Subject.CommonName, cmp.Or(f.lifetime, 30*24*time.Hour))
 	return &api.RenewIdentityResponse{IdentityCertificate: der}, err
 }
 
@@ -181,6 +191,58 @@ func TestSetCertificateRejectsAnotherKey(t *testing.T) {
 	if err = id.setCertificate(der); err == nil {
 		t.Fatal("setCertificate accepted a certificate for another key")
 	}
+}
+
+// TestEnrollStopsWhenMachineDeleted makes sure that the client stops to wait when an
+// administrator deletes the pending machine.
+func TestEnrollStopsWhenMachineDeleted(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		id, err := loadIdentity(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		fake := &fakeEnrollment{
+			states: []api.EnrollmentState{api.EnrollmentState_ENROLLMENT_STATE_PENDING},
+			getErr: status.Error(codes.NotFound, "the machine is not enrolled"),
+		}
+		err = enroll(t.Context(), fake, id, enrollment{hostname: "web1"}, slog.New(slog.DiscardHandler))
+		if status.Code(errors.Unwrap(err)) != codes.NotFound || fake.gets != 1 {
+			t.Fatalf("enroll = %v after %d calls, want NotFound after 1 call", err, fake.gets)
+		}
+	})
+}
+
+// TestRenewIdentityWaitsWhenClockIsAhead makes sure that a client whose clock is ahead of the
+// server does not renew its identity again and again. Each new identity is then due at once.
+func TestRenewIdentityWaitsWhenClockIsAhead(t *testing.T) {
+	t.Parallel()
+	ca := testIdentityCA(t)
+	synctest.Test(t, func(t *testing.T) {
+		id, err := loadIdentity(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		fake := &fakeEnrollment{ca: ca, states: []api.EnrollmentState{api.EnrollmentState_ENROLLMENT_STATE_APPROVED}}
+		if err = enroll(t.Context(), fake, id, enrollment{hostname: "web1"}, slog.New(slog.DiscardHandler)); err != nil {
+			t.Fatal(err)
+		}
+		// NotBefore is 5 minutes in the past, so 2/3 of a lifetime of 1 minute is already over.
+		fake.lifetime = time.Minute
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan struct{})
+		go func() {
+			_ = renewIdentity(ctx, fake, id, slog.New(slog.DiscardHandler))
+			close(done)
+		}()
+		time.Sleep(time.Until(id.renewAt()) + 10*time.Minute)
+		synctest.Wait()
+		cancel()
+		<-done
+		if fake.renews < 2 || fake.renews > 11 {
+			t.Errorf("renewals in 10 minutes = %d, want at most one each %v", fake.renews, minIdentityRetry)
+		}
+	})
 }
 
 func TestRenewIdentity(t *testing.T) {

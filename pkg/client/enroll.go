@@ -10,10 +10,13 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 	"github.com/evenh/intercert/pkg/config"
@@ -28,6 +31,9 @@ const (
 	enrollPollLongest = 30 * time.Second
 	// identityRetryInterval is the time before the client tries to renew its identity again.
 	identityRetryInterval = time.Hour
+	// identityRecheck is the longest sleep of the identity renewal. A timer does not count the
+	// time that the machine is suspended, so the client reads the wall clock again at this interval.
+	identityRecheck = time.Hour
 )
 
 // Enroll makes sure that the machine has a valid identity. If it has none, Enroll sends an
@@ -119,6 +125,9 @@ func enroll(ctx context.Context, client api.EnrollmentServiceClient, id *machine
 			r, getErr := client.GetEnrollment(ctx, &api.GetEnrollmentRequest{MachineId: id.id})
 			return r.GetEnrollment(), getErr
 		})
+		if final(getErr) {
+			return fmt.Errorf("get the enrollment of machine %s: %w", id.id, getErr)
+		}
 		if getErr != nil {
 			logger.WarnContext(ctx, "cannot get the enrollment", "machine_id", id.id, "error", getErr)
 			continue
@@ -136,7 +145,15 @@ func enroll(ctx context.Context, client api.EnrollmentServiceClient, id *machine
 	return nil
 }
 
-// minIdentityRetry is the shortest wait before a new try to renew the identity.
+// final reports whether err tells that the enrollment cannot continue, for example because an
+// administrator deleted the pending machine. Another try gives the same result.
+func final(err error) bool {
+	return slices.Contains([]codes.Code{codes.NotFound, codes.PermissionDenied, codes.Unauthenticated, codes.InvalidArgument}, status.Code(err))
+}
+
+// minIdentityRetry is the shortest wait before a new try to renew the identity. It also applies
+// after a successful renewal, so that a machine clock that is ahead of the server cannot make the
+// client renew again and again.
 const minIdentityRetry = time.Minute
 
 // renewIdentity renews the identity certificate at 2/3 of its lifetime until ctx is canceled. If
@@ -145,9 +162,13 @@ const minIdentityRetry = time.Minute
 // client fails then. The service manager starts the client again, and the client enrolls again
 // with the same key.
 func renewIdentity(ctx context.Context, client api.EnrollmentServiceClient, id *machineIdentity, logger *slog.Logger) error {
+	var earliest time.Time // The end of the wait after the last renewal.
 	for {
-		if !waitForRetry(ctx, time.Until(id.renewAt())) {
-			return nil
+		if wait := max(time.Until(id.renewAt()), time.Until(earliest)); wait > 0 {
+			if !waitForRetry(ctx, min(wait, identityRecheck)) {
+				return nil
+			}
+			continue // Read the wall clock again.
 		}
 		res, err := withTimeout(ctx, func(ctx context.Context) (*api.RenewIdentityResponse, error) {
 			return client.RenewIdentity(ctx, &api.RenewIdentityRequest{})
@@ -157,6 +178,7 @@ func renewIdentity(ctx context.Context, client api.EnrollmentServiceClient, id *
 		}
 		if err == nil {
 			logger.InfoContext(ctx, "renewed the identity", id.attrs()...)
+			earliest = time.Now().Add(minIdentityRetry)
 			continue
 		}
 		remaining := time.Until(id.cert.Load().Leaf.NotAfter)
