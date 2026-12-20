@@ -115,3 +115,10 @@ jobs:
           breaking: false
           push: false
           pr_comment: false
+      - name: promtool
+        run: |
+          curl -sSfLo prom.tgz https://github.com/prometheus/prometheus/releases/download/v3.17.0/prometheus-3.17.0.linux-amd64.tar.gz
+          echo "9a73a05033c76ccec9dba2285eabdd897d347186908fa79417356f915fdb9427  prom.tgz" | sha256sum -c -
+          tar -xzf prom.tgz --strip-components=1 prometheus-3.17.0.linux-amd64/promtool
+          ./promtool check rules hack/deploy/prometheus/alerts.yaml
+          ./promtool test rules hack/deploy/prometheus/alerts_test.yaml

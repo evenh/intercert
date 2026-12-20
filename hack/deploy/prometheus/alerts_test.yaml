@@ -1,0 +1,48 @@
+# Unit tests for alerts.yaml. Run them with:
+#   promtool test rules hack/deploy/prometheus/alerts_test.yaml
+# The samples are 1 minute apart. With a longer interval, the 5 minute lookback loses the
+# series between samples and resets the "for" clause.
+rule_files: [alerts.yaml]
+evaluation_interval: 1m
+tests:
+  - interval: 1m
+    input_series:
+      # Machine a: the last success is at the start, and the identity is valid.
+      - series: intercert_client_last_success_timestamp_seconds{instance="a",name="x"}
+        values: 1+0x4000
+      - series: intercert_client_identity_expiry_timestamp_seconds{instance="a"}
+        values: 99999999+0x4000
+      # Machine b: a client with no certificates never has a success.
+      - series: intercert_client_last_success_timestamp_seconds{instance="b",name="y"}
+        values: 0+0x4000
+      - series: intercert_client_identity_expiry_timestamp_seconds{instance="b"}
+        values: 99999999+0x4000
+      # Machine c: it waits for approval, so it has no identity.
+      - series: intercert_client_last_success_timestamp_seconds{instance="c",name="z"}
+        values: 1+0x4000
+      - series: intercert_client_identity_expiry_timestamp_seconds{instance="c"}
+        values: 0+0x4000
+      # One failed Slack message after 1 hour.
+      - series: intercert_server_notifications_total{result="failed",pod="r1"}
+        values: 0+0x60 1+0x300
+      - series: intercert_server_notifications_total{result="sent",pod="r1"}
+        values: 0+1x360
+    alert_rule_test:
+      - eval_time: 90m
+        alertname: IntercertNotificationsFailing
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: The server could not send messages to the Slack webhook in the last hour.
+      - eval_time: 4h
+        alertname: IntercertNotificationsFailing
+        exp_alerts: []
+      - eval_time: 30h
+        alertname: IntercertClientStale
+        exp_alerts: []
+      - eval_time: 60h
+        alertname: IntercertClientStale
+        exp_alerts:
+          - exp_labels: {severity: warning, instance: a}
+            exp_annotations:
+              summary: The client on a got no certificate for more than 2 days.

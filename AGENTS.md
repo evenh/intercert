@@ -41,8 +41,8 @@ TLS-ALPN-01 challenges.
 | `hack/packaging/windows/` | The WiX v5 source of the client MSI (`intercert-client.wxs`) and `write-config.ps1`. The `msi` job in `ci.yml` builds the MSI, and `release.yml` attaches it to the release. The properties are `SERVER` (`host:port`, required on a first install), `ENROLLMENT_KEY_FILE` and `SERVER_CA_FILE`. The service name and the paths must match `docs/windows.md`. |
 | `hack/test/pebble/` | Docker Compose file for Pebble (a test ACME CA) and its mock DNS server. `pkg/server/pebble_test.go` and `pkg/server/testdata/pebble.minica.pem` use it. |
 | `hack/zabbix/`, `docs/zabbix.md` | The Zabbix 7.0 template for the client (an agent item `web.page.get` on the loopback metrics address) and its guide. `pkg/client/zabbix_test.go` makes sure that each metric name and label in the template exists. Update the template when you rename a client metric. |
-| `hack/deploy/prometheus/alerts.yaml` | Alert rules. Add a rule when you add a metric that an administrator must watch. |
-| `.github/workflows/ci.yml` | CI: vet (also for Windows), race tests, golangci-lint, buf lint, the Kubernetes check, cross-builds, and the end-to-end tests with Pebble. The release workflow runs it first. |
+| `hack/deploy/prometheus/alerts.yaml` | Alert rules. Add a rule when you add a metric that an administrator must watch. `alerts_test.yaml` has the promtool unit tests. Add a case when you add or change a rule. |
+| `.github/workflows/ci.yml` | CI: vet (also for Windows), race tests, golangci-lint, buf lint, promtool on the alert rules, the Kubernetes check, cross-builds, and the end-to-end tests with Pebble. The release workflow runs it first. |
 | `.goreleaser.yml`, `.github/workflows/release.yml` | Release on a `v*` tag, after CI passes: archives, images on ghcr.io for amd64 and arm64, cosign signatures and SBOMs. A prerelease does not move the `latest` image tag. Run `goreleaser release --snapshot --clean --skip=sign,sbom,publish` to make sure that a change works. |
 
 `cmd/` owns the logger of the process and calls `slog.SetDefault`. All other packages get a
@@ -55,6 +55,7 @@ go test -race ./...      # Run before each commit.
 go vet ./...
 golangci-lint run ./...  # Or `make lint`, which also runs buf lint.
 buf lint                 # Run after a change to a .proto file.
+promtool test rules hack/deploy/prometheus/alerts_test.yaml   # Run after a change to an alert rule.
 make build               # Writes dist/intercert.
 make proto               # Run after a change to a .proto file.
 GOOS=windows go build ./... && GOOS=linux go build ./...   # Cross-build check.

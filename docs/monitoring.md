@@ -4,6 +4,9 @@ The server and the client give Prometheus metrics. The rules in
 [hack/deploy/prometheus/alerts.yaml](../hack/deploy/prometheus/alerts.yaml) follow the alerts of cert-manager. This page tells what
 the metrics mean and how to load the rules.
 
+If you change a rule, run `promtool test rules hack/deploy/prometheus/alerts_test.yaml`. CI runs
+the same tests.
+
 ## Cardinality
 
 No metric has a serial number, a fingerprint or a machine ID as a label. The labels are a DNS name,
