@@ -5,7 +5,65 @@ certificates, writes them to the outputs and runs the hooks. This page gives the
 Windows Server 2016 and later, with IIS as the example. To install with Ansible, see
 [ansible.md](ansible.md).
 
-## What you need
+## Install with the MSI
+
+The MSI installs the client and makes the service. The service enrolls the machine. Download
+`intercert-client.msi` from the release page. Run this command in a PowerShell window that runs
+as administrator:
+
+```powershell
+msiexec /i intercert-client.msi /qn SERVER=intercert.example.com ENROLLMENT_KEY_FILE=C:\temp\key.txt
+```
+
+| Property | Meaning |
+|---|---|
+| `SERVER` | The host name of the intercert server. If you set it, the MSI writes the configuration. |
+| `SERVER_PORT` | The gRPC port of the server. The default is 6300. |
+| `ENROLLMENT_KEY_FILE` | The path of the file with the enrollment key. The MSI puts this path in the configuration. The client reads the file only to enroll. |
+| `SERVER_CA_FILE` | The path of a PEM file with the CA certificates for the server certificate. Use it if the server has a certificate from a private CA. The MSI writes it as `server-ca-file`. |
+
+No property has the enrollment key. Thus the installer log (`msiexec /l*v install.log`) never
+has it. Remove the key file after the enrollment if you do not need it again. For SCCM, Intune
+or GPO, put the file on the machine first, then run the command. Set the access list of the file
+so that only SYSTEM and the Administrators can read it.
+
+What the MSI does:
+
+- It puts `intercert.exe` in `C:\Program Files\intercert`.
+- It makes the service `intercert` (LocalSystem, delayed automatic start) and starts it if a
+  configuration exists. The service starts again after a failure.
+- It makes `C:\ProgramData\intercert` with a protected access list. Only SYSTEM and the
+  Administrators have access, as in step 1 of the manual install. The access list applies before
+  the MSI writes a file.
+- If you set `SERVER`, it writes `C:\ProgramData\intercert\config.yaml`. The storage is
+  `C:\ProgramData\intercert\data`. It does not overwrite a configuration that an administrator
+  made. It replaces a file that another user made, because that user can change it.
+
+The install does not enroll the machine and does not wait for an approval. The service enrolls
+the machine when it starts. If a rule allows the key, the machine is approved at once. Otherwise
+the service waits until an administrator approves the machine. The install is complete at once in
+both cases.
+
+To see the state, read `C:\ProgramData\intercert\data\client.log` and make sure that
+`Get-Service intercert` shows `Running`. On the server side, an administrator can run
+`intercert admin machines` or open the page Machines in the web UI. The machine is `pending` until
+it is approved.
+
+The configuration has no certificates after the install. The client then keeps its identity and its
+renewal stream, and logs that it has no certificates to deliver. Add the certificates to
+`config.yaml` (see step 2 below), then run `Restart-Service intercert`. If you do not set `SERVER` on a
+first install, no configuration exists and the MSI does not start the service. Write the
+configuration, then run `Start-Service intercert`.
+
+To upgrade, run `msiexec /i` with the new MSI. The upgrade keeps the configuration and the
+identity, and it starts the service again. To uninstall, run `msiexec /x intercert-client.msi /qn`.
+The uninstall removes the program and the service. It keeps `C:\ProgramData\intercert` with the
+configuration, the machine key and the certificates. To remove them, delete the directory. The
+certificates in the Windows store stay. See "Update and remove" below.
+
+The steps below show the manual install. Use them if you cannot use the MSI.
+
+## What you need for the manual install
 
 - An administrator account and a PowerShell window that runs as administrator.
 - The archive `intercert_Windows_x86_64.zip` from the release page.

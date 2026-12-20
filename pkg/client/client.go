@@ -92,6 +92,9 @@ func Run(ctx context.Context, cfg *config.ClientConfig, userAgent string, logger
 		return fmt.Errorf("ping intercert at %s: %w", addr, err)
 	}
 	logger.InfoContext(ctx, "the client is running", "address", addr)
+	if len(cfg.Certificates) == 0 {
+		logger.InfoContext(ctx, "the configuration has no certificates to deliver")
+	}
 	wg.Go(func() { reloadOnSignal(ctx, schedule, logger) })
 	identityErr := make(chan error, 1)
 	wg.Go(func() {
@@ -149,9 +152,6 @@ func dial(cfg *config.ClientConfig, id *machineIdentity, userAgent string, logge
 var errNoHostname = errors.New("the server hostname is empty")
 
 func validateConfig(c *config.ClientConfig) error {
-	if len(c.Certificates) == 0 {
-		return errors.New("the configuration has no certificates")
-	}
 	if c.Hostname == "" {
 		return errNoHostname
 	}

@@ -134,10 +134,12 @@ groups:
           summary: The identity certificate of the client on {{ $labels.instance }} has less than 20% of its lifetime left.
       - alert: IntercertClientStale
         # The client asks for all its names at each reconcile (each hour by default). A machine
-        # that waits for approval has no identity yet, so the rule leaves it out.
+        # that waits for approval has no identity yet, and a client with no certificates never
+        # succeeds, so the rule leaves both out.
         expr: |
           (time() - max by (instance) (intercert_client_last_success_timestamp_seconds) > 2 * 86400)
             and on (instance) max by (instance) (intercert_client_identity_expiry_timestamp_seconds) > 0
+            and on (instance) max by (instance) (intercert_client_last_success_timestamp_seconds) > 0
         for: 1h
         labels: {severity: warning}
         annotations:

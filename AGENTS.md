@@ -38,6 +38,7 @@ TLS-ALPN-01 challenges.
 | `docs/webservers.md`, `docs/jvm.md`, `docs/windows.md`, `docs/systemd.md`, `docs/monitoring.md`, `docs/migration.md` | The client with nginx, Apache and HAProxy, the Java servers (PEM for Spring Boot, pkcs12 for Ktor and Tomcat), the client as a Windows service, the client from a package with systemd, and the metrics and alerts. The runbook to move a site from a manual certificate. |
 | `docs/security.md` | The security review: the data that intercert holds, the trust boundaries, the threat model and the known limits. Update it in the same commit as a change to a control that it describes. |
 | `hack/packaging/` | The systemd unit, the example configuration and the scripts of the `.deb` and `.rpm` packages of the client (`nfpms` in `.goreleaser.yml`, amd64 only, from the build `intercert-linux-amd64`). The unit runs the client as the user `intercert`, not as root. `polkit.rules` lets this user reload only web server units. The unit name and the paths must match `docs/ansible.md` and `docs/systemd.md`. The server has no package. |
+| `hack/packaging/windows/` | The WiX v5 source of the client MSI (`intercert-client.wxs`) and `write-config.ps1`. The `msi` job in `ci.yml` builds the MSI, and `release.yml` attaches it to the release. The properties are `SERVER`, `SERVER_PORT` and `ENROLLMENT_KEY_FILE`. The service name and the paths must match `docs/windows.md`. |
 | `hack/test/pebble/` | Docker Compose file for Pebble (a test ACME CA) and its mock DNS server. `pkg/server/pebble_test.go` and `pkg/server/testdata/pebble.minica.pem` use it. |
 | `hack/zabbix/`, `docs/zabbix.md` | The Zabbix 7.0 template for the client (an agent item `web.page.get` on the loopback metrics address) and its guide. `pkg/client/zabbix_test.go` makes sure that each metric name and label in the template exists. Update the template when you rename a client metric. |
 | `hack/deploy/prometheus/alerts.yaml` | Alert rules. Add a rule when you add a metric that an administrator must watch. |
@@ -260,11 +261,11 @@ each DNS name.
   down. Do not use a notification as the only way to tell a replica or a client about a change.
   `Listen` pings its connection and calls `gap` after a new connection, so that the replica sends
   again what changed. The client asks for each certificate after each new renewal stream.
-- Deny, revoke and delete send `ChannelMachine`. Each replica then drops the machine from the auth
 - Messages to the Slack webhook go through `notifier.notify`. It never blocks, and it drops a message
   when the queue is full. The worker claims each message in `notifications` before it posts, so that
   the replicas send it one time. Do not log the webhook URL. Do not put keys, certificates or full
   machine IDs in a message.
+- Deny, revoke and delete send `ChannelMachine`. Each replica then drops the machine from the auth
   cache and ends its renewal streams. After a gap, the replica drops the whole cache. The cache TTL
   of 30 seconds is the fallback.
 - A revoke as compromised renews each name of the machine with `forceRenew`, and revokes the old

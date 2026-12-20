@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  MSI of the intercert client for Windows. Build it with WiX v5, see docs/windows.md:
+    wix build -arch x64 -ext WixToolset.Util.wixext -d Version=1.2.3 -d Exe=intercert.exe \
+      -o intercert-client.msi intercert-client.wxs
+  Properties: SERVER, SERVER_PORT, ENROLLMENT_KEY_FILE and SERVER_CA_FILE. No property has the enrollment key, so
+  the installer log never has it.
+-->
+<Wix xmlns="http://wixtoolset.org/schemas/v4/wxs" xmlns:util="http://wixtoolset.org/schemas/v4/wxs/util">
+  <Package Name="intercert client" Manufacturer="intercert" Version="$(Version)"
+           UpgradeCode="ECEBD737-9BCC-4AF0-A75C-08675CC25E47" Scope="perMachine">
+    <!-- AllowSameVersionUpgrades: v1.2.3 replaces v1.2.3-rc1, because both give the MSI version 1.2.3. -->
+    <MajorUpgrade AllowSameVersionUpgrades="yes"
+                  DowngradeErrorMessage="A newer version of the intercert client is installed." />
+    <MediaTemplate EmbedCab="yes" />
+
+    <Property Id="SERVER" />
+    <Property Id="SERVER_PORT" Value="6300" />
+    <Property Id="ENROLLMENT_KEY_FILE" />
+    <Property Id="SERVER_CA_FILE" />
+
+    <StandardDirectory Id="ProgramFiles64Folder">
+      <Directory Id="INSTALLFOLDER" Name="intercert" />
+    </StandardDirectory>
+    <StandardDirectory Id="CommonAppDataFolder">
+      <Directory Id="DATADIR" Name="intercert" />
+    </StandardDirectory>
+
+    <Feature Id="Main">
+      <Component Directory="INSTALLFOLDER">
+        <File Id="Exe" Source="$(Exe)" Name="intercert.exe" KeyPath="yes" />
+        <ServiceInstall Id="Service" Name="intercert" DisplayName="intercert client"
+                        Description="Gets certificates from the intercert server"
+                        Type="ownProcess" Start="auto" Account="LocalSystem" ErrorControl="normal"
+                        Arguments="client --service --config &quot;[DATADIR]config.yaml&quot;">
+          <ServiceConfig DelayedAutoStart="yes" FailureActionsWhen="failedToStopOrReturnedError"
+                         OnInstall="yes" OnReinstall="yes" />
+          <util:ServiceConfig FirstFailureActionType="restart" SecondFailureActionType="restart"
+                              ThirdFailureActionType="restart" RestartServiceDelayInSeconds="60"
+                              ResetPeriodInDays="1" />
+        </ServiceInstall>
+        <ServiceControl Id="ServiceControl" Name="intercert" Stop="both" Remove="uninstall" Wait="yes" />
+      </Component>
+      <Component Directory="INSTALLFOLDER">
+        <File Id="WriteConfig" Source="write-config.ps1" KeyPath="yes" />
+      </Component>
+      <!-- Permanent: the uninstall keeps the data directory, with the keys and the certificates.
+           The DACL is protected: only SYSTEM and the Administrators have access, as in the manual
+           install. It applies when the folder is made, before the script writes a file. -->
+      <Component Directory="DATADIR" Permanent="yes" Guid="5E0F3B7A-2C41-4D8E-9A6B-7D1C8F3E4A52">
+        <CreateFolder>
+          <PermissionEx Sddl="D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)" />
+        </CreateFolder>
+      </Component>
+    </Feature>
+
+    <!-- The configuration is written only if it does not exist, so an upgrade keeps the file. -->
+    <SetProperty Id="WriteConfigRun" Sequence="execute" Before="WriteConfigRun"
+                 Condition="SERVER AND NOT Installed AND NOT WIX_UPGRADE_DETECTED"
+                 Value="&quot;[System64Folder]WindowsPowerShell\v1.0\powershell.exe&quot; -NoProfile -ExecutionPolicy Bypass -File &quot;[INSTALLFOLDER]write-config.ps1&quot; -Config &quot;[DATADIR]config.yaml&quot; -Server &quot;[SERVER]&quot; -Port &quot;[SERVER_PORT]&quot; -KeyFile &quot;[ENROLLMENT_KEY_FILE]&quot; -ServerCAFile &quot;[SERVER_CA_FILE]&quot;" />
+    <CustomAction Id="WriteConfigRun" DllEntry="WixQuietExec64" BinaryRef="Wix4UtilCA_X64"
+                  Execute="deferred" Impersonate="no" Return="check" />
+
+    <!-- The service enrolls itself. On a first install without SERVER, no configuration exists, so the
+         action does not start the service. The action ignores errors, so the install does not fail. -->
+    <SetProperty Id="StartRun" Sequence="execute" Before="StartRun" Condition="(SERVER OR Installed OR WIX_UPGRADE_DETECTED) AND NOT REMOVE~=&quot;ALL&quot;"
+                 Value="&quot;[System64Folder]sc.exe&quot; start intercert" />
+    <CustomAction Id="StartRun" DllEntry="WixQuietExec64" BinaryRef="Wix4UtilCA_X64"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+
+    <InstallExecuteSequence>
+      <Custom Action="WriteConfigRun" After="InstallFiles" Condition="SERVER AND NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
+      <Custom Action="StartRun" After="StartServices" Condition="(SERVER OR Installed OR WIX_UPGRADE_DETECTED) AND NOT REMOVE~=&quot;ALL&quot;" />
+    </InstallExecuteSequence>
+  </Package>
+</Wix>

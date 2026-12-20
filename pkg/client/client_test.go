@@ -139,3 +139,36 @@ func TestCheckRequest(t *testing.T) {
 		t.Fatalf("reports = %v, want one report for the check", client.reports)
 	}
 }
+
+// TestNoCertificates makes sure that a configuration without certificates is valid. The client
+// keeps its renewal stream and does not ask for a certificate.
+func TestNoCertificates(t *testing.T) {
+	t.Parallel()
+	cfg := &config.ClientConfig{Hostname: "intercert.example.com", Storage: t.TempDir(), RetryPeriod: time.Minute}
+	if err := validateConfig(cfg); err != nil {
+		t.Fatalf("validateConfig returned %v", err)
+	}
+	d := newTestDelivery(t, cfg)
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		client := &shutdownTestClient{
+			issueStarted: make(chan struct{}), issueStopped: make(chan struct{}),
+			streamStarted: make(chan struct{}), streamStopped: make(chan struct{}),
+		}
+		done := make(chan struct{})
+		go func() {
+			runClient(ctx, client, d, newReconcileSchedule(), time.Hour, slog.New(slog.DiscardHandler))
+			close(done)
+		}()
+		<-client.streamStarted
+		synctest.Wait()
+		select {
+		case <-client.issueStarted:
+			t.Fatal("the client asked for a certificate")
+		default:
+		}
+		cancel()
+		<-done
+	})
+}

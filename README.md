@@ -720,7 +720,11 @@ INSERT INTO admin_audit (actor, admin_action, machine_id) VALUES ('<your name> (
   reload that keeps the connections.
 - [docs/jvm.md](docs/jvm.md): PEM files for Spring Boot, and the pkcs12 output as a Java keystore for Ktor and Tomcat, and
   how each server gets a renewal.
-- [docs/windows.md](docs/windows.md) runs the client as a Windows service, with IIS as the example.
+- [docs/windows.md](docs/windows.md) installs the client with the MSI
+  (`msiexec /i intercert-client.msi /qn SERVER=... ENROLLMENT_KEY_FILE=...`) and runs it as a Windows
+  service, with IIS as the example.
+- [docs/migration.md](docs/migration.md) moves a site from a manual certificate to intercert, with a
+  shadow mode and a rollback.
 - [docs/systemd.md](docs/systemd.md) installs the client from a `.deb` or `.rpm` package and runs it with systemd.
 - [docs/monitoring.md](docs/monitoring.md) lists the metrics, and [hack/deploy/prometheus/alerts.yaml](hack/deploy/prometheus/alerts.yaml) has the alert rules.
 - [docs/configuration.md](docs/configuration.md) gives all configuration keys.

@@ -70,6 +70,33 @@ jobs:
         if: failure()
         run: docker compose -f hack/test/pebble/compose.yaml logs
 
+  # Builds the MSI of the client. The release workflow attaches it to the release.
+  msi:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: go.mod
+      - name: Build the MSI
+        shell: bash
+        run: |
+          # The MSI version has only numbers. A tag v1.2.3-rc1 gives 1.2.3. Other builds give 0.0.0.
+          full=dev
+          version=0.0.0
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then full=${GITHUB_REF_NAME#v}; version=${full%%-*}; fi
+          ldflags="-s -w -X github.com/evenh/intercert/cmd.Version=${full} -X github.com/evenh/intercert/cmd.Commit=$(git rev-parse --short HEAD)"
+          CGO_ENABLED=0 go build -trimpath -tags osusergo,netgo -ldflags "$ldflags" -o intercert.exe .
+          dotnet tool install --global wix --version 5.0.2
+          wix extension add --global WixToolset.Util.wixext/5.0.2
+          cp hack/packaging/windows/* .
+          wix build -arch x64 -ext WixToolset.Util.wixext -d Version="$version" -d Exe=intercert.exe \
+            -o intercert-client.msi intercert-client.wxs
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: intercert-client-msi
+          path: intercert-client.msi
+
   lint:
     runs-on: ubuntu-latest
     steps:
