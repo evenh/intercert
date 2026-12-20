@@ -69,6 +69,9 @@ type ServerConfig struct {
 	DNSResolver string
 	// IdentityLifetime is the lifetime of an identity certificate. The client renews it at 2/3.
 	IdentityLifetime time.Duration
+	// SlackWebhookURLFile holds the URL of a Slack incoming webhook. The URL is a secret. If the
+	// path is empty, the server sends no messages.
+	SlackWebhookURLFile string
 	// OIDC configures the admin API and the web UI. If Issuer is empty, both are off.
 	OIDC OIDC
 }

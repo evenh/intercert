@@ -221,7 +221,7 @@ func topKey(m map[string]int) string {
 
 // recordACMEEvent stores the result of an ACME order for the Insights page, and starts or ends
 // the pause of the name. A failed write only goes to the log, so that it cannot stop a renewal.
-func recordACMEEvent(ctx context.Context, db *sql.DB, logger *slog.Logger, event string, data map[string]any) {
+func recordACMEEvent(ctx context.Context, db *sql.DB, notify *notifier, logger *slog.Logger, event string, data map[string]any) {
 	if event != eventObtained && event != eventFailed {
 		return
 	}
@@ -241,6 +241,7 @@ func recordACMEEvent(ctx context.Context, db *sql.DB, logger *slog.Logger, event
 	if pause != nil {
 		logger.WarnContext(ctx, "paused the orders for the DNS name after a failed order", "dns_name", name,
 			"failures", pause.Failures, "until", pause.Until.UTC().Format(time.RFC3339), "problem", e.Problem)
+		notify.notify(notify.orderFailedMessage(*pause))
 	}
 }
 

@@ -76,6 +76,8 @@ func run(ctx context.Context, cfg *config.ServerConfig, userAgent string, logger
 	// its own streams.
 	wg.Go(func() { listen(ctx, db, storage, issuerService, auth, logger.With("component", "notifications")) })
 	wg.Go(func() { pruneHistory(ctx, db, cfg.HistoryRetention, logger.With("component", "retention")) })
+	wg.Go(func() { issuerService.notify.run(ctx) })
+	wg.Go(func() { issuerService.notify.watchExpiry(ctx, issuerService.storedCertificate) })
 	admin := NewAdminService(db, issuerService.storedCertificate, issuerService.checks, issuerService.renewCertificate, logger.With("component", "admin"))
 	admin.revoke = issuerService.revokeCertificate
 	audit := newAuditLog(logger.With("component", "audit"))
@@ -105,6 +107,7 @@ func run(ctx context.Context, cfg *config.ServerConfig, userAgent string, logger
 	health.serving.Store(true)
 
 	enrollment := NewEnrollmentService(db, ca, issuerService.policy, cfg.IdentityLifetime, logger.With("component", "enrollment"))
+	enrollment.notify = issuerService.notify
 	s := newGRPCServer(serverTLSConfig(getCertificate, ca), grpcMetrics, audit, auth, issuerService, enrollment, admin,
 		logger.With("component", "grpc"))
 	logger.InfoContext(ctx, "listening", "port", cfg.Port, "http_addr", cfg.HTTPAddr, "metrics_addr", cfg.MetricsAddr)

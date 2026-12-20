@@ -43,6 +43,7 @@ Each network connection:
 | Server | Postgres | 5432 | Password (`PGPASSWORD`, `PGPASSFILE` or the URL). TLS as `sslmode` in the URL sets it. | All state. |
 | Server | ACME CA | 443 | ACME account key. External Account Binding for a commercial CA. | Orders, CSRs, certificates. |
 | Server | DNS provider API | 443 | API token, or the role of the platform | TXT records of the DNS-01 challenge. |
+| Server | Slack (`hooks.slack.com`), only if `server.slack-webhook-url-file` is set | 443 | The webhook URL is the credential. | The DNS names, the machine hostnames, the first 12 characters of the machine IDs, enrollment key names, and the error text of a failed ACME order. Never a key, a certificate or a full ID. |
 | Server | Authoritative nameservers | 53, or 443 to a DNS over HTTPS resolver | None | Queries for the TXT records. |
 | Server | Host of a server check | The port that the administrator gives (default 443) | None, TLS handshake only | The certificate that the host shows. |
 | Machine | Its own `check` address | From the local configuration | None, TLS handshake only | The certificate that the address shows. |
@@ -64,6 +65,7 @@ Each network connection:
 | Enrollment keys | Postgres, `enrollment_keys`, and a file on the machine | The database has the SHA-256 hash only. The key has 256 random bits. | The administrator sees the key one time. |
 | DNS provider credentials | The environment of the server, a file (`GOOGLE_APPLICATION_CREDENTIALS`), or the role of the platform | The platform | The replicas. |
 | OIDC client secret, database password | A file (`server.oidc.client-secret-file`), `PGPASSWORD` or `PGPASSFILE` | The platform | The replicas. |
+| Slack webhook URL | A file (`server.slack-webhook-url-file`). Never a flag value. The server never logs it, and removes it from error text. | The platform | The replicas. Whoever has the URL can post to the channel. |
 | EAB MAC key (commercial CA) | A file (`server.eab-mac-key-file`). Never a flag value. | The platform | The replicas. |
 | OIDC tokens of an administrator | `~/.intercert/admin-token.json` on the laptop | File mode `0600`. It has a refresh token if the scopes contain `offline_access`. | The user. To log out, remove the file. |
 | Admin audit | Postgres, `admin_audit` | None apart from the database | Viewers, admins, database administrators. |
@@ -252,6 +254,7 @@ cases.
 | Database password | `PGPASSWORD`, `PGPASSFILE`, or the URL. |
 | DNS provider credentials | Environment (`DO_AUTH_TOKEN`, `AWS_*`), a file (`GOOGLE_APPLICATION_CREDENTIALS`), or the role of the platform (IRSA, Workload Identity). |
 | OIDC client secret | File, `server.oidc.client-secret-file`. Optional, the UI uses PKCE. |
+| Slack webhook URL | File, `server.slack-webhook-url-file`. Optional. To rotate it, make a new webhook in Slack, replace the file and restart the replicas. |
 | Server certificate | Files (`server.tls-cert-file`, `server.tls-key-file`), which the server reads again each minute. Or CertMagic with `server.hostname`. |
 | Identity CA | Optional files. Without them, the server makes the CA in the database. |
 | EAB key of a commercial CA | `server.eab-key-id`, and the MAC key in the file `server.eab-mac-key-file`. |

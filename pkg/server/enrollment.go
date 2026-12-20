@@ -45,7 +45,8 @@ type EnrollmentService struct {
 	lifetime time.Duration // of an identity certificate
 	logger   *slog.Logger
 
-	maxPending int // The largest number of pending machines.
+	maxPending int       // The largest number of pending machines.
+	notify     *notifier // Nil if the messages are off.
 }
 
 // NewEnrollmentService returns an EnrollmentService. The policy decides if a new machine is
@@ -133,6 +134,9 @@ func (s *EnrollmentService) Enroll(ctx context.Context, req *api.EnrollRequest) 
 			s.logger.ErrorContext(ctx, "cannot authorize the DNS name", "machine_id", id, "dns_name", name, "error", err)
 			return nil, status.Error(codes.Unavailable, "cannot authorize the DNS names")
 		}
+	}
+	if m.State == store.MachinePending {
+		s.notify.notify(s.notify.enrolledMessage(m))
 	}
 	s.logger.InfoContext(ctx, "enrollment", "machine_id", id, "hostname", m.Hostname, "ip", m.LastIP, "state", m.State, "enrollment_key", keyName)
 	e, err := s.enrollment(m)

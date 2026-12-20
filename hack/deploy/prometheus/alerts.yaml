@@ -89,6 +89,12 @@ groups:
         labels: {severity: warning}
         annotations:
           summary: More than 5% of the gRPC calls fail with a server error.
+      - alert: IntercertNotificationsFailing
+        # The counters are for each replica, so the rule uses sum().
+        expr: sum(increase(intercert_server_notifications_total{result=~"failed|dropped"}[1h])) > 0
+        labels: {severity: warning}
+        annotations:
+          summary: The server could not send messages to the Slack webhook in the last hour.
       - alert: IntercertMachineCertificateOutdated
         # The renewal did not get to the machine, or the hook did not reload the program.
         expr: max(intercert_machine_certificates{state="outdated"}) > 0

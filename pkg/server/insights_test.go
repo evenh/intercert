@@ -215,7 +215,7 @@ func TestPauseBeforeOrder(t *testing.T) {
 	if err := pauseBeforeOrder(ctx, db, logger, "cert_obtaining", obtaining); err != nil {
 		t.Fatalf("before a failure: %v", err)
 	}
-	recordACMEEvent(ctx, db, logger, "cert_failed", map[string]any{
+	recordACMEEvent(ctx, db, nil, logger, "cert_failed", map[string]any{
 		"identifier": "web.example.com", "renewal": true, "error": acme.Problem{Type: acme.ProblemTypeDNS, Detail: "no TXT record"},
 	})
 	err := pauseBeforeOrder(ctx, db, logger, "cert_obtaining", obtaining)
@@ -229,13 +229,13 @@ func TestPauseBeforeOrder(t *testing.T) {
 	if why, blockErr := acmeBlocked(ctx, db, "WEB.example.com"); blockErr != nil || !strings.Contains(why, "wait until") {
 		t.Errorf("acmeBlocked = %q, %v, want the pause", why, blockErr)
 	}
-	recordACMEEvent(ctx, db, logger, "cert_obtained", map[string]any{"identifier": "web.example.com"})
+	recordACMEEvent(ctx, db, nil, logger, "cert_obtained", map[string]any{"identifier": "web.example.com"})
 	if err = pauseBeforeOrder(ctx, db, logger, "cert_obtaining", obtaining); err != nil {
 		t.Errorf("after a success: %v, want no pause", err)
 	}
 
 	// An administrator ends the pause, and the audit has an entry.
-	recordACMEEvent(ctx, db, logger, "cert_failed", map[string]any{"identifier": "web.example.com", "error": errors.New("local")})
+	recordACMEEvent(ctx, db, nil, logger, "cert_failed", map[string]any{"identifier": "web.example.com", "error": errors.New("local")})
 	s := newTestAdmin(db, logger)
 	if _, err = s.ClearAcmePause(withPrincipal(ctx, roleViewer), &api.ClearAcmePauseRequest{DnsName: "web.example.com"}); status.Code(err) != codes.PermissionDenied {
 		t.Errorf("clear as viewer = %v, want PermissionDenied", err)

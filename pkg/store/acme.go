@@ -265,6 +265,7 @@ func Prune(ctx context.Context, db *sql.DB, retention time.Duration) (int64, err
 		"DELETE FROM acme_orders WHERE started < now() - make_interval(secs => $1)",
 		"DELETE FROM certificate_status WHERE reported < now() - make_interval(secs => $1)",
 		"DELETE FROM certificate_history WHERE obtained < now() - make_interval(secs => $1)",
+		"DELETE FROM notifications WHERE sent_at < now() - make_interval(secs => $1)",
 	} {
 		n, err := pruneTable(ctx, db, q, retention)
 		total += n

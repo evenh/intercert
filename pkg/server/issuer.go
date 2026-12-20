@@ -45,6 +45,7 @@ type IssuerService struct {
 	logger   *slog.Logger
 
 	acmeEvents *prometheus.CounterVec
+	notify     *notifier // Nil if the messages are off.
 
 	obtains singleflight.Group // Concurrent requests for one name share one ManageSync.
 }
@@ -98,6 +99,10 @@ func NewIssuerService(
 		Name: "intercert_acme_events_total",
 		Help: "CertMagic events on this replica, for example cert_obtained and cert_failed.",
 	}, []string{logEvent})
+	notify, err := newNotifier(cfg, db, logger)
+	if err != nil {
+		return nil, err
+	}
 	var magic *certmagic.Config
 	cache := certmagic.NewCache(certmagic.CacheOptions{
 		RenewCheckInterval: cfg.ExpiryCheckAt,
@@ -119,7 +124,7 @@ func NewIssuerService(
 				return skipErr
 			}
 			trackOrder(ctx, db, issuerLogger, event, data)
-			recordACMEEvent(ctx, db, issuerLogger, event, data)
+			recordACMEEvent(ctx, db, notify, issuerLogger, event, data)
 			if event == eventObtained {
 				recordCertificate(ctx, db, magic, issuerLogger, data)
 			}
@@ -136,6 +141,7 @@ func NewIssuerService(
 
 	issuer := &IssuerService{
 		acmeEvents: acmeEvents,
+		notify:     notify,
 		renewals:   renewals,
 		checks:     checks,
 		db:         db,
@@ -550,13 +556,17 @@ func pemEncodeCerts(cert tls.Certificate) string {
 
 // collectors returns the metrics of the issuer.
 func (s *IssuerService) collectors() []prometheus.Collector {
-	return []prometheus.Collector{
+	c := []prometheus.Collector{
 		s.acmeEvents,
 		prometheus.NewGaugeFunc(prometheus.GaugeOpts{
 			Name: "intercert_renewal_subscribers",
 			Help: "Open renewal streams on this replica.",
 		}, func() float64 { return float64(s.renewals.count()) }),
 	}
+	if s.notify != nil {
+		c = append(c, s.notify.results)
+	}
+	return c
 }
 
 // allowNewOrder returns a gRPC error if a new ACME order of the machine for the name is not

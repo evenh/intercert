@@ -187,3 +187,13 @@ CREATE TABLE certificate_history (
     UNIQUE (dns_name, sha256)
 );
 CREATE INDEX certificate_history_obtained ON certificate_history (obtained);
+
+-- The messages that the server sent to the chat webhook. A row makes sure that one message goes out
+-- for each subject in a period, also when many replicas find the same event. The subject is a DNS
+-- name or a machine ID, or empty. The server removes old rows (see Prune).
+CREATE TABLE notifications (
+    kind    text NOT NULL CHECK (kind IN ('order_failed', 'enrolled', 'expiring', 'expiry_check')),
+    subject text NOT NULL,
+    sent_at timestamptz NOT NULL DEFAULT now(),
+    PRIMARY KEY (kind, subject)
+);

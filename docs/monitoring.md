@@ -37,8 +37,31 @@ often.
 | `intercert_grpc_requests_total` | `method`, `code` | gRPC calls on one replica. |
 | `intercert_grpc_request_duration_seconds` | `method` | Duration of the unary calls. |
 | `intercert_renewal_subscribers` | | Open renewal streams on one replica. |
+| `intercert_server_notifications_total` | `result` | Messages to the Slack webhook on one replica: `sent`, `failed` or `dropped`. Use `sum()`. It exists only if `server.slack-webhook-url-file` is set. |
 
 The server also gives the metrics of the Go runtime and of the process.
+
+## Slack
+
+If IT operations reads Slack and not Prometheus, the server can post to a Slack incoming webhook
+when an administrator must act. Put the webhook URL in a file and set
+`server.slack-webhook-url-file`. If `server.oidc.public-url` is set, each message has a link to
+the page of the web UI.
+
+| Event | Message | Limit |
+|---|---|---|
+| An ACME order failed and the name waits | The name, the error, the end of the wait and the number of failures. | One message for each name in 24 hours. |
+| A machine enrolled and waits for approval | The hostname, the first 12 characters of the machine ID and the name of the enrollment key. | One message for each machine in 24 hours. |
+| A certificate has less than 20% of its lifetime left | The name and the end of validity. The renewal starts at 33%, so the server did not renew the certificate. | One message for each name in 24 hours. |
+
+The expiry limit is the same as the alert `IntercertCertificateExpiresSoon`. The server makes the
+expiry check each hour on one replica. The database remembers each message, so many replicas
+send each message once. If the webhook is slow or down, the server does not wait. It puts at most
+16 messages in a queue, drops the others and logs a warning. The hourly check puts
+a message in the queue again for each machine that still waits for approval and for each name that
+still waits after a failed order. A message that the webhook refused or that the server dropped is
+therefore sent again at the next hourly check. Watch `intercert_server_notifications_total`.
+The alert `IntercertNotificationsFailing` fires if messages failed or were dropped.
 
 ## Client metrics
 
@@ -77,6 +100,7 @@ The alerts are in four groups. They have a severity label: `critical`, `warning`
 | `IntercertDown` | No scrape target of the server is up. | `CertManagerAbsent` |
 | `IntercertServerErrors` | More than 5% of the gRPC calls fail with a server error. | |
 | `IntercertMachineCertificateOutdated` | A machine has another certificate than the server, for 6 hours. | |
+| `IntercertNotificationsFailing` | The server could not send messages to the Slack webhook in the last hour. | |
 | `IntercertDecisionsWaiting` | A machine or a name waits for an administrator for 1 day. | |
 | `IntercertClient*` | A client has an old or an expiring certificate, no stream, or a failing hook. | |
 

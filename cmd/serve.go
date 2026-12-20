@@ -73,6 +73,8 @@ func init() {
 	flags.Duration("shutdown-delay", defaultShutdownDelay, "Time between SIGTERM and the stop of the gRPC listener. In this time /readyz gives 503")
 	flags.StringSlice("trusted-proxies", nil, "Networks (CIDR) that can send a PROXY v2 header. Without it, the server refuses each header")
 	flags.Duration("dns-propagation-delay", 0, "Time to wait after the server writes a DNS-01 record and before it checks propagation")
+	flags.String("slack-webhook-url-file", "",
+		"File with the URL of a Slack incoming webhook. If set, the server sends a message when an administrator must act")
 	flags.String("dns-over-https", "",
 		"URL of a DNS over HTTPS resolver. If set, the DNS queries of CertMagic and of the ACME client go to this resolver")
 
@@ -115,6 +117,7 @@ var serveCmd = &cobra.Command{
 			IdentityLifetime:   viper.GetDuration("server.identity-lifetime"),
 
 			DNSPropagationDelay: viper.GetDuration("server.dns-propagation-delay"),
+			SlackWebhookURLFile: viper.GetString("server.slack-webhook-url-file"),
 		}
 		for _, s := range viper.GetStringSlice("server.trusted-proxies") {
 			prefix, err := netip.ParsePrefix(s)

@@ -165,6 +165,10 @@ the other faults, in the style of cert-manager. The client serves `/metrics` if 
 `--metrics-addr`, for example `127.0.0.1:6302`.
 To monitor the client with Zabbix 7.0, read [docs/zabbix.md](docs/zabbix.md).
 
+The server can post to a Slack incoming webhook (`server.slack-webhook-url-file`). It posts when an
+ACME order failed and the name waits, when a machine waits for approval, and when a certificate
+has less than 20 percent of its lifetime left. Each message goes out one time for all replicas.
+
 ### Audit log
 
 The server writes one audit event for each call from a machine, also for a refused call. Health
