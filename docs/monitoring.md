@@ -55,6 +55,11 @@ The client serves `/metrics` if you set `--metrics-addr`, for example `127.0.0.1
 | `intercert_client_renewal_stream_connected` | | 1 if the renewal stream is open. |
 | `intercert_client_last_success_timestamp_seconds` | | The time of the last certificate that the client got. |
 
+### Zabbix
+
+If the machines have a Zabbix agent and no Prometheus, use the Zabbix 7.0 template in
+`hack/zabbix/intercert_client.yaml`. Read [zabbix.md](zabbix.md).
+
 ## Alerts
 
 The alerts are in four groups. They have a severity label: `critical`, `warning` or `info`.

@@ -39,6 +39,7 @@ TLS-ALPN-01 challenges.
 | `docs/security.md` | The security review: the data that intercert holds, the trust boundaries, the threat model and the known limits. Update it in the same commit as a change to a control that it describes. |
 | `hack/packaging/` | The systemd unit, the example configuration and the scripts of the `.deb` and `.rpm` packages of the client (`nfpms` in `.goreleaser.yml`, amd64 only, from the build `intercert-linux-amd64`). The unit runs the client as the user `intercert`, not as root. `polkit.rules` lets this user reload only web server units. The unit name and the paths must match `docs/ansible.md` and `docs/systemd.md`. The server has no package. |
 | `hack/test/pebble/` | Docker Compose file for Pebble (a test ACME CA) and its mock DNS server. `pkg/server/pebble_test.go` and `pkg/server/testdata/pebble.minica.pem` use it. |
+| `hack/zabbix/`, `docs/zabbix.md` | The Zabbix 7.0 template for the client (an agent item `web.page.get` on the loopback metrics address) and its guide. `pkg/client/zabbix_test.go` makes sure that each metric name and label in the template exists. Update the template when you rename a client metric. |
 | `hack/deploy/prometheus/alerts.yaml` | Alert rules. Add a rule when you add a metric that an administrator must watch. |
 | `.github/workflows/ci.yml` | CI: vet (also for Windows), race tests, golangci-lint, buf lint, the Kubernetes check, cross-builds, and the end-to-end tests with Pebble. The release workflow runs it first. |
 | `.goreleaser.yml`, `.github/workflows/release.yml` | Release on a `v*` tag, after CI passes: archives, images on ghcr.io for amd64 and arm64, cosign signatures and SBOMs. A prerelease does not move the `latest` image tag. Run `goreleaser release --snapshot --clean --skip=sign,sbom,publish` to make sure that a change works. |
@@ -56,8 +57,8 @@ buf lint                 # Run after a change to a .proto file.
 make build               # Writes dist/intercert.
 make proto               # Run after a change to a .proto file.
 GOOS=windows go build ./... && GOOS=linux go build ./...   # Cross-build check.
-```
 INTERCERT_TEST_KEYTOOL=1 go test ./pkg/client/output/      # Runs keytool on the pkcs12 output. CI sets it.
+```
 
 Automated tests do not use a public ACME CA or a live DNS provider. `pkg/server/pebble_test.go` orders
 certificates from Pebble with the DNS-01 challenge. It tests the real ACME flow through CertMagic, the

@@ -163,6 +163,7 @@ limits of the CA, and the names that wait after a failed order. No label has a s
 [hack/deploy/prometheus/alerts.yaml](hack/deploy/prometheus/alerts.yaml) has alert rules for the lifetime of the certificates and for
 the other faults, in the style of cert-manager. The client serves `/metrics` if you set
 `--metrics-addr`, for example `127.0.0.1:6302`.
+To monitor the client with Zabbix 7.0, read [docs/zabbix.md](docs/zabbix.md).
 
 ### Audit log
 
@@ -713,10 +714,10 @@ INSERT INTO admin_audit (actor, admin_action, machine_id) VALUES ('<your name> (
 - [docs/ansible.md](docs/ansible.md) installs the client on Linux and Windows with Ansible.
 - [docs/webservers.md](docs/webservers.md) configures the client for nginx, Apache and HAProxy, with a
   reload that keeps the connections.
-- [docs/windows.md](docs/windows.md) runs the client as a Windows service, with IIS as the example.
-- [docs/systemd.md](docs/systemd.md) installs the client from a `.deb` or `.rpm` package and runs it with systemd.
 - [docs/jvm.md](docs/jvm.md): PEM files for Spring Boot, and the pkcs12 output as a Java keystore for Ktor and Tomcat, and
   how each server gets a renewal.
+- [docs/windows.md](docs/windows.md) runs the client as a Windows service, with IIS as the example.
+- [docs/systemd.md](docs/systemd.md) installs the client from a `.deb` or `.rpm` package and runs it with systemd.
 - [docs/monitoring.md](docs/monitoring.md) lists the metrics, and [hack/deploy/prometheus/alerts.yaml](hack/deploy/prometheus/alerts.yaml) has the alert rules.
 - [docs/configuration.md](docs/configuration.md) gives all configuration keys.
 

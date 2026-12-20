@@ -1,0 +1,200 @@
+# Zabbix 7.0 template for the intercert client. Read docs/zabbix.md before you import it.
+# pkg/client/zabbix_test.go makes sure that each metric name and label in this file exists.
+zabbix_export:
+  version: '7.0'
+  template_groups:
+    - uuid: a571c0d144b14fd4a87a9d9b2aa9fcd6
+      name: Templates/Applications
+  templates:
+    - uuid: 6c2f6ff783c44a73a56b8c32cd97d1dd
+      template: 'intercert client by Zabbix agent'
+      name: 'intercert client by Zabbix agent'
+      description: |
+        Monitors the intercert client through its Prometheus metrics on the loopback address.
+        The Zabbix agent (1 or 2) on the machine reads the metrics with web.page.get.
+        Set client.metrics-addr on the client. See docs/zabbix.md.
+      groups:
+        - name: Templates/Applications
+      items:
+        - uuid: 1b13787c35b04bfb9abc2a27b0bc8e91
+          name: 'intercert client: Get metrics'
+          key: 'web.page.get["{$INTERCERT.METRICS.URL}"]'
+          history: 1h
+          value_type: TEXT
+          trends: '0'
+          description: 'The text of /metrics. The preprocessing removes the HTTP headers.'
+          preprocessing:
+            - type: REGEX
+              parameters:
+                - '\n\s?\n([\s\S]*)'
+                - \1
+          tags:
+            - tag: component
+              value: raw
+          triggers:
+            - uuid: 737134705a3b45a09fd7558c7ef7dbb5
+              expression: 'nodata(/intercert client by Zabbix agent/web.page.get["{$INTERCERT.METRICS.URL}"],10m)=1'
+              name: 'intercert client: Metrics are not available'
+              priority: AVERAGE
+              description: 'The agent got no metrics for 10 minutes. The client is stopped, or client.metrics-addr is not set or is not the same as {$INTERCERT.METRICS.URL}.'
+        - uuid: 6cae99e41b154c83ac2dc14ece2ee2f9
+          name: 'intercert client: Last successful delivery'
+          type: DEPENDENT
+          key: intercert.client.last_success
+          delay: '0'
+          value_type: FLOAT
+          units: unixtime
+          description: 'The time of the last certificate that the client delivered to all outputs and hooks. 0 if no delivery yet.'
+          preprocessing:
+            - type: PROMETHEUS_PATTERN
+              parameters:
+                - intercert_client_last_success_timestamp_seconds
+                - value
+                - ''
+          master_item:
+            key: 'web.page.get["{$INTERCERT.METRICS.URL}"]'
+          tags:
+            - tag: component
+              value: delivery
+          triggers:
+            - uuid: c7888af848ae44cbaa7c275e11b421a3
+              expression: 'last(/intercert client by Zabbix agent/intercert.client.last_success)>0 and now()-last(/intercert client by Zabbix agent/intercert.client.last_success)>{$INTERCERT.DELIVERY.MAX}'
+              name: 'intercert client: No successful delivery for {$INTERCERT.DELIVERY.MAX}'
+              priority: AVERAGE
+              description: 'The client delivers each certificate at each reconcile (each hour by default). Look at the log of the client and at the hooks.'
+        - uuid: 85a8b7cede154407ac2ebb1303717d1b
+          name: 'intercert client: Renewal stream connected'
+          type: DEPENDENT
+          key: intercert.client.stream
+          delay: '0'
+          value_type: FLOAT
+          description: '1 if the renewal stream to the server is open.'
+          preprocessing:
+            - type: PROMETHEUS_PATTERN
+              parameters:
+                - intercert_client_renewal_stream_connected
+                - value
+                - ''
+          master_item:
+            key: 'web.page.get["{$INTERCERT.METRICS.URL}"]'
+          tags:
+            - tag: component
+              value: stream
+      discovery_rules:
+        - uuid: 77b344d1cca644588752668381eb2356
+          name: 'Certificate discovery'
+          type: DEPENDENT
+          key: intercert.client.certificates.discovery
+          delay: '0'
+          description: 'Finds each DNS name that the client delivered.'
+          item_prototypes:
+            - uuid: 45651d6575f0404486fb5eaf4c07448d
+              name: 'Certificate {#DNS_NAME}: Expiry'
+              type: DEPENDENT
+              key: 'intercert.client.cert.expiry["{#DNS_NAME}"]'
+              delay: '0'
+              value_type: FLOAT
+              units: unixtime
+              preprocessing:
+                - type: PROMETHEUS_PATTERN
+                  parameters:
+                    - 'intercert_client_certificate_expiry_timestamp_seconds{name="{#DNS_NAME}"}'
+                    - value
+                    - ''
+              master_item:
+                key: 'web.page.get["{$INTERCERT.METRICS.URL}"]'
+              tags:
+                - tag: dns_name
+                  value: '{#DNS_NAME}'
+            - uuid: 7265c02c4b36496f84642db93645d23d
+              name: 'Certificate {#DNS_NAME}: Time left'
+              type: DEPENDENT
+              key: 'intercert.client.cert.timeleft["{#DNS_NAME}"]'
+              delay: '0'
+              value_type: FLOAT
+              units: s
+              preprocessing:
+                - type: JAVASCRIPT
+                  parameters:
+                    - 'return Math.round(value - Date.now() / 1000);'
+              master_item:
+                key: 'intercert.client.cert.expiry["{#DNS_NAME}"]'
+              tags:
+                - tag: dns_name
+                  value: '{#DNS_NAME}'
+              trigger_prototypes:
+                - uuid: ea6ff8dcd768462cb598a2e79e24abf5
+                  expression: 'last(/intercert client by Zabbix agent/intercert.client.cert.timeleft["{#DNS_NAME}"])<{$INTERCERT.EXPIRY.WARN}'
+                  name: 'Certificate {#DNS_NAME}: Expires in less than {$INTERCERT.EXPIRY.WARN}'
+                  priority: WARNING
+                  description: 'The client renews with a third of the lifetime left. Look at the Insights page of the server and at the log of the client.'
+                  dependencies:
+                    - name: 'Certificate {#DNS_NAME}: Expires in less than {$INTERCERT.EXPIRY.HIGH}'
+                      expression: 'last(/intercert client by Zabbix agent/intercert.client.cert.timeleft["{#DNS_NAME}"])<{$INTERCERT.EXPIRY.HIGH}'
+                - uuid: 11f39fe7165a46139923b1b41971b74c
+                  expression: 'last(/intercert client by Zabbix agent/intercert.client.cert.timeleft["{#DNS_NAME}"])<{$INTERCERT.EXPIRY.HIGH}'
+                  name: 'Certificate {#DNS_NAME}: Expires in less than {$INTERCERT.EXPIRY.HIGH}'
+                  priority: HIGH
+                  description: 'The renewal failed. Look at the Insights page of the server and at the log of the client.'
+            - uuid: 797946c0853e414ea7114863bba487c8
+              name: 'Certificate {#DNS_NAME}: Hook errors'
+              type: DEPENDENT
+              key: 'intercert.client.hook.errors["{#DNS_NAME}"]'
+              delay: '0'
+              value_type: FLOAT
+              description: 'Failed hook runs since the last value. The client has no such metric before the first error, so the value is 0.'
+              preprocessing:
+                - type: PROMETHEUS_PATTERN
+                  parameters:
+                    - 'intercert_client_hook_runs_total{name="{#DNS_NAME}",result="error"}'
+                    - value
+                    - ''
+                  error_handler: CUSTOM_VALUE
+                  error_handler_params: '0'
+                - type: SIMPLE_CHANGE
+                  parameters:
+                    - ''
+              master_item:
+                key: 'web.page.get["{$INTERCERT.METRICS.URL}"]'
+              tags:
+                - tag: dns_name
+                  value: '{#DNS_NAME}'
+              trigger_prototypes:
+                - uuid: 88c521f0d8744a109a88f177bbad7a0c
+                  expression: 'sum(/intercert client by Zabbix agent/intercert.client.hook.errors["{#DNS_NAME}"],1h)>0'
+                  name: 'Certificate {#DNS_NAME}: A hook failed in the last hour'
+                  priority: WARNING
+                  description: 'The client wrote the certificate, but a hook (for example a reload of the web server) failed. Look at the log of the client.'
+          master_item:
+            key: 'web.page.get["{$INTERCERT.METRICS.URL}"]'
+          lld_macro_paths:
+            - lld_macro: '{#DNS_NAME}'
+              path: $.labels.name
+          preprocessing:
+            - type: PROMETHEUS_TO_JSON
+              parameters:
+                - intercert_client_certificate_expiry_timestamp_seconds
+      tags:
+        - tag: class
+          value: application
+        - tag: target
+          value: intercert
+      macros:
+        - macro: '{$INTERCERT.DELIVERY.MAX}'
+          value: 24h
+          description: 'The longest time without a successful delivery.'
+        - macro: '{$INTERCERT.EXPIRY.HIGH}'
+          value: 7d
+          description: 'A certificate with less time left gives a high problem.'
+        - macro: '{$INTERCERT.EXPIRY.WARN}'
+          value: 14d
+          description: 'A certificate with less time left gives a warning.'
+        - macro: '{$INTERCERT.METRICS.URL}'
+          value: 'http://127.0.0.1:6302/metrics'
+          description: 'The URL of the metrics of the client. It must agree with client.metrics-addr.'
+  triggers:
+    - uuid: fb8e11666b8445ef931dce20d396c4a3
+      expression: 'max(/intercert client by Zabbix agent/intercert.client.stream,30m)=0 and last(/intercert client by Zabbix agent/intercert.client.last_success)>0'
+      name: 'intercert client: No renewal stream for 30 minutes'
+      priority: WARNING
+      description: 'The client still gets renewals at each reconcile, but later. Look at the network path to the server.'
