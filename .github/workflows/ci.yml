@@ -23,6 +23,8 @@ jobs:
     env:
       # The store tests skip when this variable is empty.
       INTERCERT_TEST_DATABASE_URL: postgres://postgres:intercert@localhost:5432/postgres?sslmode=disable
+      # The keytool test of the pkcs12 output uses the JDK of the runner.
+      INTERCERT_TEST_KEYTOOL: "1"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0

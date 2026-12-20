@@ -34,8 +34,8 @@ TLS-ALPN-01 challenges.
 | `hack/deploy/skiperator/`, `hack/deploy/compose/` | Example deployments: Skiperator and Istio, and Docker Compose with Postgres. Do not make Skiperator or Kubernetes a requirement. |
 | `docs/configuration.md` | The configuration reference. Add each new key in the same commit. |
 | `docs/deployment.md` | What each platform must supply: Postgres, the ports, the load balancer, the PROXY header. |
-| `docs/ansible.md`, `docs/hooks/` | The Ansible role skeleton for the client, and hook examples (IIS, HAProxy). |
-| `docs/webservers.md`, `docs/windows.md`, `docs/systemd.md`, `docs/monitoring.md` | The client with nginx, Apache and HAProxy, the client as a Windows service, the client from a package with systemd, and the metrics and alerts. |
+| `docs/ansible.md`, `docs/hooks/` | The Ansible role skeleton for the client, and hook examples (IIS, HAProxy, Tomcat). |
+| `docs/webservers.md`, `docs/jvm.md`, `docs/windows.md`, `docs/systemd.md`, `docs/monitoring.md` | The client with nginx, Apache and HAProxy, the Java servers (PEM for Spring Boot, pkcs12 for Ktor and Tomcat), the client as a Windows service, the client from a package with systemd, and the metrics and alerts. |
 | `docs/security.md` | The security review: the data that intercert holds, the trust boundaries, the threat model and the known limits. Update it in the same commit as a change to a control that it describes. |
 | `hack/packaging/` | The systemd unit, the example configuration and the scripts of the `.deb` and `.rpm` packages of the client (`nfpms` in `.goreleaser.yml`, amd64 only, from the build `intercert-linux-amd64`). The unit runs the client as the user `intercert`, not as root. `polkit.rules` lets this user reload only web server units. The unit name and the paths must match `docs/ansible.md` and `docs/systemd.md`. The server has no package. |
 | `hack/test/pebble/` | Docker Compose file for Pebble (a test ACME CA) and its mock DNS server. `pkg/server/pebble_test.go` and `pkg/server/testdata/pebble.minica.pem` use it. |
@@ -57,6 +57,7 @@ make build               # Writes dist/intercert.
 make proto               # Run after a change to a .proto file.
 GOOS=windows go build ./... && GOOS=linux go build ./...   # Cross-build check.
 ```
+INTERCERT_TEST_KEYTOOL=1 go test ./pkg/client/output/      # Runs keytool on the pkcs12 output. CI sets it.
 
 Automated tests do not use a public ACME CA or a live DNS provider. `pkg/server/pebble_test.go` orders
 certificates from Pebble with the DNS-01 challenge. It tests the real ACME flow through CertMagic, the

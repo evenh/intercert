@@ -10,14 +10,17 @@ import (
 )
 
 // pkcs12File writes the private key and the chain to a PKCS #12 file (.pfx or .p12), for IIS,
-// Java and .NET.
+// Java and .NET. The file has one key entry with the leaf certificate and the chain.
+//
+// ponytail: go-pkcs12 cannot set a friendlyName on the key, so Java gives the entry the alias "1".
+// If go-pkcs12 can set a friendlyName, add an alias field.
 type pkcs12File struct {
 	Perms `yaml:",squash"`
 
 	Path         string `yaml:"path"`
-	PasswordFile string `yaml:"password_file"` // If empty, the password is empty.
+	PasswordFile string `yaml:"password_file"` // Required. Java needs a password for a key entry.
 	// Legacy selects 3DES encryption for software that cannot read AES, for example Windows
-	// Server 2016 and Java 8 before update 301.
+	// Server 2016.
 	Legacy bool `yaml:"legacy"`
 
 	password string
@@ -28,15 +31,15 @@ func newPKCS12(fields map[string]any) (Output, error) {
 	if err := decode(fields, &o); err != nil {
 		return nil, err
 	}
-	if o.Path == "" {
-		return nil, errors.New("path must be set")
+	if o.Path == "" || o.PasswordFile == "" {
+		return nil, errors.New("path and password_file must be set")
 	}
-	if o.PasswordFile != "" {
-		data, err := os.ReadFile(o.PasswordFile)
-		if err != nil {
-			return nil, fmt.Errorf("read the password: %w", err)
-		}
-		o.password = strings.TrimSpace(string(data))
+	data, err := os.ReadFile(o.PasswordFile)
+	if err != nil {
+		return nil, fmt.Errorf("read the password: %w", err)
+	}
+	if o.password = strings.TrimSpace(string(data)); o.password == "" {
+		return nil, fmt.Errorf("password file %s is empty", o.PasswordFile)
 	}
 	return &o, nil
 }
@@ -48,7 +51,10 @@ func (o *pkcs12File) Write(b Bundle) (bool, []string, error) {
 			return false, env, nil
 		}
 	}
-	encoder := pkcs12.Modern
+	// Modern2023 is PBES2 with AES-256-CBC and an HMAC-SHA-256 MAC. Java 11.0.12 and later reads
+	// it. Do not use pkcs12.Modern, because a later version can select an encoder that Java 11
+	// cannot read.
+	encoder := pkcs12.Modern2023
 	if o.Legacy {
 		encoder = pkcs12.LegacyDES
 	}

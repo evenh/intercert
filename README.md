@@ -282,8 +282,8 @@ client:
       outputs:
         - type: pkcs12              # .pfx or .p12, for IIS, Java and .NET.
           path: 'C:\intercert\app.pfx'
-          password_file: 'C:\intercert\pfx.pass'
-          legacy: false             # true gives 3DES, for Windows Server 2016 and old Java.
+          password_file: 'C:\intercert\pfx.pass'   # Required. Java needs a password.
+          legacy: false             # true gives 3DES, for Windows Server 2016.
         - type: windows-store       # LocalMachine\My. Only on Windows.
           store: My
       hooks:
@@ -714,6 +714,8 @@ INSERT INTO admin_audit (actor, admin_action, machine_id) VALUES ('<your name> (
   reload that keeps the connections.
 - [docs/windows.md](docs/windows.md) runs the client as a Windows service, with IIS as the example.
 - [docs/systemd.md](docs/systemd.md) installs the client from a `.deb` or `.rpm` package and runs it with systemd.
+- [docs/jvm.md](docs/jvm.md): PEM files for Spring Boot, and the pkcs12 output as a Java keystore for Ktor and Tomcat, and
+  how each server gets a renewal.
 - [docs/monitoring.md](docs/monitoring.md) lists the metrics, and [hack/deploy/prometheus/alerts.yaml](hack/deploy/prometheus/alerts.yaml) has the alert rules.
 - [docs/configuration.md](docs/configuration.md) gives all configuration keys.
 
