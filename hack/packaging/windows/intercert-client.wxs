@@ -14,11 +14,11 @@
                   DowngradeErrorMessage="A newer version of the intercert client is installed." />
     <MediaTemplate EmbedCab="yes" />
 
-    <Property Id="SERVER" />
+    <Property Id="SERVER" Secure="yes" />
     <Launch Condition="SERVER OR Installed OR WIX_UPGRADE_DETECTED"
             Message="Set the property SERVER to the address of the intercert server, for example SERVER=intercert.example.com:6300." />
-    <Property Id="ENROLLMENT_KEY_FILE" />
-    <Property Id="SERVER_CA_FILE" />
+    <Property Id="ENROLLMENT_KEY_FILE" Secure="yes" />
+    <Property Id="SERVER_CA_FILE" Secure="yes" />
 
     <StandardDirectory Id="ProgramFiles64Folder">
       <Directory Id="INSTALLFOLDER" Name="intercert" />
@@ -34,8 +34,6 @@
                         Description="Gets certificates from the intercert server"
                         Type="ownProcess" Start="auto" Account="LocalSystem" ErrorControl="normal"
                         Arguments="client --service --config &quot;[DATADIR]config.yaml&quot;">
-          <ServiceConfig DelayedAutoStart="yes" FailureActionsWhen="failedToStopOrReturnedError"
-                         OnInstall="yes" OnReinstall="yes" />
           <util:ServiceConfig FirstFailureActionType="restart" SecondFailureActionType="restart"
                               ThirdFailureActionType="restart" RestartServiceDelayInSeconds="60"
                               ResetPeriodInDays="1" />
@@ -48,7 +46,7 @@
       <!-- Permanent: the uninstall keeps the data directory, with the keys and the certificates.
            The DACL is protected: only SYSTEM and the Administrators have access, as in the manual
            install. It applies when the folder is made, before the script writes a file. -->
-      <Component Directory="DATADIR" Permanent="yes" Guid="5E0F3B7A-2C41-4D8E-9A6B-7D1C8F3E4A52">
+      <Component Id="DataDir" Directory="DATADIR" Permanent="yes" Guid="5E0F3B7A-2C41-4D8E-9A6B-7D1C8F3E4A52">
         <CreateFolder>
           <PermissionEx Sddl="D:P(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)" />
         </CreateFolder>

@@ -29,7 +29,7 @@ so that only SYSTEM and the Administrators can read it.
 What the MSI does:
 
 - It puts `intercert.exe` in `C:\Program Files\intercert`.
-- It makes the service `intercert` (LocalSystem, delayed automatic start) and starts it if a
+- It makes the service `intercert` (LocalSystem, automatic start) and starts it if a
   configuration exists. The service starts again after a failure.
 - It makes `C:\ProgramData\intercert` with a protected access list. Only SYSTEM and the
   Administrators have access, as in step 1 of the manual install. The access list applies before
