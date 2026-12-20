@@ -107,7 +107,7 @@ func run(ctx context.Context, cfg *config.ServerConfig, userAgent string, logger
 	enrollment := NewEnrollmentService(db, ca, issuerService.policy, cfg.IdentityLifetime, logger.With("component", "enrollment"))
 	s := newGRPCServer(serverTLSConfig(getCertificate, ca), grpcMetrics, audit, auth, issuerService, enrollment, admin,
 		logger.With("component", "grpc"))
-	logger.InfoContext(ctx, "listening", "port", cfg.Port, "http_addr", cfg.HTTPAddr)
+	logger.InfoContext(ctx, "listening", "port", cfg.Port, "http_addr", cfg.HTTPAddr, "metrics_addr", cfg.MetricsAddr)
 
 	// At shutdown, /readyz gives 503 at once. GracefulStop comes after ShutdownDelay, so load
 	// balancers have time to stop sending new connections.
@@ -183,8 +183,9 @@ func listen(ctx context.Context, db *sql.DB, storage *store.PostgresStorage, iss
 	})
 }
 
-// startHTTP starts the HTTP listener in wg. It returns the readiness for /readyz and the
-// metrics of the gRPC listener. hasCertificate tells if the server certificate is available.
+// startHTTP starts the HTTP listener and the metrics listener in wg. It returns the readiness
+// for /readyz and the metrics of the gRPC listener. hasCertificate tells if the server
+// certificate is available. If MetricsAddr is empty, the metrics listener is off.
 func startHTTP(
 	ctx context.Context,
 	wg *sync.WaitGroup,
@@ -195,10 +196,6 @@ func startHTTP(
 	hasCertificate func() bool,
 	logger *slog.Logger,
 ) (*readiness, *grpcMetrics, error) {
-	token, err := readMetricsToken(cfg.MetricsTokenFile)
-	if err != nil {
-		return nil, nil, err
-	}
 	reg := newRegistry()
 	reg.MustRegister(issuer.collectors()...)
 	reg.MustRegister(newDBCollector(db, issuer.storedCertificate, logger.With("component", "metrics")))
@@ -208,11 +205,21 @@ func startHTTP(
 	if err != nil {
 		return nil, nil, fmt.Errorf("listen on %s: %w", cfg.HTTPAddr, err)
 	}
-	mux := newHTTPHandler(reg, health, token)
+	var metricsLn net.Listener
+	if cfg.MetricsAddr != "" {
+		if metricsLn, err = lc.Listen(ctx, "tcp", cfg.MetricsAddr); err != nil {
+			_ = ln.Close()
+			return nil, nil, fmt.Errorf("listen on %s: %w", cfg.MetricsAddr, err)
+		}
+	}
+	mux := newHTTPHandler(health)
 	if web != nil {
 		web.register(mux)
 	}
 	wg.Go(func() { serveHTTP(ctx, ln, mux, logger.With("component", "http")) })
+	if metricsLn != nil {
+		wg.Go(func() { serveHTTP(ctx, metricsLn, newMetricsHandler(reg), logger.With("component", "metrics")) })
+	}
 	return health, newGRPCMetrics(reg), nil
 }
 

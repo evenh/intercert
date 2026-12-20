@@ -68,8 +68,8 @@ func init() {
 	flags.DurationP("expiry", "x", defaultExpiryCheck, "Interval between two checks for certificates to renew")
 	flags.Duration("history-retention", defaultHistoryRetention,
 		"How long the database keeps the audit, the ACME events and the orders of the machines. Not less than 168h (7 days)")
-	flags.String("http-addr", ":6301", "Address of the HTTP listener for /healthz, /readyz and /metrics")
-	flags.String("metrics-token-file", "", "File with the bearer token that /metrics requires. Without it, /metrics requires no token")
+	flags.String("http-addr", ":6301", "Address of the HTTP listener for the web UI, /healthz and /readyz")
+	flags.String("metrics-addr", ":6302", "Address of the /metrics listener. If empty, the listener is off")
 	flags.Duration("shutdown-delay", defaultShutdownDelay, "Time between SIGTERM and the stop of the gRPC listener. In this time /readyz gives 503")
 	flags.StringSlice("trusted-proxies", nil, "Networks (CIDR) that can send a PROXY v2 header. Without it, the server refuses each header")
 	flags.Duration("dns-propagation-delay", 0, "Time to wait after the server writes a DNS-01 record and before it checks propagation")
@@ -91,7 +91,7 @@ var serveCmd = &cobra.Command{
 		c := config.ServerConfig{
 			Port:                      viper.GetInt("server.port"),
 			HTTPAddr:                  viper.GetString("server.http-addr"),
-			MetricsTokenFile:          viper.GetString("server.metrics-token-file"),
+			MetricsAddr:               viper.GetString("server.metrics-addr"),
 			ShutdownDelay:             viper.GetDuration("server.shutdown-delay"),
 			Agree:                     viper.GetBool("server.agree"),
 			Directory:                 viper.GetString("server.directory"),

@@ -2,16 +2,12 @@ package server
 
 import (
 	"context"
-	"crypto/subtle"
 	"database/sql"
 	"errors"
-	"fmt"
 	"log/slog"
 	"net"
 	"net/http"
-	"os"
 	"path"
-	"strings"
 	"sync/atomic"
 	"time"
 
@@ -99,9 +95,8 @@ func (r *readiness) ready(ctx context.Context) error {
 	return nil
 }
 
-// newHTTPHandler returns the handler of the HTTP listener: /healthz, /readyz and /metrics. If
-// token is not empty, /metrics requires it as a bearer token. The probes require no token.
-func newHTTPHandler(reg *prometheus.Registry, r *readiness, token string) *http.ServeMux {
+// newHTTPHandler returns the handler of the HTTP listener: /healthz and /readyz.
+func newHTTPHandler(r *readiness) *http.ServeMux {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", func(w http.ResponseWriter, _ *http.Request) {
 		_, _ = w.Write([]byte("ok\n"))
@@ -113,34 +108,14 @@ func newHTTPHandler(reg *prometheus.Registry, r *readiness, token string) *http.
 		}
 		_, _ = w.Write([]byte("ok\n"))
 	})
-	metrics := promhttp.HandlerFor(reg, promhttp.HandlerOpts{})
-	mux.HandleFunc("GET /metrics", func(w http.ResponseWriter, req *http.Request) {
-		want := "Bearer " + token
-		if token != "" && subtle.ConstantTimeCompare([]byte(req.Header.Get("Authorization")), []byte(want)) != 1 {
-			w.Header().Set("WWW-Authenticate", "Bearer")
-			http.Error(w, "the request has no valid bearer token", http.StatusUnauthorized)
-			return
-		}
-		metrics.ServeHTTP(w, req)
-	})
 	return mux
 }
 
-// readMetricsToken returns the bearer token for /metrics from path, without the spaces around it.
-// If path is empty, it returns an empty token.
-func readMetricsToken(path string) (string, error) {
-	if path == "" {
-		return "", nil
-	}
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", fmt.Errorf("read the metrics token: %w", err)
-	}
-	token := strings.TrimSpace(string(data))
-	if token == "" {
-		return "", fmt.Errorf("the metrics token file %s is empty", path)
-	}
-	return token, nil
+// newMetricsHandler returns the handler of the metrics listener: /metrics only.
+func newMetricsHandler(reg *prometheus.Registry) *http.ServeMux {
+	mux := http.NewServeMux()
+	mux.Handle("GET /metrics", promhttp.HandlerFor(reg, promhttp.HandlerOpts{}))
+	return mux
 }
 
 // newRegistry returns a registry with the Go runtime and process metrics.

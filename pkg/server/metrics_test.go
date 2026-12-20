@@ -10,7 +10,6 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
-	"os"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -44,10 +43,14 @@ func TestHTTPHandler(t *testing.T) {
 		func(context.Context, any) (any, error) { return nil, status.Error(codes.FailedPrecondition, "pending") })
 	var hasCertificate atomic.Bool
 	health := &readiness{db: db, hasCertificate: hasCertificate.Load}
-	h := newHTTPHandler(reg, health, "")
+	h := newHTTPHandler(health)
 	get := func(path string) (int, string) {
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
+		handler := http.Handler(h)
+		if path == "/metrics" {
+			handler = newMetricsHandler(reg)
+		}
+		handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, path, nil))
 		body, _ := io.ReadAll(rec.Body)
 		return rec.Code, string(body)
 	}
@@ -113,7 +116,7 @@ func TestCertMetrics(t *testing.T) {
 	renewalStart := a.NotAfter.Add(-time.Duration(float64(a.NotAfter.Sub(a.NotBefore)) * certmagic.DefaultRenewalWindowRatio))
 	reg := prometheus.NewRegistry()
 	reg.MustRegister(newDBCollector(db, certificate, slog.New(slog.DiscardHandler)))
-	h := newHTTPHandler(reg, &readiness{db: db, hasCertificate: func() bool { return true }}, "")
+	h := newMetricsHandler(reg)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequestWithContext(ctx, http.MethodGet, "/metrics", nil))
 	body := rec.Body.String()
@@ -145,45 +148,28 @@ func promFloat(n int64) string {
 	return strconv.FormatFloat(float64(n), 'g', -1, 64)
 }
 
-// TestMetricsToken makes sure that /metrics requires the bearer token if it is set, and that the
-// probes require no token.
-func TestMetricsToken(t *testing.T) {
+// TestListeners makes sure that /metrics is only on the metrics listener, and that the probes
+// are only on the HTTP listener.
+func TestListeners(t *testing.T) {
 	t.Parallel()
-	path := t.TempDir() + "/token"
-	if err := os.WriteFile(path, []byte(" s3cret\n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	token, err := readMetricsToken(path)
-	if err != nil || token != "s3cret" {
-		t.Fatalf("readMetricsToken = %q, %v, want s3cret", token, err)
-	}
-	if err = os.WriteFile(path, []byte(" \n"), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	if _, err = readMetricsToken(path); err == nil {
-		t.Error("readMetricsToken accepted an empty file")
-	}
-
-	h := newHTTPHandler(newRegistry(), &readiness{}, token)
+	httpHandler := newHTTPHandler(&readiness{})
+	metricsHandler := newMetricsHandler(newRegistry())
 	for _, tc := range []struct {
-		path, auth string
-		want       int
+		name    string
+		handler http.Handler
+		path    string
+		want    int
 	}{
-		{path: "/metrics", want: http.StatusUnauthorized},
-		{path: "/metrics", auth: "Bearer wrong", want: http.StatusUnauthorized},
-		{path: "/metrics", auth: "s3cret", want: http.StatusUnauthorized},
-		{path: "/metrics", auth: "Bearer s3cret", want: http.StatusOK},
-		{path: "/healthz", want: http.StatusOK},
-		{path: "/readyz", want: http.StatusServiceUnavailable}, // Not ready, but no 401.
+		{name: "metrics", handler: metricsHandler, path: "/metrics", want: http.StatusOK},
+		{name: "metrics", handler: metricsHandler, path: "/healthz", want: http.StatusNotFound},
+		{name: "http", handler: httpHandler, path: "/metrics", want: http.StatusNotFound},
+		{name: "http", handler: httpHandler, path: "/healthz", want: http.StatusOK},
+		{name: "http", handler: httpHandler, path: "/readyz", want: http.StatusServiceUnavailable},
 	} {
-		req := httptest.NewRequestWithContext(t.Context(), http.MethodGet, tc.path, nil)
-		if tc.auth != "" {
-			req.Header.Set("Authorization", tc.auth)
-		}
 		rec := httptest.NewRecorder()
-		h.ServeHTTP(rec, req)
+		tc.handler.ServeHTTP(rec, httptest.NewRequestWithContext(t.Context(), http.MethodGet, tc.path, nil))
 		if rec.Code != tc.want {
-			t.Errorf("GET %s with %q = %d, want %d", tc.path, tc.auth, rec.Code, tc.want)
+			t.Errorf("GET %s on the %s listener = %d, want %d", tc.path, tc.name, rec.Code, tc.want)
 		}
 	}
 }

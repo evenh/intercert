@@ -8,7 +8,7 @@ These files are an example. They deploy the intercert server on a cluster with
 |---|---|
 | `application.yaml` | The `Application`: two replicas, probes, metrics, the ingress of the web UI, the gRPC port and the access policy. |
 | `config.yaml` | The `ConfigMap` with `config.yaml`, and an `ExternalSecret` for the encryption key, the DNS provider token and the database password. |
-| `istio.yaml` | A `ListenerSet` and a `TLSRoute` for TLS passthrough of the gRPC port, a `Service` and a `DestinationRule` that add a PROXY v2 header on that port only, and a rule that keeps `/metrics` off the ingress. |
+| `istio.yaml` | A `ListenerSet` and a `TLSRoute` for TLS passthrough of the gRPC port, a `Service` and a `DestinationRule` that add a PROXY v2 header on that port only, and a rule that keeps the metrics port 6302 off the ingress. |
 
 Skiperator gives the rest: the PodDisruptionBudget, topology spread, a non-root pod with a
 read-only root filesystem, the default deny network policy, the `ServiceMonitor` and the

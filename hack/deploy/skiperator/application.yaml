@@ -8,8 +8,11 @@ metadata:
 spec:
   image: ghcr.io/evenh/intercert:latest
   command: ["/intercert", "serve", "--config", "/etc/intercert/config.yaml"]
-  # The HTTP listener: the web UI, /healthz, /readyz and /metrics.
+  # The HTTP listener: the web UI, /healthz and /readyz.
   port: 6301
+  # The metrics listener: /metrics only. It has no authentication, so only Prometheus can reach it.
+  additionalPorts:
+    - {name: metrics, port: 6302, protocol: TCP}
   # The ingress of the web UI uses the Gateway API. istio.yaml adds the gRPC port.
   routingProvider: Standard
   ingresses:
@@ -23,7 +26,7 @@ spec:
   liveness: {path: /healthz, port: 6301}
   readiness: {path: /readyz, port: 6301}
   startup: {path: /healthz, port: 6301, failureThreshold: 30}
-  prometheus: {port: 6301, path: /metrics}
+  prometheus: {port: 6302, path: /metrics}
   filesFrom:
     - configMap: intercert-config
       mountPath: /etc/intercert

@@ -155,7 +155,8 @@ has its certificate, TLS handshakes fail and `/readyz` gives 503.
 At SIGTERM, `/readyz` gives 503 at once. After `--shutdown-delay` (default `5s`), the server
 stops the gRPC listener. The calls in progress then have 20 seconds to complete.
 
-`GET /metrics` gives the Prometheus metrics. The metrics tell the expiry and the renewal time of
+The server serves `GET /metrics` on a separate listener, `--metrics-addr` (default `:6302`). This
+listener has no authentication. Let only Prometheus reach it. The metrics tell the expiry and the renewal time of
 each certificate, the state of the machines and of the certificates on them, the use of the rate
 limits of the CA, and the names that wait after a failed order. No label has a serial number.
 [docs/monitoring.md](docs/monitoring.md) lists all metrics of the server and of the client. The file

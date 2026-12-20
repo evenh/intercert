@@ -39,7 +39,7 @@ spec:
         - name: intercert-grpc
           port: 6300
 ---
-# The Service of Skiperator has port 6301 too. The PROXY header must go only to port 6300, so
+# The Service of Skiperator has ports 6301 and 6302 too. The PROXY header must go only to port 6300, so
 # this Service has only that port.
 apiVersion: v1
 kind: Service
@@ -67,8 +67,8 @@ spec:
     tls: {mode: DISABLE}
     proxyProtocol: {version: V2}
 ---
-# The ingress serves the web UI on port 6301. /metrics has the DNS names, so the gateway must
-# not serve it. Prometheus gets it from inside the cluster.
+# The ingress serves the web UI on port 6301. /metrics on port 6302 has the DNS names and no
+# authentication, so the gateway must not reach it. Prometheus gets it from inside the cluster.
 apiVersion: security.istio.io/v1
 kind: AuthorizationPolicy
 metadata:
@@ -85,5 +85,4 @@ spec:
             namespaces: [istio-gateways]
       to:
         - operation:
-            ports: ["6301"]
-            paths: [/metrics]
+            ports: ["6302"]

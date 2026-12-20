@@ -41,8 +41,8 @@ secret itself is never a key.
 | `server.encryption-key-file` | `--encryption-key-file` | | File with the base64 key that encrypts the stored values (`openssl rand -base64 32`). Required. |
 | `server.previous-encryption-key-file` | `--previous-encryption-key-file` | | File with the encryption key before a key rotation. The server can decrypt values with this key. It encrypts new values only with the key of `server.encryption-key-file`. Remove this key after the rotation. [docs/security.md](security.md) gives the procedure. |
 | `server.port` | `-p`, `--port` | `6300` | TCP port of the gRPC API. |
-| `server.http-addr` | `--http-addr` | `:6301` | Address of the HTTP listener: the web UI, `/healthz`, `/readyz` and `/metrics`. |
-| `server.metrics-token-file` | `--metrics-token-file` | | File with the bearer token for `/metrics`. If it is set, `/metrics` gives 401 to a request without `Authorization: Bearer <token>`. `/healthz` and `/readyz` need no token. The server refuses an empty file. |
+| `server.http-addr` | `--http-addr` | `:6301` | Address of the HTTP listener: the web UI, `/healthz` and `/readyz`. |
+| `server.metrics-addr` | `--metrics-addr` | `:6302` | Address of the `/metrics` listener. The listener has no authentication, so let only Prometheus reach it. Off if empty. |
 | `server.trusted-proxies` | `--trusted-proxies` | | Networks (CIDR) that can send a PROXY v2 header, for example `[10.0.0.0/8]`. Without it, the server refuses each header. |
 | `server.shutdown-delay` | `--shutdown-delay` | `5s` | Time between SIGTERM and the stop of the gRPC listener. In this time `/readyz` gives 503. |
 | `server.hostname` | `--hostname` | | DNS name of the server. Without a certificate file, the server gets its own certificate for this name, and the policy denies this name and each wildcard that covers it to all machines. |

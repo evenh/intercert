@@ -33,10 +33,11 @@ The image runs as `nobody`. The server writes no files, so a read-only root file
 | Port | Protocol | Clients | Expose it |
 |---|---|---|---|
 | 6300 | gRPC over TLS 1.3 with client certificates | Machines, the admin CLI | To the machines, through a TCP load balancer. |
-| 6301 | HTTP: the web UI, `/healthz`, `/readyz`, `/metrics` | Browsers, probes, Prometheus | Only the web UI, through a reverse proxy with TLS. |
+| 6301 | HTTP: the web UI, `/healthz`, `/readyz` | Browsers, probes | Only the web UI, through a reverse proxy with TLS. |
+| 6302 | HTTP: `/metrics` (`server.metrics-addr`) | Prometheus | Do not expose it. Allow it only from Prometheus. |
 
-`/metrics` has the DNS names and the machine states. Do not make it available outside your
-network.
+`/metrics` has the DNS names and the machine states, and it has no authentication. Use a firewall,
+a NetworkPolicy or a rule of the service mesh, so that only Prometheus can reach port 6302.
 
 ## Load balancer for the gRPC port
 

@@ -46,7 +46,7 @@ Each network connection:
 | Server | Authoritative nameservers | 53, or 443 to a DNS over HTTPS resolver | None | Queries for the TXT records. |
 | Server | Host of a server check | The port that the administrator gives (default 443) | None, TLS handshake only | The certificate that the host shows. |
 | Machine | Its own `check` address | From the local configuration | None, TLS handshake only | The certificate that the address shows. |
-| Prometheus | Server 6301 `/metrics`, client `client.metrics-addr` | HTTP | None | Metrics. The labels contain DNS names. |
+| Prometheus | Server 6302 `/metrics` (`server.metrics-addr`), client `client.metrics-addr` | HTTP | None. The platform must limit who can reach the port. | Metrics. The labels contain DNS names. |
 
 [docs/deployment.md](deployment.md) gives the ports and the outbound access that the server needs.
 
@@ -249,7 +249,6 @@ cases.
 | Secret | How |
 |---|---|
 | Encryption key | File, `server.encryption-key-file`. Make it with `openssl rand -base64 32`. During a rotation, also `server.previous-encryption-key-file`. |
-| Metrics token | Optional file, `server.metrics-token-file`. |
 | Database password | `PGPASSWORD`, `PGPASSFILE`, or the URL. |
 | DNS provider credentials | Environment (`DO_AUTH_TOKEN`, `AWS_*`), a file (`GOOGLE_APPLICATION_CREDENTIALS`), or the role of the platform (IRSA, Workload Identity). |
 | OIDC client secret | File, `server.oidc.client-secret-file`. Optional, the UI uses PKCE. |
@@ -327,9 +326,8 @@ that do not use the new key.
 - Use a TCP or TLS passthrough load balancer for port 6300. TLS must end in the server.
 - Set `server.trusted-proxies` to the networks of the load balancers only.
 - Remove port 6300 from a service mesh sidecar if the load balancer sends a PROXY header.
-- Expose only the UI of port 6301, through a reverse proxy with TLS. Do not expose `/metrics`.
-- Set `server.metrics-token-file`, and give the token to Prometheus (`authorization:
-  credentials_file`).
+- Expose only the UI of port 6301, through a reverse proxy with TLS.
+- Allow ingress to port 6302 (`/metrics`) only from Prometheus. Do not expose it.
 - If the reverse proxy is not Envoy, remove the header `X-Envoy-External-Address`.
 - Use `sslmode=verify-full` in `server.database-url`. If the connection is not verified and the
   host is not local, the server logs a warning at start. In a service mesh with mTLS, for example
@@ -360,8 +358,9 @@ that do not use the new key.
   role must own the schema.
 - **TLS to Postgres is not enforced.** The `sslmode` of the URL decides. The server only logs a
   warning.
-- **Port 6301 has no TLS.** The platform must protect it. `/metrics` needs a token only if
-  `server.metrics-token-file` is set.
+- **Port 6301 has no TLS.** The platform must protect it.
+- **Port 6302 has no TLS and no authentication.** `/metrics` shows the DNS names and the machine
+  states. The platform must limit who can reach the port.
 - **The PROXY header has no protection.** Each host in `server.trusted-proxies` can set the source
   address.
 - **On Windows, the client makes sure of the owner of its configuration file only.** It does not

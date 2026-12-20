@@ -13,11 +13,10 @@ import (
 // ServerConfig is the configuration of a server.
 type ServerConfig struct {
 	Port int // TCP port for the gRPC API.
-	// HTTPAddr is the address of the HTTP listener for /healthz, /readyz and /metrics.
+	// HTTPAddr is the address of the HTTP listener for the web UI, /healthz and /readyz.
 	HTTPAddr string
-	// MetricsTokenFile holds the bearer token that /metrics requires. If it is empty, /metrics
-	// requires no token.
-	MetricsTokenFile string
+	// MetricsAddr is the address of the /metrics listener. If it is empty, the listener is off.
+	MetricsAddr string
 	// ShutdownDelay is the time between the start of the shutdown and GracefulStop. In this time
 	// /readyz gives 503, so load balancers stop sending new connections.
 	ShutdownDelay time.Duration
