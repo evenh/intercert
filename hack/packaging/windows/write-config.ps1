@@ -2,7 +2,6 @@
 param(
     [Parameter(Mandatory)] [string] $Config,
     [Parameter(Mandatory)] [string] $Server,
-    [string] $Port = '6300',
     [string] $KeyFile,
     [string] $ServerCAFile
 )
@@ -22,8 +21,7 @@ $lines = @(
     '# The configuration of the intercert client. docs/windows.md and docs/configuration.md tell more.',
     '# After you change this file, run Restart-Service intercert.',
     'client:',
-    "  host: $(q $Server)",
-    "  port: $([int]$Port)",
+    "  server: $(q $Server)",
     "  storage: $(q (Join-Path (Split-Path $Config) 'data'))"
 )
 if ($KeyFile) { $lines += "  enrollment-key-file: $(q $KeyFile)" }

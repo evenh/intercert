@@ -1,6 +1,8 @@
 package config
 
 import (
+	"errors"
+	"fmt"
 	"net"
 	"net/netip"
 	"path/filepath"
@@ -136,9 +138,10 @@ type EnrollmentKey struct {
 
 // ClientConfig is the configuration of a client.
 type ClientConfig struct {
-	Hostname string // Host name of the server.
-	Port     int    // gRPC port of the server.
-	Storage  string // Directory for the data that the client keeps.
+	// Server is the host:port address of the server. The port is required. The host is also the
+	// TLS server name.
+	Server  string
+	Storage string // Directory for the data that the client keeps.
 	// EnrollmentKeyFile holds the enrollment key. The client reads it only to enroll.
 	EnrollmentKeyFile string
 	// ServerCAFile holds the CA certificates that the client trusts for the server certificate.
@@ -172,16 +175,26 @@ type Hook struct {
 	Timeout time.Duration `mapstructure:"timeout"` // The default is one minute.
 }
 
-// DialAddr returns the host:port address of the server.
-func (c *ClientConfig) DialAddr() string {
-	return net.JoinHostPort(c.Hostname, strconv.Itoa(c.Port))
+const serverExample = "intercert.example.com:6300"
+
+// ValidateServer makes sure that Server has a host and a port from 1 to 65535.
+func (c *ClientConfig) ValidateServer() error {
+	if c.Server == "" {
+		return errors.New("client.server is empty: set it to host:port, for example " + serverExample)
+	}
+	host, port, err := net.SplitHostPort(c.Server)
+	n, convErr := strconv.Atoi(port)
+	if err != nil || host == "" || convErr != nil || n < 1 || n > 65535 {
+		return fmt.Errorf("client.server %q must have the form host:port, for example %s", c.Server, serverExample)
+	}
+	return nil
 }
 
 // DialTarget returns the gRPC target of the server. The passthrough scheme gives the host name
 // to the dialer of Go and not to the DNS resolver of gRPC. The dialer tries IPv6 and IPv4 at
 // the same time, so an address that does not answer does not stop the connection.
 func (c *ClientConfig) DialTarget() string {
-	return "passthrough:///" + c.DialAddr()
+	return "passthrough:///" + c.Server
 }
 
 // IdentityDir returns the directory with the identity of the machine: key.pem and cert.pem.

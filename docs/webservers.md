@@ -42,7 +42,7 @@ hooks `nginx -t`, `apachectl configtest` and `haproxy -c` do not work for this u
 
 ```yaml
 client:
-  host: intercert.example.com
+  server: intercert.example.com:6300
   certificates:
     - name: www.example.com
       outputs:
@@ -73,7 +73,7 @@ server {
 
 ```yaml
 client:
-  host: intercert.example.com
+  server: intercert.example.com:6300
   certificates:
     - name: www.example.com
       outputs:
@@ -107,7 +107,7 @@ HAProxy needs the key and the chain in one file. Use the `pem-bundle` output.
 
 ```yaml
 client:
-  host: intercert.example.com
+  server: intercert.example.com:6300
   certificates:
     - name: www.example.com
       outputs:

@@ -54,7 +54,7 @@ still uses the old certificate. Shadow mode cannot break the site.
 
    ```yaml
    client:
-     host: intercert.example.com
+     server: intercert.example.com:6300
      storage: /var/lib/intercert
      enrollment-key-file: /etc/intercert/enroll.key
      certificates:
@@ -92,21 +92,17 @@ still uses the old certificate. Shadow mode cannot break the site.
    ```
 
    For Spring Boot, use the `pem` output with the paths of the nginx example.
-3. Enroll the machine. On Linux, run the command as the user `intercert`, not as root. If root
-   runs it, the service cannot read the identity. On Windows, the service enrolls the machine when it starts. To see the result, read
-   `C:\ProgramData\intercert\data\client.log`.
-
-   ```bash
-   sudo -u intercert intercert client enroll --config /etc/intercert/config.yaml
-   ```
+3. Start the service. On Linux, run `sudo systemctl enable --now intercert`. On Windows, the MSI
+   starts it. The service enrolls the machine at the first start. To see the state, read
+   `journalctl -u intercert` on Linux or `C:\ProgramData\intercert\data\client.log` on Windows.
 4. If no rule allows the machine, approve it. Get the machine ID from the list.
 
    ```bash
    intercert admin machines
    intercert admin approve <machine ID> www.example.com
    ```
-5. Start the service. On Linux, run `sudo systemctl enable --now intercert`. On Windows, run `Restart-Service intercert`. Wait for the log line
-   about the new certificate.
+5. Wait for the log line about the new certificate. If you changed the configuration after the
+   start, run `sudo systemctl restart intercert` on Linux or `Restart-Service intercert` on Windows.
 6. Make sure that the certificate arrived:
 
    ```bash

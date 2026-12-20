@@ -51,7 +51,7 @@ directory of the user, which is not a good place for a service.
 
 ```yaml
 client:
-  host: intercert.example.com
+  server: intercert.example.com:6300
   storage: /var/lib/intercert
   enrollment-key-file: /etc/intercert/enroll.key
   certificates:
@@ -75,19 +75,17 @@ sudo install -m 0640 -o root -g intercert /dev/null /etc/intercert/enroll.key
 printf '%s' '<the enrollment key>' | sudo tee /etc/intercert/enroll.key >/dev/null
 ```
 
-## 3. Enroll the machine and start the service
+## 3. Start the service
 
 ```bash
-sudo -u intercert intercert client enroll --config /etc/intercert/config.yaml
 sudo systemctl enable --now intercert
 ```
 
-If a rule allows the key, the machine is approved at once. Otherwise the command waits until an
-administrator approves the machine in the web UI. The client keeps its identity in
-`/var/lib/intercert`. After the enrollment, remove the key file if you do not need it again.
-The step `enroll` is optional, because the service also enrolls. The command shows the result in
-your terminal. Run it as the user `intercert`. If you run it as root, root owns the identity in
-`/var/lib/intercert`, and the service cannot read it.
+The service enrolls the machine at the first start. If a rule allows the key, the machine is
+approved at once. Otherwise the service waits until an administrator approves the machine in the
+web UI. The log (`journalctl -u intercert -f`) shows the state. The client keeps its identity in
+`/var/lib/intercert`. At each later start, the client logs "already enrolled". After the
+enrollment, remove the key file if you do not need it again.
 
 ## 4. Make sure that it works
 
@@ -193,14 +191,14 @@ remove both directories and delete the machine in the web UI.
 | Problem | Action |
 |---|---|
 | The service does not start, and `systemctl status` shows `ConditionPathExists` | The file `/etc/intercert/config.yaml` does not exist. Write the configuration. |
-| The service stops at once | Read `journalctl -u intercert`. The usual causes are a wrong `host`, an enrollment key that is not valid, or a configuration that has an unknown key. |
+| The service stops at once | Read `journalctl -u intercert`. The usual causes are a wrong `server`, an enrollment key that is not valid, or a configuration that has an unknown key. |
 | The log shows that the machine is pending | An administrator must approve the machine in the web UI. The client asks again by itself. |
-| A new machine shows in the web UI after each reinstall | The client made a new key, because `client.storage` is not `/var/lib/intercert`. Set it and enroll again. |
+| A new machine shows in the web UI after each reinstall | The client made a new key, because `client.storage` is not `/var/lib/intercert`. Set it and restart the service. |
 | The log shows `permission denied` for a certificate file | The client cannot write to the output directory. Make the directory with the owner `intercert` and add it to `ReadWritePaths`. |
 | A web server cannot read the key | The group of the key file is not the group of the web server. Set `group` and `mode: "0640"` on the output. |
-| The log says that the user of the client is not a member of the group | The configuration has a `group` that the service cannot use. Add `SupplementaryGroups` in a drop-in, and restart the service. The command `sudo -u intercert intercert client enroll` does not need the group. |
+| The log says that the user of the client is not a member of the group | The configuration has a `group` that the service cannot use. Add `SupplementaryGroups` in a drop-in, and restart the service. |
 | The hook fails with `Interactive authentication required` | The polkit rule does not allow the unit. The package rule allows only the units in its list. Add your unit to the rule, and make sure that the hook uses the verb `reload`. |
-| The log shows that the storage directory has another owner | A run of `intercert client enroll` as root made the identity. Run `sudo chown -R intercert:intercert /var/lib/intercert`. |
+| The log shows that the storage directory has another owner | A run of `intercert client` as root made the identity. Run `sudo chown -R intercert:intercert /var/lib/intercert`. |
 | The client did not get a change at once | Run `sudo systemctl reload intercert`. The client then asks for all certificates now and starts the retries again. An administrator can also run `intercert admin reconcile <machine ID>`. |
 | The service stopped with "the identity expired" | The client could not renew its identity before it expired, for example after a long outage. The service starts again and enrolls again with the same key. An administrator must approve the machine if the policy does not. |
 | A hook fails | The log has the first 1024 bytes of the output of the hook. The client tries again after 1 second, with a delay that doubles up to 1 hour, until the hook succeeds. |

@@ -75,7 +75,7 @@ func Run(ctx context.Context, cfg *config.ClientConfig, userAgent string, logger
 		}
 		return err
 	}
-	addr := cfg.DialAddr()
+	addr := cfg.Server
 	logger.InfoContext(ctx, "connecting to the server", "address", addr, "machine_id", id.id)
 	conn, err := dial(cfg, id, userAgent, logger)
 	if err != nil {
@@ -132,7 +132,7 @@ func dial(cfg *config.ClientConfig, id *machineIdentity, userAgent string, logge
 			return nil, err
 		}
 	}
-	addr := cfg.DialAddr()
+	addr := cfg.Server
 	conn, err := grpc.NewClient(cfg.DialTarget(),
 		grpc.WithConnectParams(grpc.ConnectParams{Backoff: backoff.DefaultConfig}),
 		grpc.WithKeepaliveParams(keepalive.ClientParameters{
@@ -148,12 +148,9 @@ func dial(cfg *config.ClientConfig, id *machineIdentity, userAgent string, logge
 	return conn, nil
 }
 
-// errNoHostname tells that the configuration has no hostname of the server.
-var errNoHostname = errors.New("the server hostname is empty")
-
 func validateConfig(c *config.ClientConfig) error {
-	if c.Hostname == "" {
-		return errNoHostname
+	if err := c.ValidateServer(); err != nil {
+		return err
 	}
 	if c.RetryPeriod <= 0 {
 		return errors.New("the retry period must be positive")

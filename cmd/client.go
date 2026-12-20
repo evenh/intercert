@@ -23,8 +23,7 @@ const defaultRetryPeriod = 14 * 24 * time.Hour
 func init() {
 	rootCmd.AddCommand(clientCmd)
 
-	clientCmd.PersistentFlags().StringP("host", "H", "localhost", "Host name of the server")
-	clientCmd.PersistentFlags().IntP("port", "p", defaultPort, "gRPC port of the server")
+	clientCmd.PersistentFlags().String("server", "", "Address of the server as host:port. The port is required")
 	clientCmd.PersistentFlags().
 		StringP("storage", "s", inIntercertDir("client-data"), "Directory for certificates and other client data")
 	clientCmd.PersistentFlags().String("enrollment-key-file", "",
@@ -38,7 +37,6 @@ func init() {
 	clientCmd.Flags().Bool("service", false, "Run under the Windows service control manager. The log goes to client.log in the storage directory")
 
 	bindFlags(clientCmd, "client")
-	clientCmd.AddCommand(enrollCmd)
 }
 
 var clientCmd = &cobra.Command{
@@ -64,24 +62,6 @@ var clientCmd = &cobra.Command{
 	},
 }
 
-var enrollCmd = &cobra.Command{
-	Use:   "enroll",
-	Short: "Enroll the machine and stop",
-	Long: `Make the machine key, enroll the machine and wait until the server approves it.
-If the machine has a valid identity, the command does nothing. Thus it is safe to run on each
-Ansible play.`,
-	RunE: func(cmd *cobra.Command, _ []string) error {
-		ctx, stop := signal.NotifyContext(cmd.Context(), os.Interrupt, syscall.SIGTERM)
-		defer stop()
-		c, err := clientConfig()
-		if err != nil {
-			return err
-		}
-		logStart(logger, "client enroll")
-		return client.Enroll(ctx, c, userAgent(), logger.With("component", "client"))
-	},
-}
-
 // clientConfig returns the client configuration from the flags and the configuration file. An
 // unknown field in client.certificates is an error.
 func clientConfig() (*config.ClientConfig, error) {
@@ -102,8 +82,7 @@ func clientConfig() (*config.ClientConfig, error) {
 	}
 	return &config.ClientConfig{
 		Certificates:      certs,
-		Hostname:          viper.GetString("client.host"),
-		Port:              viper.GetInt("client.port"),
+		Server:            viper.GetString("client.server"),
 		Storage:           storage,
 		ServerCAFile:      viper.GetString("client.server-ca-file"),
 		EnrollmentKeyFile: viper.GetString("client.enrollment-key-file"),

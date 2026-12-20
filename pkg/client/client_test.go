@@ -144,7 +144,7 @@ func TestCheckRequest(t *testing.T) {
 // keeps its renewal stream and does not ask for a certificate.
 func TestNoCertificates(t *testing.T) {
 	t.Parallel()
-	cfg := &config.ClientConfig{Hostname: "intercert.example.com", Storage: t.TempDir(), RetryPeriod: time.Minute}
+	cfg := &config.ClientConfig{Server: "intercert.example.com:6300", Storage: t.TempDir(), RetryPeriod: time.Minute}
 	if err := validateConfig(cfg); err != nil {
 		t.Fatalf("validateConfig returned %v", err)
 	}

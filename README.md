@@ -235,16 +235,15 @@ correct only if the load balancer keeps the source address or sends a PROXY head
    that the key can get.
 
 3. Put the key in a file on the machine, for example from Ansible Vault.
-4. Enroll the machine:
-
-   ```bash
-   intercert client enroll --host intercert.example.com --enrollment-key-file /etc/intercert/enroll.key
-   ```
+4. Set `client.server` and `client.enrollment-key-file` in the configuration of the client.
+   Then start the service. The `server` value has the form `host:port`, for example
+   `intercert.example.com:6300`. The port is required.
 
 If a rule allows the key, the server approves the machine at once. Otherwise the machine stays
-pending, and the command waits. A second run of the command does nothing. The `client`
-command also enrolls the machine if it has no valid identity. The machine sends its DNS names
-(the names in `certificates`) with the enrollment.
+pending, and the client waits until an administrator approves it. The client log shows the state.
+The service enrolls only if the machine has no valid identity. At each later start, it logs "already enrolled"
+with the machine ID. The machine sends its DNS names (the names in `certificates`) with the
+enrollment.
 
 Enrollment needs no client certificate, so the server limits it. At most 1000 machines can be
 pending. Then the server refuses a new machine that stays pending (`ResourceExhausted`). A
@@ -270,7 +269,7 @@ entry must have at least one output.
 
 ```yaml
 client:
-  host: intercert.example.com
+  server: intercert.example.com:6300
   certificates:
     - name: www.example.com
       outputs:
@@ -721,7 +720,7 @@ INSERT INTO admin_audit (actor, admin_action, machine_id) VALUES ('<your name> (
 - [docs/jvm.md](docs/jvm.md): PEM files for Spring Boot, and the pkcs12 output as a Java keystore for Ktor and Tomcat, and
   how each server gets a renewal.
 - [docs/windows.md](docs/windows.md) installs the client with the MSI
-  (`msiexec /i intercert-client.msi /qn SERVER=... ENROLLMENT_KEY_FILE=...`) and runs it as a Windows
+  (`msiexec /i intercert-client.msi /qn SERVER=host:port ENROLLMENT_KEY_FILE=...`) and runs it as a Windows
   service, with IIS as the example.
 - [docs/migration.md](docs/migration.md) moves a site from a manual certificate to intercert, with a
   shadow mode and a rollback.

@@ -3,10 +3,11 @@
 # The service runs as the user intercert. docs/systemd.md tells how the web server reads the
 # files and how the hook reloads the web server.
 client:
-  host: intercert.example.com
+  server: intercert.example.com:6300
   # The directory of the identity of the machine. The unit makes it.
   storage: /var/lib/intercert
-  # The client reads this file only to enroll. Write the key without a line break at the end.
+  # The client reads this file only to enroll. It enrolls at the first start. Write the key
+  # without a line break at the end.
   enrollment-key-file: /etc/intercert/enroll.key
   metrics-addr: 127.0.0.1:6302
   certificates:

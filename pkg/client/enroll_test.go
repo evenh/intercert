@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -146,6 +147,55 @@ func TestEnrollFailsWhenDenied(t *testing.T) {
 	if len(fake.authHeader) != 0 {
 		t.Errorf("enroll without a key sent authorization metadata %v", fake.authHeader)
 	}
+}
+
+// countingEnrollment counts the Enroll calls of a fakeEnrollment.
+type countingEnrollment struct {
+	*fakeEnrollment
+
+	calls atomic.Int32
+}
+
+func (c *countingEnrollment) Enroll(ctx context.Context, in *api.EnrollRequest, opts ...grpc.CallOption) (*api.EnrollResponse, error) {
+	c.calls.Add(1)
+	return c.fakeEnrollment.Enroll(ctx, in, opts...)
+}
+
+// TestEnrollWaitsWhenDenied makes sure that a denied machine does not make the client exit. It
+// asks again only after identityRecheck.
+func TestEnrollWaitsWhenDenied(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		id, err := loadIdentity(t.TempDir())
+		if err != nil {
+			t.Fatal(err)
+		}
+		denied := api.EnrollmentState_ENROLLMENT_STATE_DENIED
+		fake := &countingEnrollment{fakeEnrollment: &fakeEnrollment{states: []api.EnrollmentState{denied, denied}}}
+		ctx, cancel := context.WithCancel(t.Context())
+		done := make(chan error, 1)
+		go func() {
+			done <- enrollUntilAccepted(ctx, fake, id, enrollment{hostname: "web1"}, slog.New(slog.DiscardHandler))
+		}()
+		synctest.Wait()
+		if n := fake.calls.Load(); n != 1 {
+			t.Fatalf("Enroll calls = %d, want 1", n)
+		}
+		time.Sleep(identityRecheck)
+		synctest.Wait()
+		if n := fake.calls.Load(); n != 2 {
+			t.Fatalf("Enroll calls = %d after the recheck, want 2", n)
+		}
+		select {
+		case err = <-done:
+			t.Fatalf("enrollUntilAccepted returned %v, want it to wait", err)
+		default:
+		}
+		cancel()
+		if err = <-done; !errors.Is(err, context.Canceled) {
+			t.Fatalf("enrollUntilAccepted = %v, want context canceled", err)
+		}
+	})
 }
 
 func TestLoadIdentityKeepsTheKey(t *testing.T) {

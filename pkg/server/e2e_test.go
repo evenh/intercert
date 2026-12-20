@@ -179,7 +179,7 @@ func TestPebbleFullStack(t *testing.T) { //nolint:paralleltest // The server set
 		t.Fatal(err)
 	}
 	clientCfg := &config.ClientConfig{
-		Hostname: "localhost", Port: port, Storage: filepath.Join(dir, "client"), EnrollmentKeyFile: keyFile,
+		Server: net.JoinHostPort("localhost", strconv.Itoa(port)), Storage: filepath.Join(dir, "client"), EnrollmentKeyFile: keyFile,
 		ServerCAFile: tlsCert, RetryPeriod: time.Second,
 		Certificates: []config.Certificate{{
 			Name:    name,

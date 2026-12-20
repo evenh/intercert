@@ -7,16 +7,17 @@ The role does these steps:
 
 1. Install the binary from a release archive.
 2. Write the enrollment key from Ansible Vault, and the configuration of the client.
-3. Enroll the machine. If a policy rule allows the enrollment key, the server approves the machine
-   at once. Otherwise the command waits for an administrator.
-4. Install and start the service. The client then gets the certificates and writes the outputs.
+3. Install and start the service. The service enrolls the machine at the first start. If a policy
+   rule allows the enrollment key, the server approves the machine at once. Otherwise an
+   administrator must approve the machine. The client then gets the certificates and writes the
+   outputs.
 
 ## Variables
 
 ```yaml
 # defaults/main.yml
 intercert_version: "1.0.0"
-intercert_server: intercert.example.com
+intercert_server: intercert.example.com:6300 # host:port
 intercert_enrollment_key: "{{ vault_intercert_enrollment_key }}" # From `intercert admin key-create`.
 intercert_certificates:
   - name: www.example.com
@@ -39,7 +40,7 @@ Make the enrollment key and the rule that allows it in the web UI, or with
 ```yaml
 # templates/config.yaml.j2
 client:
-  host: {{ intercert_server }}
+  server: {{ intercert_server }}
   storage: {{ intercert_storage }}
   enrollment-key-file: {{ intercert_key_file }}
   metrics-addr: 127.0.0.1:6302
@@ -94,13 +95,6 @@ The release also has a `.deb` package and an `.rpm` package with the same unit. 
     dest: /etc/intercert/config.yaml
     mode: "0600"
   notify: Restart intercert
-
-# If the machine has a valid identity, the command does nothing. If the machine stays pending,
-# the task fails after the timeout. Approve the machine and run the play again.
-- name: Enroll the machine
-  ansible.builtin.command: intercert client enroll --config /etc/intercert/config.yaml
-  timeout: 300
-  changed_when: false
 
 - name: Install the systemd unit
   ansible.builtin.copy:
@@ -200,11 +194,6 @@ The release also has a `.deb` package and an `.rpm` package with the same unit. 
     src: config.yaml.j2
     dest: 'C:\intercert\config.yaml'
   notify: Restart intercert on Windows
-
-- name: Enroll the machine
-  ansible.windows.win_command: 'C:\intercert\intercert.exe client enroll --config C:\intercert\config.yaml'
-  timeout: 300
-  changed_when: false
 
 - name: Install and start the service
   ansible.windows.win_service:

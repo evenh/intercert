@@ -45,7 +45,7 @@
 {{else if .Data.Query}}
   <p class="text-secondary text-center py-5 px-3 mb-0">No machine matches “{{.Data.Query}}”.</p>
 {{else}}
-  <p class="text-secondary text-center py-5 px-3 mb-0">No machines yet. To enroll a machine, run <code>intercert client enroll --host &lt;server&gt; --enrollment-key-file &lt;file&gt;</code> on it.</p>
+  <p class="text-secondary text-center py-5 px-3 mb-0">No machines yet. To enroll a machine, start the client on it with <code>client.server</code> and <code>client.enrollment-key-file</code> set.</p>
 {{end}}
 </div>
 {{end}}

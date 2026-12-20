@@ -12,13 +12,12 @@ The MSI installs the client and makes the service. The service enrolls the machi
 as administrator:
 
 ```powershell
-msiexec /i intercert-client.msi /qn SERVER=intercert.example.com ENROLLMENT_KEY_FILE=C:\temp\key.txt
+msiexec /i intercert-client.msi /qn SERVER=intercert.example.com:6300 ENROLLMENT_KEY_FILE=C:\temp\key.txt
 ```
 
 | Property | Meaning |
 |---|---|
-| `SERVER` | The host name of the intercert server. If you set it, the MSI writes the configuration. |
-| `SERVER_PORT` | The gRPC port of the server. The default is 6300. |
+| `SERVER` | Required on a first install. The address of the intercert server as `host:port`, for example `intercert.example.com:6300`. The MSI writes the configuration. |
 | `ENROLLMENT_KEY_FILE` | The path of the file with the enrollment key. The MSI puts this path in the configuration. The client reads the file only to enroll. |
 | `SERVER_CA_FILE` | The path of a PEM file with the CA certificates for the server certificate. Use it if the server has a certificate from a private CA. The MSI writes it as `server-ca-file`. |
 
@@ -35,7 +34,7 @@ What the MSI does:
 - It makes `C:\ProgramData\intercert` with a protected access list. Only SYSTEM and the
   Administrators have access, as in step 1 of the manual install. The access list applies before
   the MSI writes a file.
-- If you set `SERVER`, it writes `C:\ProgramData\intercert\config.yaml`. The storage is
+- It writes `C:\ProgramData\intercert\config.yaml`. The storage is
   `C:\ProgramData\intercert\data`. It does not overwrite a configuration that an administrator
   made. It replaces a file that another user made, because that user can change it.
 
@@ -49,11 +48,11 @@ To see the state, read `C:\ProgramData\intercert\data\client.log` and make sure 
 `intercert admin machines` or open the page Machines in the web UI. The machine is `pending` until
 it is approved.
 
+If the service stops at once after the install, read `C:\ProgramData\intercert\data\client.log`. For example, `SERVER` can have no port.
+
 The configuration has no certificates after the install. The client then keeps its identity and its
 renewal stream, and logs that it has no certificates to deliver. Add the certificates to
-`config.yaml` (see step 2 below), then run `Restart-Service intercert`. If you do not set `SERVER` on a
-first install, no configuration exists and the MSI does not start the service. Write the
-configuration, then run `Start-Service intercert`.
+`config.yaml` (see step 2 below), then run `Restart-Service intercert`.
 
 To upgrade, run `msiexec /i` with the new MSI. The upgrade keeps the configuration and the
 identity, and it starts the service again. To uninstall, run `msiexec /x intercert-client.msi /qn`.
@@ -98,7 +97,7 @@ the user, and the profile of LocalSystem is not a good place.
 ```yaml
 # C:\intercert\config.yaml
 client:
-  host: intercert.example.com
+  server: intercert.example.com:6300
   storage: 'C:\intercert\data'
   enrollment-key-file: 'C:\intercert\enroll.key'
   metrics-addr: 127.0.0.1:6302
@@ -125,12 +124,9 @@ Set-Content -NoNewline -Path C:\intercert\enroll.key -Value '<the enrollment key
 
 ## 3. Enroll the machine
 
-```powershell
-C:\intercert\intercert.exe client enroll --config C:\intercert\config.yaml
-```
-
-If a rule allows the key, the machine is approved at once. Otherwise the command waits until an
-administrator approves the machine in the web UI. The client keeps its identity in the storage
+The service enrolls the machine at the first start (step 4). If a rule allows the key, the machine
+is approved at once. Otherwise the service waits until an administrator approves the machine in
+the web UI. The client log shows the state. The client keeps its identity in the storage
 directory. After the enrollment, remove the key file if you do not need it again.
 
 ## 4. Make the service

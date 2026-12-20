@@ -5,6 +5,6 @@
   <div class="font-monospace small text-break">{{.Data.GetSecret}}</div>
   <button type="button" class="btn btn-sm btn-outline-secondary mt-2" data-copy="{{.Data.GetSecret}}">Copy the key</button>
 </div>
-<p class="text-secondary">Give the key to the machines, for example in Ansible Vault. A machine enrolls with <code>intercert client enroll --enrollment-key-file &lt;file&gt;</code>.</p>
+<p class="text-secondary">Give the key to the machines, for example in Ansible Vault. A machine enrolls when its client starts with <code>client.enrollment-key-file</code> set to the file.</p>
 <a href="/keys" class="btn btn-primary">Done</a>
 {{end}}

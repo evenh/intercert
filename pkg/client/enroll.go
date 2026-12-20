@@ -6,6 +6,7 @@ import (
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"log/slog"
 	"os"
@@ -35,25 +36,11 @@ const (
 	identityRecheck = time.Hour
 )
 
-// Enroll makes sure that the machine has a valid identity. If it has none, Enroll sends an
-// enrollment and waits until the server approves the machine. A second call does nothing.
-func Enroll(ctx context.Context, cfg *config.ClientConfig, userAgent string, logger *slog.Logger) error {
-	if cfg.Hostname == "" {
-		return errNoHostname
-	}
-	if err := makeStorage(cfg.Storage); err != nil {
-		return err
-	}
-	id, err := loadIdentity(cfg.IdentityDir())
-	if err != nil {
-		return err
-	}
-	return ensureIdentity(ctx, cfg, id, userAgent, logger)
-}
-
+// ensureIdentity enrolls the machine if it has no valid identity, and waits until the server
+// approves it. Otherwise it logs that the machine is enrolled.
 func ensureIdentity(ctx context.Context, cfg *config.ClientConfig, id *machineIdentity, userAgent string, logger *slog.Logger) error {
 	if id.valid(time.Now()) {
-		logger.InfoContext(ctx, "the machine has a valid identity", id.attrs()...)
+		logger.InfoContext(ctx, "already enrolled", id.attrs()...)
 		return nil
 	}
 	enrollmentKey, err := readEnrollmentKey(cfg.EnrollmentKeyFile)
@@ -69,9 +56,26 @@ func ensureIdentity(ctx context.Context, cfg *config.ClientConfig, id *machineId
 		return err
 	}
 	defer conn.Close()
-	return enroll(ctx, api.NewEnrollmentServiceClient(conn), id, enrollment{
+	return enrollUntilAccepted(ctx, api.NewEnrollmentServiceClient(conn), id, enrollment{
 		hostname: hostname, key: enrollmentKey, dnsNames: cfg.Names(),
 	}, logger)
+}
+
+// enrollUntilAccepted calls enroll. If the server refuses the machine, it logs an error and asks
+// again after identityRecheck, until the server approves it or ctx is done. If the client exited,
+// the service manager would start it again and again, and each start would add an audit entry.
+func enrollUntilAccepted(ctx context.Context, client api.EnrollmentServiceClient, id *machineIdentity, e enrollment, logger *slog.Logger) error {
+	for {
+		err := enroll(ctx, client, id, e, logger)
+		if !errors.Is(err, errRefused) && status.Code(err) != codes.PermissionDenied {
+			return err
+		}
+		logger.ErrorContext(ctx, "the server refused the machine, and the client will ask again later",
+			"machine_id", id.id, "error", err, "retry_in", identityRecheck)
+		if !waitForRetry(ctx, identityRecheck) {
+			return ctx.Err()
+		}
+	}
 }
 
 // readEnrollmentKey returns the key in path, or "" if path is empty.
@@ -92,6 +96,9 @@ type enrollment struct {
 	key      string // The enrollment key. Empty if none.
 	dnsNames []string
 }
+
+// errRefused tells that the server denied or revoked the machine.
+var errRefused = errors.New("the server refused the machine")
 
 // enroll sends an enrollment for id. While the machine is pending, it asks the server again
 // with exponential backoff. When the server approves the machine, enroll stores the identity.
@@ -135,7 +142,7 @@ func enroll(ctx context.Context, client api.EnrollmentServiceClient, id *machine
 	}
 
 	if res.GetState() != api.EnrollmentState_ENROLLMENT_STATE_APPROVED {
-		return fmt.Errorf("the server refused machine %s: the state is %s", id.id, res.GetState())
+		return fmt.Errorf("the server refused machine %s with the state %s: %w", id.id, res.GetState(), errRefused)
 	}
 	if err = id.setCertificate(res.GetIdentityCertificate()); err != nil {
 		return err
@@ -158,7 +165,7 @@ const minIdentityRetry = time.Minute
 // renewIdentity renews the identity certificate at 2/3 of its lifetime until ctx is canceled. If
 // a renewal fails, it tries again after a tenth of the remaining lifetime, but not later than
 // identityRetryInterval. If the identity expires, it returns an error, because each call of the
-// client fails then. The service manager starts the client again, and the client enrolls again
+// client fails then. The service manager starts the client again, and the machine enrolls again
 // with the same key.
 func renewIdentity(ctx context.Context, client api.EnrollmentServiceClient, id *machineIdentity, logger *slog.Logger) error {
 	var earliest time.Time // The end of the wait after the last renewal.
