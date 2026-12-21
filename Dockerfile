@@ -1,5 +1,5 @@
 # The build stage.
-FROM golang:1.27.4-alpine AS builder
+FROM golang:1.27.5-alpine AS builder
 
 ARG VERSION=DEV-SNAPSHOT
 ARG COMMIT=N/A
