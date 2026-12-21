@@ -15,12 +15,21 @@ type PendingRevocation struct {
 }
 
 // AddPendingRevocation records that the CA must still revoke a certificate of dnsName. certPEM
-// must not have a private key. reason tells why the row exists.
-func AddPendingRevocation(ctx context.Context, db Execer, dnsName, certPEM, reason string) error {
-	if _, err := db.ExecContext(ctx,
-		"INSERT INTO pending_revocations (dns_name, certificate, error_message) VALUES ($1, $2, $3)",
-		strings.ToLower(dnsName), certPEM, reason); err != nil {
-		return fmt.Errorf("record the pending revocation of %s: %w", dnsName, err)
+// must not have a private key. It returns the ID of the new row.
+func AddPendingRevocation(ctx context.Context, db Querier, dnsName, certPEM, reason string) (int64, error) {
+	var id int64
+	if err := db.QueryRowContext(ctx,
+		"INSERT INTO pending_revocations (dns_name, certificate, error_message) VALUES ($1, $2, $3) RETURNING id",
+		strings.ToLower(dnsName), certPEM, reason).Scan(&id); err != nil {
+		return 0, fmt.Errorf("record the pending revocation of %s: %w", dnsName, err)
+	}
+	return id, nil
+}
+
+// DeletePendingRevocationByID removes the row of one replacement attempt.
+func DeletePendingRevocationByID(ctx context.Context, db Execer, id int64) error {
+	if _, err := db.ExecContext(ctx, "DELETE FROM pending_revocations WHERE id = $1", id); err != nil {
+		return fmt.Errorf("remove pending revocation %d: %w", id, err)
 	}
 	return nil
 }

@@ -93,6 +93,8 @@ The address is only for the log. It never authorizes a request.
 ## Probes, shutdown and replicas
 
 - Use `/healthz` for the liveness probe and `/readyz` for the readiness probe.
+- If the server certificate has expired or is not yet valid, `/readyz` gives 503.
+  This applies to certificate files and to certificates from ACME.
 - At SIGTERM, `/readyz` gives 503 at once. After `server.shutdown-delay`, the gRPC listener
   and the HTTP listeners stop, and the calls in progress have 20 seconds to complete. Give the process at least
   `shutdown-delay` plus 25 seconds before the platform kills it. The Skiperator example uses 40

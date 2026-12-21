@@ -42,6 +42,8 @@ type ACMEPause struct {
 	Reason   string
 }
 
+const acmeOrdersLock = "intercert.acme_orders"
+
 // EndOrder removes the record of the order that runs for the DNS name. It writes no event and no
 // pause. Use it for an order that stopped before the CA gave a result.
 func EndOrder(ctx context.Context, db Execer, dnsName string) error {
@@ -57,6 +59,10 @@ func RecordACMEEvent(ctx context.Context, db *sql.DB, e ACMEEvent) (*ACMEPause, 
 	name := strings.ToLower(e.DNSName)
 	var pause *ACMEPause
 	err := InTx(ctx, db, func(tx *sql.Tx) error {
+		// Admission must see the active order or its result.
+		if err := xactLock(ctx, tx, acmeOrdersLock); err != nil {
+			return err
+		}
 		if _, err := tx.ExecContext(ctx,
 			"INSERT INTO acme_events (dns_name, success, renewal, error_message, problem) VALUES ($1, $2, $3, $4, $5)",
 			name, e.Success, e.Renewal, e.Error, e.Problem); err != nil {
@@ -171,7 +177,7 @@ func AdmitOrder(
 ) (string, error) {
 	var why string
 	err := InTx(ctx, db, func(tx *sql.Tx) error {
-		if err := xactLock(ctx, tx, "intercert.acme_orders"); err != nil {
+		if err := xactLock(ctx, tx, acmeOrdersLock); err != nil {
 			return err
 		}
 		events, err := ListACMEEvents(ctx, tx, since)

@@ -84,8 +84,8 @@ The machines do not send a CSR for their certificates. These are the reasons:
 - **DNS credentials stay on the server.** Only the server has access to the DNS provider. A
   machine needs no DNS credentials, no ACME client and no access to the internet.
 - **One place for the limits of the CA.** The server counts the orders of all replicas in
-  Postgres and stops an order that breaks a limit. A failed order pauses the name on all
-  replicas.
+  Postgres. The server uses the same lock to admit an order and to record its result.
+  A failed order pauses the name on all replicas.
 - **Formats.** IIS, the Windows store and Java need the key and the chain together (PKCS #12 or
   the store). The client writes all formats from one bundle.
 - **One inventory.** The server knows each certificate and each machine that has it. The
@@ -144,6 +144,9 @@ These controls limit the risk:
    match names, hostnames, source networks and enrollment keys.
 3. If no rule matches, the defaults decide. Both defaults are `manual` in a new database.
 
+Before it returns a private key, the server reads the machine from Postgres and applies the
+current policy again. This also applies when the certificate was already in storage.
+
 A `manual` decision gives `FailedPrecondition` until an administrator decides. A `deny` gives
 `PermissionDenied`. The client does not retry these codes. Hostnames and source addresses are
 weak signals, because a machine sends its own hostname. The README ("Policy") gives the rules for
@@ -200,7 +203,7 @@ There are two audit records:
 
 | Threat | Mitigation | Residual risk |
 |---|---|---|
-| A machine is stolen | Revoke the machine as compromised. All replicas refuse it at once. The server gets a new key for each name of the machine and revokes the old certificates at the CA. | An older certificate of a name, from before its last renewal, stays valid. The server keeps only the newest certificate. A name that the machine got and never reported is not renewed. |
+| A machine is stolen | Revoke the machine as compromised. All replicas refuse it at once. The server gets a new key for each known name of the machine and revokes the old certificates at the CA. It also tries again each revoke of these names that did not finish. | Older certificates without a pending revocation stay valid until expiry. The server can miss a name that the machine never reported. |
 | A machine is compromised | The machine has only the names that the policy allows for it. Per-machine limits stop a flood of new names. | The attacker has the private keys of these names. Other machines with the same name share the key. Names have no owner, so a rule that allows a pattern allows each name under it. |
 | An enrollment key is stolen | The server keeps only the hash. A key can expire at a given time and can have a use limit, for example one use. A rule can limit a key to names and source networks. Delete the key to stop new enrollments. The machines that used the key keep its name, so their decisions do not change. The server does not make a new key with that name while a machine has it. | Until the delete, the key can enroll machines up to its limit. If a rule with `allow` matches the key, these machines get the names of the rule at once. |
 | A malicious administrator | Each decision is in `admin_audit` and in the stdout log, with the subject from the token. A trigger refuses each change of an `admin_audit` entry. | One `admin` can make a key, add a rule and approve a machine alone. There is no second approval. A database administrator can remove the trigger or delete entries. |
@@ -309,8 +312,8 @@ that do not use the new key.
    - The server gets a new key and a new certificate. The other machines with the name get them.
    - After the renewal works, the server revokes the old certificate at the CA with the reason
      keyCompromise.
-   - If the renewal fails, the old certificate stays valid, so that the other machines keep a
-     certificate that works.
+   - If the renewal fails, the old certificate stays valid. A failed attempt removes only its
+     own pending record. Other attempts can still revoke the old certificate.
    - If the renewal works but the revoke fails, the audit entry `replace_key_failed` names the
      serial that is still valid at the CA ("cannot revoke the old serial ..."). The server keeps
      this certificate (the public part only) in the database. Revoke the machine as compromised
@@ -368,9 +371,8 @@ that do not use the new key.
 
 ## 11. Known limits and open issues
 
-- **Only the newest certificate can be revoked.** A compromised revoke revokes the current
-  certificate of each name. The server keeps no older certificate, so an older certificate on the
-  machine stays valid until it expires.
+- **Older certificates.** A compromised revoke covers the current certificate and any pending
+  revocations for that name. Other older certificates on the machine stay valid until they expire.
 - **No rotation of the identity CA.** The server trusts one identity CA. A new CA makes all
   machines enroll again. The generated CA is valid for 10 years.
 - **No rotation of the UI session key**, and no revocation of a session. A logout removes the

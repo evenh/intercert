@@ -85,7 +85,7 @@ func (r *readiness) ready(ctx context.Context) error {
 	case !r.serving.Load():
 		return errors.New("the gRPC listener does not accept calls yet")
 	case !r.hasCertificate():
-		return errors.New("the server has no certificate yet")
+		return errors.New("the server has no valid certificate now")
 	}
 	ctx, cancel := context.WithTimeout(ctx, readyTimeout)
 	defer cancel()

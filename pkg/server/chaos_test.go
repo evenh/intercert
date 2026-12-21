@@ -512,7 +512,7 @@ func watchConnections(db *sql.DB) (*atomic.Int32, chan struct{}) {
 }
 
 // TestRevokeDuringOrderGivesNoKey makes sure that a machine that loses its access while the
-// server orders its certificate gets no private key, and that an approved machine still gets one.
+// server orders its certificate gets no private key. Only an approved machine can get the stored key.
 func TestRevokeDuringOrderGivesNoKey(t *testing.T) { //nolint:paralleltest // NewIssuerService sets a global of CertMagic, and newReplicas sets an environment variable.
 	for _, tt := range []struct { //nolint:paralleltest // NewIssuerService sets a global of CertMagic.
 		name string
@@ -549,11 +549,15 @@ func TestRevokeDuringOrderGivesNoKey(t *testing.T) { //nolint:paralleltest // Ne
 			}
 			<-done
 			if wantCodeOf(err) != tt.want || res.GetPrivateKey() != "" {
-				t.Errorf("IssueCert = %v, key %q, want code %v and no key", err, res.GetPrivateKey(), tt.want)
+				t.Errorf("IssueCert during an order = %v, want code %v and no key", err, tt.want)
 			}
 			res, err = r.issuer.IssueCert(withMachine(ctx, machines[1]), &api.IssueCertRequest{DnsName: "x.example.com"})
 			if err != nil || res.GetPrivateKey() == "" {
 				t.Errorf("IssueCert of an approved machine = %v, want a certificate with a key", err)
+			}
+			res, err = r.issuer.IssueCert(withMachine(ctx, machines[0]), &api.IssueCertRequest{DnsName: "x.example.com"})
+			if wantCodeOf(err) != tt.want || res.GetPrivateKey() != "" {
+				t.Errorf("IssueCert with a stored certificate = %v, want code %v and no key", err, tt.want)
 			}
 		})
 	}

@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"crypto/x509/pkix"
+	"errors"
 	"math/big"
 	"os"
 	"os/user"
@@ -373,5 +374,90 @@ func TestPKCS12LegacyChange(t *testing.T) {
 		if changed, _, writeErr := o.Write(b); writeErr != nil || changed != step.want {
 			t.Errorf("legacy=%v: Write = %v, %v, want changed=%v", step.legacy, changed, writeErr, step.want)
 		}
+	}
+}
+
+func TestPEMRejectsAliasedParentDirectories(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	alias := filepath.Join(dir, "alias")
+	cert := filepath.Join(dir, "new", "pair.pem")
+	key := filepath.Join(alias, "new", "pair.pem")
+	fields := map[string]any{"cert": cert, "key": key}
+	out, newErr := New("pem", fields)
+	if newErr != nil {
+		t.Fatal(newErr)
+	}
+	if err := os.Symlink(dir, alias); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("cannot create a directory symlink: %v", err)
+		}
+		t.Fatal(err)
+	}
+	if _, err := New("pem", fields); err == nil {
+		t.Error("the configuration accepts aliased paths")
+	}
+	if _, _, err := out.Write(testBundle(t)); err == nil {
+		t.Error("the write accepts aliased paths")
+	}
+	if _, err := os.Stat(cert); !os.IsNotExist(err) {
+		t.Errorf("the write created a file at the aliased path: %v", err)
+	}
+}
+
+func TestPEMRejectsSameEntryAfterKeyWrite(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows resolves parent components before it follows symlinks")
+	}
+	dir := t.TempDir()
+	subdir := filepath.Join(dir, "real", "subdir")
+	if err := os.MkdirAll(subdir, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	alias := filepath.Join(dir, "alias")
+	if err := os.Symlink(subdir, alias); err != nil {
+		if runtime.GOOS == "windows" {
+			t.Skipf("cannot create a directory symlink: %v", err)
+		}
+		t.Fatal(err)
+	}
+	cert, key := alias+string(os.PathSeparator)+".."+string(os.PathSeparator)+"pair.pem", filepath.Join(dir, "real", "pair.pem")
+	out, newErr := New("pem", map[string]any{"cert": cert, "key": key})
+	if newErr != nil {
+		t.Fatal(newErr)
+	}
+	b := testBundle(t)
+	if _, _, err := out.Write(b); !errors.Is(err, errSamePEMPath) {
+		t.Fatalf("write error = %v, want %v", err, errSamePEMPath)
+	}
+	got, err := os.ReadFile(key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(got), "BEGIN PRIVATE KEY") {
+		t.Fatal("the certificate replaced the private key")
+	}
+}
+
+func TestPEMRejectsCaseInsensitiveAlias(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	probe := filepath.Join(dir, "probe")
+	if err := os.WriteFile(probe, nil, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "PROBE")); os.IsNotExist(err) {
+		t.Skip("the file system is case sensitive")
+	} else if err != nil {
+		t.Fatal(err)
+	}
+	cert, key := filepath.Join(dir, "PAIR.pem"), filepath.Join(dir, "pair.pem")
+	out, newErr := New("pem", map[string]any{"cert": cert, "key": key})
+	if newErr != nil {
+		t.Fatal(newErr)
+	}
+	if _, _, err := out.Write(testBundle(t)); !errors.Is(err, errSamePEMPath) {
+		t.Fatalf("write error = %v, want %v", err, errSamePEMPath)
 	}
 }

@@ -10,6 +10,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
+	"github.com/evenh/intercert/pkg/config"
 )
 
 const (
@@ -155,9 +156,34 @@ func processCertRequest(
 		reportStatus(ctx, client, d, job.DNSName, job.CheckID, log)
 		return
 	}
+	if requestCertificate(ctx, job, client, d, r, log) {
+		reportStatus(ctx, client, d, job.DNSName, "", log)
+	}
+}
+
+// requestCertificate returns true if the server gave a certificate and the worker must report status.
+func requestCertificate(
+	ctx context.Context,
+	job certReq,
+	client api.CertificateIssuerServiceClient,
+	d *delivery,
+	r *retries,
+	log *slog.Logger,
+) bool {
+	if cert := d.certs[config.NormalizeName(job.DNSName)]; cert != nil {
+		select {
+		case cert.request <- struct{}{}:
+			defer func() { <-cert.request }()
+		case <-ctx.Done():
+			return false
+		}
+	}
+	if ctx.Err() != nil {
+		return false
+	}
 	if r.skip(job) {
 		log.DebugContext(ctx, "a retry of the certificate request is scheduled")
-		return
+		return false
 	}
 	// The server can need minutes for a DNS-01 challenge. The two messages show the progress.
 	log.InfoContext(ctx, "requesting the certificate from the server")
@@ -169,25 +195,25 @@ func processCertRequest(
 	if err == nil {
 		log.InfoContext(ctx, "received the certificate from the server", "duration", time.Since(start).Round(time.Millisecond))
 		deliverOrRetry(ctx, job, response, d, r, log)
-		reportStatus(ctx, client, d, job.DNSName, "", log)
-		return
+		return true
 	}
 	if ctx.Err() != nil {
-		return
+		return false
 	}
 	// A retry cannot change a decision of the policy. The reconcile asks again.
 	if code := status.Code(err); code == codes.FailedPrecondition || code == codes.PermissionDenied {
 		r.reset(job.DNSName)
 		log.WarnContext(ctx, "the server does not allow the certificate now", "error", err)
-		return
+		return false
 	}
 	next, ok := r.schedule(ctx, job)
 	if !ok {
 		log.WarnContext(ctx, "the certificate request failed and the retry period has ended, the reconcile asks again",
 			"retry_period", r.period, "error", err)
-		return
+		return false
 	}
 	log.WarnContext(ctx, "the certificate request failed, the client will try again", "next_attempt", next.Round(time.Second), "error", err)
+	return false
 }
 
 // deliverOrRetry delivers the certificate. If the delivery fails, for example because a file is

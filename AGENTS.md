@@ -262,12 +262,13 @@ each DNS name.
 - The server must start when the OIDC issuer is down. `tokenVerifier` gets the discovery document at
   the first use after the issuer is up. Until then, admin calls give `Unavailable` and the web UI gives 503.
 - If the first order of the server certificate fails, `obtainUntilReady` orders again after the pause.
+  For both certificate sources, readiness requires a certificate within its validity period.
 - The key replacements of a compromised revoke stop when the server stops. Each name that did not
   start has a `replace_key_failed` audit entry. The renewal in progress stops with the server, and
   also has a `replace_key_failed` entry. The name has no entry only if the process is killed first.
   A forced renewal (`forceRenew`) also stops when the server stops.
 - Before the renewal, `renewAndRevoke` records the old certificate in `pending_revocations` (public
-  certificate only). It removes the row when the renewal fails or the CA revoked the certificate.
+  certificate only). If renewal fails, remove only the row of that attempt by ID.
   Each compromised revoke of a machine with the name first revokes these certificates
   (`revokePending`). Do not add this table to
   `store.Prune`: a row must stay until the CA revoked the certificate or the certificate expired.
@@ -299,10 +300,13 @@ each DNS name.
 - The server logs the start and the end of each ACME order (`trackOrder`) and keeps the orders that run
   now in `acme_orders`. `admitOrder` writes the row at `cert_obtaining`. It counts the rows with the
   events against the rate limits in one transaction under one lock (`store.AdmitOrder`), so that
-  replicas cannot use the last place of a limit together. `ListOrders` ignores a row that is older
+  replicas cannot use the last place of a limit together. `RecordACMEEvent` must take the same
+  lock to replace an active order with its result. `ListOrders` ignores a row that is older
   than `MaxOrderAge`, so a replica that stopped does not block orders. Certificates are in `certificate_history` as data only, never the certificate
   or the key. Add each new history table to `store.Prune`.
 - Operations must reach the client at once, and a manual retry must be possible.
+  - Serialize requests for the same DNS name from `IssueCert` through delivery and retry updates.
+    Different certificates can have the same `NotBefore`. Keep certificate checks independent.
   - An event from the server runs at once and does not wait for a scheduled retry.
   - Prevent a thundering herd before you make an event fast. An event for more than one stream
     goes to each stream after a random delay (`spread`). The client waits a random time before
@@ -333,8 +337,8 @@ each DNS name.
   (`machine_orders`) and `acmeBlocked` protect the limits of the CA for all replicas.
 - Each path that gives a certificate or a renewal event to a machine must call
   `policy.authorize`. A policy decision is `FailedPrecondition` (pending) or `PermissionDenied`.
-  `IssueCert` decides again after the order, with the machine row from the database and not from the
-  cache, because an order takes minutes. It must not return a key before this second decision.
+  `IssueCert` reads the machine from the database and decides again before it returns a key.
+  This also applies when the certificate was already in storage.
   The client does not retry these codes.
 
 ## Upstream issues

@@ -299,7 +299,7 @@ func serverCertificate(
 		}
 		reg.MustRegister(f.collector())
 		wg.Go(func() { f.run(ctx, certFileReloadInterval) })
-		return f.getCertificate, func() bool { return true }, nil
+		return f.getCertificate, func() bool { return certificateValidAt(f.current(), time.Now()) }, nil
 	}
 	if err := issuer.policy.allowlist.isDNSNameAllowed(cfg.Hostname); err != nil {
 		return nil, nil, fmt.Errorf("the server hostname %s is not in the domain allowlist: %w", cfg.Hostname, err)
@@ -313,7 +313,7 @@ func serverCertificate(
 		return nil, nil, fmt.Errorf("manage the server certificate for %s: %w", cfg.Hostname, err)
 	}
 	name := strings.ToLower(cfg.Hostname)
-	hasCertificate := func() bool { return len(issuer.cache.AllMatchingCertificates(name)) > 0 }
+	hasCertificate := func() bool { return hasValidCertificate(issuer.cache, name, time.Now()) }
 	// A failed first order pauses the name, and CertMagic then stops its tries. CertMagic renews
 	// only the certificates that it has in the cache, so this goroutine orders again.
 	wg.Go(func() {
@@ -324,7 +324,9 @@ func serverCertificate(
 			}
 			return pause
 		}
-		obtainUntilReady(ctx, hasCertificate, func(ctx context.Context) time.Duration {
+		obtainUntilReady(ctx, func() bool {
+			return len(issuer.cache.AllMatchingCertificates(name)) > 0
+		}, func(ctx context.Context) time.Duration {
 			if pause := paused(ctx); pause != nil {
 				return time.Until(pause.Until)
 			}

@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/caddyserver/certmagic"
 	"github.com/prometheus/client_golang/prometheus"
 )
 
@@ -104,4 +105,19 @@ func (f *fileCertificate) collector() prometheus.Collector {
 // getCertificate is the tls.Config.GetCertificate function.
 func (f *fileCertificate) getCertificate(*tls.ClientHelloInfo) (*tls.Certificate, error) {
 	return f.current(), nil
+}
+
+// certificateValidAt reports whether cert has a leaf that is valid at now.
+func certificateValidAt(cert *tls.Certificate, now time.Time) bool {
+	return cert != nil && cert.Leaf != nil && !now.Before(cert.Leaf.NotBefore) && now.Before(cert.Leaf.NotAfter)
+}
+
+// hasValidCertificate reports whether the cache has a certificate for name that is valid at now.
+func hasValidCertificate(cache *certmagic.Cache, name string, now time.Time) bool {
+	for _, cert := range cache.AllMatchingCertificates(name) {
+		if certificateValidAt(&cert.Certificate, now) {
+			return true
+		}
+	}
+	return false
 }

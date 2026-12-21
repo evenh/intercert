@@ -16,9 +16,12 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"testing/synctest"
 	"time"
 
+	"github.com/caddyserver/certmagic"
 	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
@@ -27,6 +30,7 @@ import (
 	"google.golang.org/grpc/status"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
+	"github.com/evenh/intercert/pkg/config"
 	"github.com/evenh/intercert/pkg/identity"
 	"github.com/evenh/intercert/pkg/store"
 )
@@ -256,5 +260,101 @@ func TestFileCertificateReload(t *testing.T) {
 	families, err := reg.Gather()
 	if err != nil || len(families) != 1 || families[0].GetMetric()[0].GetGauge().GetValue() != float64(f.current().Leaf.NotAfter.Unix()) {
 		t.Errorf("the expiry metric = %v, %v, want the end of validity of the current certificate", families, err)
+	}
+}
+
+func TestFileCertificateReadiness(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	cfg := &config.ServerConfig{
+		TLSCertFile: filepath.Join(dir, "tls.crt"),
+		TLSKeyFile:  filepath.Join(dir, "tls.key"),
+	}
+	synctest.Test(t, func(t *testing.T) {
+		write := func(certPEM, keyPEM []byte) {
+			t.Helper()
+			if err := os.WriteFile(cfg.TLSCertFile, certPEM, 0o600); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(cfg.TLSKeyFile, keyPEM, 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+		write(newServerCertPEMUntil(t, 1, time.Now().Add(time.Second)))
+		ctx, cancel := context.WithCancel(t.Context())
+		var wg sync.WaitGroup
+		defer func() {
+			cancel()
+			wg.Wait()
+		}()
+		_, ready, err := serverCertificate(ctx, &wg, prometheus.NewRegistry(), cfg, nil, slog.New(slog.DiscardHandler))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !ready() {
+			t.Fatal("the current certificate must give readiness")
+		}
+
+		time.Sleep(time.Second)
+		if ready() {
+			t.Fatal("the expired certificate must stop readiness")
+		}
+
+		write(newServerCertPEM(t, 2))
+		time.Sleep(certFileReloadInterval)
+		synctest.Wait()
+		if !ready() {
+			t.Fatal("the replacement certificate must restore readiness")
+		}
+	})
+}
+
+func TestCertificateNotYetValid(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	cert := &tls.Certificate{Leaf: &x509.Certificate{
+		NotBefore: now.Add(time.Second),
+		NotAfter:  now.Add(time.Minute),
+	}}
+	if certificateValidAt(cert, now) {
+		t.Fatal("a certificate must be invalid before NotBefore")
+	}
+	if !certificateValidAt(cert, cert.Leaf.NotBefore) {
+		t.Fatal("a certificate must be valid at NotBefore")
+	}
+}
+
+func TestManagedCertificateReadiness(t *testing.T) {
+	t.Parallel()
+	var magic *certmagic.Config
+	cache := certmagic.NewCache(certmagic.CacheOptions{
+		GetConfigForCert: func(certmagic.Certificate) (*certmagic.Config, error) { return magic, nil },
+	})
+	defer cache.Stop()
+	magic = certmagic.New(cache, certmagic.Config{})
+	now := time.Now().Truncate(time.Second)
+	const name = "127.0.0.1"
+	add := func(serial int64, expires time.Time) {
+		t.Helper()
+		certPEM, keyPEM := newServerCertPEMUntil(t, serial, expires)
+		cert, err := tls.X509KeyPair(certPEM, keyPEM)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err = magic.CacheUnmanagedTLSCertificate(t.Context(), cert, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expires := now.Add(time.Minute)
+	add(1, expires)
+	if !hasValidCertificate(cache, name, now) {
+		t.Fatal("a valid cached certificate must give readiness")
+	}
+	if hasValidCertificate(cache, name, expires) {
+		t.Fatal("an expired cached certificate must stop readiness")
+	}
+	add(2, expires.Add(time.Hour))
+	if !hasValidCertificate(cache, name, expires) {
+		t.Fatal("a valid replacement in the cache must restore readiness")
 	}
 }

@@ -239,18 +239,16 @@ func (s *IssuerService) IssueCert(ctx context.Context, req *api.IssueCertRequest
 			reqLog.WarnContext(ctx, "cannot load the managed certificate", slog.Any("error", err))
 			return nil, status.Error(codes.Unavailable, "cannot load the certificate")
 		}
-		// The order can take minutes, and the machine can lose its access in that time. The cache of
-		// the authenticator and the first decision can be old now, so the decision is made again from
-		// the database before the response has the private key. Without an order, the first
-		// decision is new enough.
-		fresh, freshErr := s.approvedMachine(ctx, m.ID)
-		if freshErr != nil {
-			reqLog.WarnContext(ctx, "the machine lost its access during the request", slog.Any("error", freshErr))
-			return nil, freshErr
-		}
-		if err = s.authorizeName(ctx, reqLog, fresh, dnsName); err != nil {
-			return nil, err
-		}
+	}
+
+	// Load the machine and apply the policy again before returning the private key.
+	fresh, err := s.approvedMachine(ctx, m.ID)
+	if err != nil {
+		reqLog.WarnContext(ctx, "cannot approve the machine for certificate delivery", slog.Any("error", err))
+		return nil, err
+	}
+	if err = s.authorizeName(ctx, reqLog, fresh, dnsName); err != nil {
+		return nil, err
 	}
 
 	privateKey, err := pemEncodeKey(cert.PrivateKey)

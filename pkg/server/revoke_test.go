@@ -26,6 +26,7 @@ import (
 
 	"github.com/mholt/acmez/v3/acme"
 	"google.golang.org/grpc/codes"
+	"google.golang.org/grpc/status"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 	"github.com/evenh/intercert/pkg/store"
@@ -372,7 +373,7 @@ func TestUnreadablePendingRevocationIsRemoved(t *testing.T) {
 	ctx := t.Context()
 	s := newTestAdmin(db, slog.New(slog.DiscardHandler))
 	s.revoke = func(context.Context, *x509.Certificate) error { return errors.New("must not be called") }
-	if err := store.AddPendingRevocation(ctx, db, "c.example.com", "not a certificate", "failed"); err != nil {
+	if _, err := store.AddPendingRevocation(ctx, db, "c.example.com", "not a certificate", "failed"); err != nil {
 		t.Fatal(err)
 	}
 	if note := s.revokePending(ctx, "c.example.com"); !strings.Contains(note, "unreadable") {
@@ -406,7 +407,7 @@ func TestRetryAfterKillBetweenRenewalAndRevoke(t *testing.T) { //nolint:parallel
 		t.Fatal(err)
 	}
 	pemText := string(pem.EncodeToMemory(&pem.Block{Type: pemCertificate, Bytes: original.Raw}))
-	if err = store.AddPendingRevocation(ctx, db, name, pemText, "the renewal did not finish"); err != nil {
+	if _, err = store.AddPendingRevocation(ctx, db, name, pemText, "the renewal did not finish"); err != nil {
 		t.Fatal(err)
 	}
 	if err = r.admin.renew(ctx, name); err != nil {
@@ -456,7 +457,7 @@ func TestRevokeAfterKillBeforeRenewal(t *testing.T) { //nolint:paralleltest // N
 		t.Fatal(err)
 	}
 	pemText := string(pem.EncodeToMemory(&pem.Block{Type: pemCertificate, Bytes: original.Raw}))
-	if err = store.AddPendingRevocation(ctx, db, name, pemText, "the renewal did not finish"); err != nil {
+	if _, err = store.AddPendingRevocation(ctx, db, name, pemText, "the renewal did not finish"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err = r.admin.RevokeMachine(withPrincipal(ctx, roleAdmin), &api.RevokeMachineRequest{MachineId: m.ID, Compromised: true}); err != nil {
@@ -483,7 +484,7 @@ func TestPendingRevocationOfLiveCertificateIsKept(t *testing.T) {
 	s := NewAdminService(db, func(context.Context, string) (*x509.Certificate, error) { return live, nil }, localChecks(), nil, slog.New(slog.DiscardHandler))
 	s.revoke = func(context.Context, *x509.Certificate) error { return errors.New("must not be called") }
 	pemText := string(pem.EncodeToMemory(&pem.Block{Type: pemCertificate, Bytes: live.Raw}))
-	if err := store.AddPendingRevocation(ctx, db, name, pemText, "the renewal did not finish"); err != nil {
+	if _, err := store.AddPendingRevocation(ctx, db, name, pemText, "the renewal did not finish"); err != nil {
 		t.Fatal(err)
 	}
 	if note := s.revokePending(ctx, name); note != "" {
@@ -535,6 +536,68 @@ func TestRenewAndRevokePendingRow(t *testing.T) {
 				t.Errorf("pending revocations = %v, %v, want %d", pending, listErr, tt.wantRows)
 			}
 		})
+	}
+}
+
+func TestOverlappingReplacementsKeepPendingRevocation(t *testing.T) {
+	t.Parallel()
+	db := storetest.OpenDB(t)
+	ctx := t.Context()
+	const name = "overlap.example.com"
+	oldCert, newCert := selfSigned(t, 1), selfSigned(t, 2)
+	started := make(chan struct{})
+	finish := make(chan struct{})
+	release := sync.OnceFunc(func() { close(finish) })
+	defer release()
+	caErr := errors.New("CA unavailable")
+	log := slog.New(slog.DiscardHandler)
+	first := NewAdminService(db, func(context.Context, string) (*x509.Certificate, error) {
+		select {
+		case <-finish:
+			return newCert, nil
+		default:
+			return oldCert, nil
+		}
+	}, localChecks(), func(ctx context.Context, _ string) error {
+		close(started)
+		select {
+		case <-finish:
+			return nil
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+	}, log)
+	first.revoke = func(context.Context, *x509.Certificate) error { return caErr }
+	second := NewAdminService(db, func(context.Context, string) (*x509.Certificate, error) {
+		return oldCert, nil
+	}, localChecks(), func(context.Context, string) error {
+		return errors.New("unexpected second renewal")
+	}, log)
+	second.revoke = first.revoke
+
+	p := principal{subject: "u"}
+	done := make(chan error, 1)
+	go func() {
+		_, err := first.renewAndRevoke(ctx, p, name)
+		done <- err
+	}()
+	select {
+	case <-started:
+	case err := <-done:
+		t.Fatalf("first replacement ended before renewal: %v", err)
+	}
+	_, secondErr := second.renewAndRevoke(ctx, p, name)
+	release()
+	if err := <-done; !errors.Is(err, caErr) {
+		t.Errorf("first replacement error = %v, want %v", err, caErr)
+	}
+	if code := status.Code(secondErr); code != codes.ResourceExhausted {
+		t.Errorf("second replacement error = %v, want %s", secondErr, codes.ResourceExhausted)
+	}
+	pending, err := store.ListPendingRevocations(ctx, db, name)
+	oldPEM := string(pem.EncodeToMemory(&pem.Block{Type: pemCertificate, Bytes: oldCert.Raw}))
+	if err != nil || len(pending) != 1 || pending[0].Certificate != oldPEM {
+		t.Errorf("pending revocations = %v, %v, want one row for the old certificate", pending, err)
 	}
 }
 

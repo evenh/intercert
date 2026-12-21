@@ -19,7 +19,8 @@ intercert gets certificates for machines that the ACME CA cannot reach.
 2. The domain allowlist of the server contains the domains that you control, for example
    `somecompany.io` and `other.co`.
 3. A client runs on each machine that needs certificates.
-4. The server gets each certificate with a DNS-01 challenge and sends it to the client.
+4. The server gets each certificate with a DNS-01 challenge. Before it sends the certificate and key,
+   it reads the machine and policy again. This also applies to certificates in storage.
 5. The client writes the certificate and its private key to its outputs, for example PEM files
    or the Windows certificate store. Then it runs the hooks. New certificate keys are ECDSA
    P-384.
@@ -145,8 +146,8 @@ header.
 The server has an HTTP listener on `--http-addr` (default `:6301`):
 
 - `GET /healthz` gives 200 while the process runs. Use it for the liveness probe.
-- `GET /readyz` gives 200 when the gRPC listener accepts calls, the server has its certificate
-  and the database is available. Use it for the readiness probe.
+- `GET /readyz` gives 200 when the gRPC listener accepts calls, the server certificate is within
+  its validity period and the database is available. Use it for the readiness probe.
 
 The listeners start at once. CertMagic gets the server certificate in the background. If this
 fails, CertMagic tries again with a backoff, and the server continues to run. Until the server
@@ -295,6 +296,10 @@ client:
         - command: ["powershell.exe", "-NoProfile", "-File", 'C:\intercert\bind-iis.ps1']
       check: 127.0.0.1:443          # Optional. See "Certificate status" below.
 ```
+
+The client processes one certificate request at a time for each DNS name. Different names can run
+in parallel. For separate PEM files, the certificate and key paths must stay distinct even through
+symbolic links to directories.
 
 The client writes each file to a temporary file and renames it. If a file has the right chain but
 the wrong mode or group, the client changes the mode or the group in place and does not run the
@@ -598,8 +603,9 @@ are in the UI:
 - **Certificates**: the certificate of each name, with the machines that have it and the state on
   each machine (current, outdated or not reported). It also shows an order that runs now, a
   name that waits, and the error of the last order of the last 7 days if that order failed. The checkbox "Show superseded certificates" adds the older certificates. The
-  server keeps no older certificate and no private key. CertMagic replaces the certificate of a
-  name at each renewal. The server keeps the data about each certificate (serial, validity, time
+  history contains no private keys. CertMagic replaces the certificate of a name at each renewal.
+  For a pending revocation, the server also keeps the old public certificate until the CA revokes it
+  or it expires. The server keeps the data about each certificate (serial, validity, time
   of receipt, which machines still have it) in the history for `server.history-retention`
   (90 days by default).
 - **Insights**: the certificates, the orders in progress, the rate limits and the names that wait.

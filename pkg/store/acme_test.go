@@ -1,6 +1,8 @@
 package store
 
 import (
+	"context"
+	"errors"
 	"fmt"
 	"testing"
 	"time"
@@ -26,6 +28,44 @@ func TestACMEEvents(t *testing.T) {
 		events[1].DNSName != "a.example.com" || !events[1].Success {
 		t.Errorf("events = %+v, want b (failed renewal) then a (obtained); old.example.com must be gone", events)
 	}
+}
+
+func TestAdmissionCountsOrderThroughCompletion(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	ctx := t.Context()
+	const name = "active.example.com"
+	if err := StartOrder(ctx, db, name, false); err != nil {
+		t.Fatal(err)
+	}
+	event := ACMEEvent{DNSName: name, Success: true}
+	since := time.Now().Add(-time.Hour)
+	count := func(events []ACMEEvent, orders []ACMEOrder) string {
+		if len(events)+len(orders) == 1 {
+			return "limit reached"
+		}
+		return ""
+	}
+	admit := func(blocked func([]ACMEEvent, []ACMEOrder) string) {
+		t.Helper()
+		why, err := AdmitOrder(ctx, db, "new.example.com", false, since, blocked)
+		if err != nil || why != "limit reached" {
+			t.Fatalf("admission = %q, %v, want limit reached", why, err)
+		}
+	}
+	admit(func(events []ACMEEvent, orders []ACMEOrder) string {
+		// Admission still holds the lock while it decides if a place is free.
+		finishCtx, cancel := context.WithTimeout(ctx, time.Second)
+		defer cancel()
+		if _, err := RecordACMEEvent(finishCtx, db, event); !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("completion during admission = %v, want deadline exceeded", err)
+		}
+		return count(events, orders)
+	})
+	if _, err := RecordACMEEvent(ctx, db, event); err != nil {
+		t.Fatal(err)
+	}
+	admit(count)
 }
 
 // TestAllowOrder makes sure that a machine has a limited number of names in a window, that a

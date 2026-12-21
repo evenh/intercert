@@ -112,7 +112,7 @@ func TestCertMetrics(t *testing.T) {
 	if _, err := store.RecordACMEEvent(ctx, db, store.ACMEEvent{DNSName: "c.example.com", Error: "rate limited", Problem: "rateLimited"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := store.AddPendingRevocation(ctx, db, "a.example.com", "pem", "failed"); err != nil {
+	if _, err := store.AddPendingRevocation(ctx, db, "a.example.com", "pem", "failed"); err != nil {
 		t.Fatal(err)
 	}
 	a := certs["a.example.com"]

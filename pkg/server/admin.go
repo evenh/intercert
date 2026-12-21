@@ -440,6 +440,15 @@ func (s *AdminService) removePending(ctx context.Context, name, certPEM string) 
 	}
 }
 
+// removePendingID removes the pending revocation of one attempt. A failure only goes to the log.
+func (s *AdminService) removePendingID(ctx context.Context, name string, id int64) {
+	writeCtx, cancel := writeContext(ctx)
+	defer cancel()
+	if err := store.DeletePendingRevocationByID(writeCtx, s.db, id); err != nil {
+		s.logger.ErrorContext(ctx, "cannot remove a pending revocation", "dns_name", name, "error", err)
+	}
+}
+
 // alreadyRevoked reports whether the CA says that it revoked the certificate before.
 func alreadyRevoked(err error) bool {
 	var problem acme.Problem
@@ -484,11 +493,12 @@ func (s *AdminService) renewAndRevoke(ctx context.Context, p principal, name str
 	writeCtx, cancelWrite := writeContext(ctx)
 	defer cancelWrite()
 	oldPEM := string(pem.EncodeToMemory(&pem.Block{Type: pemCertificate, Bytes: old.Raw}))
-	if err = store.AddPendingRevocation(writeCtx, s.db, name, oldPEM, "the renewal did not finish"); err != nil {
+	pendingID, err := store.AddPendingRevocation(writeCtx, s.db, name, oldPEM, "the renewal did not finish")
+	if err != nil {
 		return "", fmt.Errorf("cannot record the old serial %s before the renewal: %w", oldSerial, err)
 	}
 	if _, err = s.forceRenew(ctx, p, name); err != nil {
-		s.removePending(ctx, name, oldPEM) // The old certificate is still the live one.
+		s.removePendingID(ctx, name, pendingID) // The old certificate is still the live one.
 		return "", err
 	}
 	cert, err := s.certificate(ctx, name)

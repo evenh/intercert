@@ -226,3 +226,40 @@ func TestScheduleKeepsOneRetryForEachName(t *testing.T) {
 		}
 	})
 }
+
+func TestWorkerSerializesRequestsForTheSameName(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		dir := t.TempDir()
+		d := newTestDelivery(t, &config.ClientConfig{Storage: dir, Certificates: []config.Certificate{
+			pemCertificate(dir, "example.com", "example.com"),
+		}})
+		now := time.Now()
+		firstCalls, secondCalls := make(chan issueCall), make(chan issueCall)
+		first := &issuingIssuer{calls: firstCalls, response: testCertificate(t, now, now.Add(time.Hour))}
+		second := &issuingIssuer{calls: secondCalls, response: testCertificate(t, now, now.Add(time.Hour))}
+		r := newRetries(time.Hour, nil)
+		logger := slog.New(slog.DiscardHandler)
+		go processCertRequest(ctx, certReq{DNSName: "example.com"}, first, d, r, logger)
+		synctest.Wait()
+		go processCertRequest(ctx, certReq{DNSName: "example.com", Renewal: true}, second, d, r, logger)
+		synctest.Wait()
+		select {
+		case <-secondCalls:
+			t.Fatal("the renewal request ran before the first request completed")
+		default:
+		}
+		<-firstCalls
+		<-secondCalls
+		synctest.Wait()
+		data, err := os.ReadFile(filepath.Join(dir, "example.com.cer"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if string(data) != second.response.GetCertificate() {
+			t.Fatal("the output does not contain the renewed certificate")
+		}
+	})
+}

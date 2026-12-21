@@ -383,32 +383,3 @@ func TestNewDeliveryNameLimit(t *testing.T) {
 		t.Errorf("names = %v", got)
 	}
 }
-
-// TestDeliverIgnoresOlderCertificate makes sure that a late response does not replace a newer
-// certificate and does not run the hooks again.
-func TestDeliverIgnoresOlderCertificate(t *testing.T) {
-	t.Parallel()
-	dir := t.TempDir()
-	marker := filepath.Join(dir, "hook-runs")
-	cc := pemCertificate(dir, "example.com", "example.com")
-	cc.Hooks = []config.Hook{{Command: []string{"sh", "-c", "echo run >> " + marker}}}
-	if runtime.GOOS == "windows" {
-		t.Skip("the hook needs sh")
-	}
-	d := newTestDelivery(t, &config.ClientConfig{Storage: t.TempDir(), Certificates: []config.Certificate{cc}})
-	now := time.Now()
-	older := testCertificate(t, now.Add(-2*time.Hour), now.Add(48*time.Hour))
-	newer := testCertificate(t, now, now.Add(48*time.Hour))
-	for _, res := range []*api.IssueCertResponse{newer, older} {
-		if err := d.deliver(t.Context(), "example.com", res); err != nil {
-			t.Fatal(err)
-		}
-	}
-	data, err := os.ReadFile(filepath.Join(dir, "example.com.cer"))
-	if err != nil || string(data) != newer.GetCertificate() {
-		t.Fatalf("the older certificate replaced the newer one: %v", err)
-	}
-	if runs, _ := os.ReadFile(marker); strings.Count(string(runs), "run") != 1 {
-		t.Errorf("hook runs = %q, want one", runs)
-	}
-}

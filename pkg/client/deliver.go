@@ -18,7 +18,6 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
-	"sync"
 	"sync/atomic"
 	"time"
 
@@ -52,7 +51,7 @@ type certificate struct {
 	hooks   []config.Hook
 	check   string // The host:port address of the check. Empty if none.
 
-	mu        sync.Mutex                          // Two workers can get the same name at the same time.
+	request   chan struct{}                       // Serializes requests and delivery for the same name.
 	delivered atomic.Pointer[api.CertificateInfo] // The certificate that the outputs have. Nil before the first delivery.
 }
 
@@ -97,7 +96,7 @@ func newCertificate(cc config.Certificate) (*certificate, error) {
 	if !config.ValidDNSName(name) {
 		return nil, fmt.Errorf("certificate %s: not a DNS name that the server supports", cc.Name)
 	}
-	cert := &certificate{name: name, file: file, hooks: cc.Hooks, check: cc.Check}
+	cert := &certificate{name: name, file: file, hooks: cc.Hooks, check: cc.Check, request: make(chan struct{}, 1)}
 	if len(cc.Outputs) == 0 {
 		return nil, fmt.Errorf("certificate %s has no outputs", cc.Name)
 	}
@@ -141,18 +140,8 @@ func (d *delivery) deliver(ctx context.Context, name string, response *api.Issue
 	if err != nil {
 		return err
 	}
-	cert.mu.Lock()
-	defer cert.mu.Unlock()
-
 	info := tlscheck.Info(b.Leaf())
 	serial := info.GetSerial()
-	// Four workers can hold the same name, so a late response can be older than a newer
-	// delivery. The same serial is not older, so it runs as before.
-	if old := cert.delivered.Load(); old != nil && old.GetSerial() != serial &&
-		b.Leaf().NotBefore.Unix() < old.GetNotBefore() {
-		d.log.InfoContext(ctx, "ignored a certificate that is older than the delivered one", "dns_name", cert.name, "serial", serial)
-		return nil
-	}
 	env := []string{
 		"INTERCERT_NAME=" + cert.name,
 		"INTERCERT_SERIAL=" + serial,
