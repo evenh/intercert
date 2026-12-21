@@ -55,6 +55,10 @@ func (a *authenticator) authenticateAdmin(ctx context.Context) (context.Context,
 		return nil, status.Error(codes.Unauthenticated, err.Error())
 	}
 	p, err := a.tokens.verify(ctx, raw)
+	if errors.Is(err, errOIDCUnavailable) {
+		a.logger.WarnContext(ctx, "cannot make sure that the admin token is valid", "error", err)
+		return nil, status.Error(codes.Unavailable, "the OIDC provider is not available")
+	}
 	if err != nil {
 		a.logger.WarnContext(ctx, "refused an admin token", "error", err)
 		return nil, status.Error(codes.Unauthenticated, "the token is not valid")

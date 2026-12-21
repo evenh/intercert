@@ -63,15 +63,14 @@ const (
 // ui is the web UI. Each page calls the methods of AdminService with the principal of the
 // session, so the UI and the gRPC API have one authorization path.
 type ui struct {
-	admin      *AdminService
-	oauth      *oauth2.Config
-	idVerifier *oidc.IDTokenVerifier
-	tokens     *tokenVerifier
-	key        []byte // HMAC key of the cookies. All replicas use the same key.
-	secure     bool   // The cookies are Secure, because the public URL is https.
-	pages      map[string]*template.Template
-	audit      *auditLog
-	logger     *slog.Logger
+	admin  *AdminService
+	oauth  *oauth2.Config
+	tokens *tokenVerifier
+	key    []byte // HMAC key of the cookies. All replicas use the same key.
+	secure bool   // The cookies are Secure, because the public URL is https.
+	pages  map[string]*template.Template
+	audit  *auditLog
+	logger *slog.Logger
 }
 
 // newUI returns the web UI. The session key comes from storage, so a session is valid on all
@@ -108,17 +107,16 @@ func newUI(
 	return &ui{
 		admin: admin,
 		oauth: &oauth2.Config{
-			ClientID: c.ClientID, ClientSecret: secret, Endpoint: tokens.provider.Endpoint(),
+			ClientID: c.ClientID, ClientSecret: secret,
 			RedirectURL: strings.TrimSuffix(public.String(), "/") + "/callback",
 			Scopes:      []string{oidc.ScopeOpenID, "profile", "email"},
 		},
-		idVerifier: tokens.provider.Verifier(&oidc.Config{ClientID: c.ClientID}),
-		tokens:     tokens,
-		key:        key,
-		secure:     public.Scheme == "https",
-		pages:      pages,
-		audit:      audit,
-		logger:     logger,
+		tokens: tokens,
+		key:    key,
+		secure: public.Scheme == "https",
+		pages:  pages,
+		audit:  audit,
+		logger: logger,
 	}, nil
 }
 
@@ -387,14 +385,35 @@ func (u *ui) setCookie(w http.ResponseWriter, name, value string, lifetime time.
 	})
 }
 
+// provider returns the OAuth configuration and the ID token verifier. They need the discovery
+// document of the provider. If it is not available, provider shows a 503 page and returns false.
+func (u *ui) provider(w http.ResponseWriter, r *http.Request) (*oauth2.Config, *oidc.IDTokenVerifier, bool) {
+	st, err := u.tokens.discover(r.Context())
+	if err != nil {
+		u.logger.WarnContext(r.Context(), "cannot use the OIDC provider", "error", err)
+		u.render(w, r, http.StatusServiceUnavailable, "error", page{Title: "Not available", Data: message{
+			"Not available", "The login provider is not available. Try again in some minutes.",
+		}})
+		return nil, nil, false
+	}
+	oauth := *u.oauth
+	oauth.Endpoint = st.provider.Endpoint()
+	return &oauth, st.provider.Verifier(&oidc.Config{ClientID: oauth.ClientID}), true
+}
+
 // login sends the browser to the provider with PKCE, a state and a nonce.
 func (u *ui) login(w http.ResponseWriter, r *http.Request) {
 	l := loginState{
 		State: rand.Text(), Nonce: rand.Text(), Verifier: oauth2.GenerateVerifier(),
 		Next: localPath(r.URL.Query().Get("next")), Expires: time.Now().Add(loginLifetime).Unix(),
 	}
+	oauth, _, ok := u.provider(w, r)
+	if !ok {
+		return
+	}
 	u.setCookie(w, loginCookie, u.signCookie(l), loginLifetime)
-	http.Redirect(w, r, u.oauth.AuthCodeURL(l.State, oauth2.S256ChallengeOption(l.Verifier), oidc.Nonce(l.Nonce)), http.StatusFound)
+	//nolint:gosec // The URL comes from the discovery document of the configured issuer.
+	http.Redirect(w, r, oauth.AuthCodeURL(l.State, oauth2.S256ChallengeOption(l.Verifier), oidc.Nonce(l.Nonce)), http.StatusFound)
 }
 
 // callback exchanges the code for tokens, validates the ID token and starts the session.
@@ -409,17 +428,21 @@ func (u *ui) callback(w http.ResponseWriter, r *http.Request) {
 		}})
 		return
 	}
+	oauth, idVerifier, ok := u.provider(w, r)
+	if !ok {
+		return
+	}
 	u.setCookie(w, loginCookie, "", -1)
 	if u.tokens.client != nil {
 		ctx = oidc.ClientContext(ctx, u.tokens.client)
 	}
-	token, err := u.oauth.Exchange(ctx, r.URL.Query().Get("code"), oauth2.VerifierOption(l.Verifier))
+	token, err := oauth.Exchange(ctx, r.URL.Query().Get("code"), oauth2.VerifierOption(l.Verifier))
 	if err != nil {
 		u.loginFailed(w, r, fmt.Errorf("exchange the code: %w", err))
 		return
 	}
 	raw, _ := token.Extra("id_token").(string)
-	idToken, err := u.idVerifier.Verify(ctx, raw)
+	idToken, err := idVerifier.Verify(ctx, raw)
 	if err != nil {
 		u.loginFailed(w, r, fmt.Errorf("validate the ID token: %w", err))
 		return

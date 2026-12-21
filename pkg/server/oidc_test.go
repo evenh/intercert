@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
+	"errors"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -110,9 +111,9 @@ func (f *fakeIssuer) config() config.OIDC {
 
 func testVerifier(t *testing.T, f *fakeIssuer) *tokenVerifier {
 	t.Helper()
-	v, err := newTokenVerifier(t.Context(), f.config())
-	if err != nil {
-		t.Fatal(err)
+	v := newTokenVerifier(t.Context(), f.config(), slog.New(slog.DiscardHandler))
+	if v.state.Load() == nil {
+		t.Fatal("the discovery of the test issuer failed")
 	}
 	return v
 }
@@ -220,5 +221,49 @@ func TestThrottle(t *testing.T) {
 	}
 	if got := gets.Load(); got != 2 {
 		t.Errorf("the provider got %d requests, want 2", got)
+	}
+}
+
+// downTransport fails each request while down is true.
+type downTransport struct{ down atomic.Bool }
+
+func (d *downTransport) RoundTrip(r *http.Request) (*http.Response, error) {
+	if d.down.Load() {
+		return nil, errors.New("the provider is down")
+	}
+	return http.DefaultTransport.RoundTrip(r)
+}
+
+// TestVerifierStartsWithoutProvider makes sure that the verifier works if the issuer is down at
+// the start, refuses the calls with Unavailable until the issuer is up, and does not try again
+// more often than discoveryInterval.
+func TestVerifierStartsWithoutProvider(t *testing.T) {
+	t.Parallel()
+	f := newFakeIssuer(t)
+	transport := &downTransport{}
+	transport.down.Store(true)
+	v := &tokenVerifier{
+		client: &http.Client{Transport: transport}, issuer: f.URL, audience: testClientID,
+		scope: "admin", roleClaim: "roles", admins: []string{"intercert.admin"},
+	}
+	a := newAuthenticator(nil, slog.New(slog.DiscardHandler))
+	a.tokens = v
+	ctx := withToken(t.Context(), f.sign(t, map[string]any{"roles": []string{"intercert.admin"}}))
+	method := api.AdminService_ListMachines_FullMethodName
+
+	if _, err := v.discover(ctx); !errors.Is(err, errOIDCUnavailable) {
+		t.Fatalf("discover with the issuer down = %v, want errOIDCUnavailable", err)
+	}
+	transport.down.Store(false)
+	if _, err := a.authenticate(ctx, method); status.Code(err) != codes.Unavailable {
+		t.Fatalf("authenticate right after a failed discovery = %v, want Unavailable", err)
+	}
+	v.last = time.Now().Add(-discoveryInterval)
+	ctx, err := a.authenticate(ctx, method)
+	if err != nil {
+		t.Fatalf("authenticate with the issuer up: %v", err)
+	}
+	if p, _ := principalFrom(ctx); p.role != roleAdmin {
+		t.Errorf("role = %v, want admin", p.role)
 	}
 }

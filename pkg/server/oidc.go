@@ -5,10 +5,12 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/coreos/go-oidc/v3/oidc"
@@ -60,16 +62,35 @@ func principalFrom(ctx context.Context) (principal, bool) {
 	return p, ok
 }
 
-// tokenVerifier verifies the OIDC tokens of administrators and finds their role.
+// tokenVerifier verifies the OIDC tokens of administrators and finds their role. It gets the
+// discovery document of the issuer at the first use that comes after the issuer is up, so the
+// server can start while the issuer is down.
 type tokenVerifier struct {
-	client    *http.Client   // For each request to the OIDC provider.
-	provider  *oidc.Provider // The web UI uses its endpoints for the login.
-	verifier  *oidc.IDTokenVerifier
+	client    *http.Client // For each request to the OIDC provider.
+	issuer    string
+	audience  string
 	scope     string
 	roleClaim string
 	admins    []string
 	viewers   []string
+
+	state atomic.Pointer[oidcState] // Nil until the discovery works.
+	mu    sync.Mutex                // Allows one discovery at a time.
+	last  time.Time                 // The time of the last discovery try.
 }
+
+// oidcState is the result of the discovery.
+type oidcState struct {
+	provider *oidc.Provider // The web UI uses its endpoints for the login.
+	verifier *oidc.IDTokenVerifier
+}
+
+// errOIDCUnavailable tells that the discovery document of the issuer is not available.
+var errOIDCUnavailable = errors.New("the OIDC provider is not available")
+
+// discoveryInterval is the shortest time between two discovery tries. It is longer than
+// keyFetchInterval, because the throttle also limits the requests for the discovery document.
+const discoveryInterval = keyFetchInterval + time.Second
 
 // oidcTimeout is the longest time of one request to the OIDC provider.
 const oidcTimeout = 30 * time.Second
@@ -105,30 +126,60 @@ func oidcClient() *http.Client {
 	return &http.Client{Timeout: oidcTimeout, Transport: &throttle{last: map[string]time.Time{}}}
 }
 
-// newTokenVerifier gets the discovery document of the issuer. go-oidc gets the signing keys
-// when it sees a new key ID.
-func newTokenVerifier(ctx context.Context, c config.OIDC) (*tokenVerifier, error) {
-	client := oidcClient()
-	ctx = oidc.ClientContext(ctx, client) // The key set keeps the client of this ctx.
-	provider, err := oidc.NewProvider(ctx, c.Issuer)
-	if err != nil {
-		return nil, fmt.Errorf("get the OIDC discovery document of %s: %w", c.Issuer, err)
-	}
-	return &tokenVerifier{
-		client:    client,
-		provider:  provider,
-		verifier:  provider.Verifier(&oidc.Config{ClientID: cmp.Or(c.Audience, c.ClientID)}),
+// newTokenVerifier returns a verifier for the issuer of c. It tries the discovery at once. If it
+// fails, it logs an error and tries again at a later use, so an issuer that is down does not stop
+// the server.
+func newTokenVerifier(ctx context.Context, c config.OIDC, logger *slog.Logger) *tokenVerifier {
+	v := &tokenVerifier{
+		client:    oidcClient(),
+		issuer:    c.Issuer,
+		audience:  cmp.Or(c.Audience, c.ClientID),
 		scope:     cmp.Or(c.Scope, "admin"),
 		roleClaim: cmp.Or(c.RoleClaim, "roles"),
 		admins:    c.AdminRoles,
 		viewers:   c.ViewerRoles,
-	}, nil
+	}
+	if _, err := v.discover(ctx); err != nil {
+		logger.ErrorContext(ctx, "cannot get the OIDC discovery document, and the admin API and the web UI are not available until it works",
+			"issuer", c.Issuer, "error", err)
+	}
+	return v
+}
+
+// discover returns the state of the discovery. If the last try is less than discoveryInterval ago,
+// it does not try again.
+func (v *tokenVerifier) discover(ctx context.Context) (*oidcState, error) {
+	if st := v.state.Load(); st != nil {
+		return st, nil
+	}
+	v.mu.Lock()
+	defer v.mu.Unlock()
+	if st := v.state.Load(); st != nil {
+		return st, nil
+	}
+	if !v.last.IsZero() && time.Since(v.last) < discoveryInterval {
+		return nil, errOIDCUnavailable
+	}
+	v.last = time.Now()
+	// The key set keeps the client of this ctx, and it must stay valid after the call that started it ends.
+	ctx = oidc.ClientContext(context.WithoutCancel(ctx), v.client)
+	provider, err := oidc.NewProvider(ctx, v.issuer)
+	if err != nil {
+		return nil, fmt.Errorf("%w: get the discovery document of %s: %w", errOIDCUnavailable, v.issuer, err)
+	}
+	st := &oidcState{provider: provider, verifier: provider.Verifier(&oidc.Config{ClientID: v.audience})}
+	v.state.Store(st)
+	return st, nil
 }
 
 // verify checks the signature, the issuer, the audience, the expiry and the scope of raw. Then
 // it returns the principal. A token without an admin or viewer role gives roleNone.
 func (v *tokenVerifier) verify(ctx context.Context, raw string) (principal, error) {
-	token, err := v.verifier.Verify(ctx, raw)
+	st, err := v.discover(ctx)
+	if err != nil {
+		return principal{}, err
+	}
+	token, err := st.verifier.Verify(ctx, raw)
 	if err != nil {
 		return principal{}, err
 	}

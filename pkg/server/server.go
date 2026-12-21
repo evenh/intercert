@@ -240,10 +240,7 @@ func newWeb(
 	if c.Issuer == "" {
 		return nil, nil //nolint:nilnil // A nil UI means that the UI is off.
 	}
-	var err error
-	if auth.tokens, err = newTokenVerifier(ctx, c); err != nil {
-		return nil, err
-	}
+	auth.tokens = newTokenVerifier(ctx, c, logger.With("component", "oidc"))
 	if c.PublicURL == "" {
 		return nil, nil //nolint:nilnil // A nil UI means that the UI is off.
 	}

@@ -85,7 +85,7 @@ keeps the old account.
 
 ### `server.oidc`
 
-Without `server.oidc.issuer`, the admin API and the web UI are off.
+Without `server.oidc.issuer`, the admin API and the web UI are off. If the issuer is not available at the start, the server starts and logs an error. The admin API gives `Unavailable` and the web UI gives a 503 page. The server asks the issuer again at most each 31 seconds.
 
 | Key | Default | Description |
 |---|---|---|
