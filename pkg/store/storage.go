@@ -22,8 +22,10 @@ import (
 )
 
 const (
-	// leaseDuration is the time that a lock stays valid without a refresh.
-	leaseDuration = time.Minute
+	// leaseDuration is the time that a lock stays valid without a refresh. It is longer than a
+	// usual failover of Postgres, so that another replica does not take a lock of a replica that
+	// only lost its connection for some minutes.
+	leaseDuration = 5 * time.Minute
 	// ChannelUnlock is the Postgres notification channel for released locks. The payload is the
 	// lock name. The listener of each replica must call [PostgresStorage.Unlocked] for it.
 	ChannelUnlock = "certmagic_unlock"
@@ -32,8 +34,9 @@ const (
 	lockRetryInterval = 5 * time.Second
 	// encryptionKeySize is the size of an AES-256 key in bytes.
 	encryptionKeySize = 32
-	// refreshesPerLease is the number of lease refreshes in each lease time.
-	refreshesPerLease = 3
+	// refreshesPerLease is the number of lease refreshes in each lease time. With the lease
+	// duration above, the period is 20 seconds.
+	refreshesPerLease = 15
 )
 
 // Interface checks: CertMagic uses these optional interfaces when a storage implements them.
@@ -365,7 +368,11 @@ func (s *PostgresStorage) TryLock(ctx context.Context, name string) (bool, error
 	return true, nil
 }
 
-// keepLease refreshes the lease of name at a third of the lease time, until Unlock.
+// errLockLost tells that this replica does not hold a lock any more.
+var errLockLost = errors.New("this replica does not hold the lock")
+
+// keepLease refreshes the lease of name each lease time divided by refreshesPerLease, until Unlock
+// or until the replica loses the lock.
 // The goroutine does not stop when ctx is canceled: the lock lives until Unlock.
 // If this replica gets name again after its lease expired, the old refresh stops.
 // ponytail: the owner is the replica. CertMagic gives Unlock no token, so if a lease expires and
@@ -393,6 +400,10 @@ func (s *PostgresStorage) keepLease(ctx context.Context, name string) {
 				attemptCtx, cancel := context.WithTimeout(refreshCtx, s.lease/refreshesPerLease)
 				err := s.RenewLockLease(attemptCtx, name, s.lease)
 				cancel()
+				if errors.Is(err, errLockLost) {
+					s.logger.ErrorContext(refreshCtx, "the replica lost the lock, and another replica can order the same name", "lock", name, "error", err)
+					return
+				}
 				if err != nil && refreshCtx.Err() == nil {
 					s.logger.WarnContext(refreshCtx, "cannot refresh the lock lease", "lock", name, "error", err)
 				}
@@ -413,7 +424,7 @@ func (s *PostgresStorage) RenewLockLease(ctx context.Context, name string, durat
 	}
 	n, err := result.RowsAffected()
 	if err != nil || n == 0 {
-		return fmt.Errorf("renew the lease of %s: this replica does not hold the lock", name)
+		return fmt.Errorf("renew the lease of %s: %w", name, errLockLost)
 	}
 	return nil
 }

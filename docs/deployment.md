@@ -125,8 +125,8 @@ of them is for the notification listener. A burst of requests waits for a free c
 
 | Event | Effect | What to do |
 |---|---|---|
-| A replica stops during an ACME order (killed, out of memory, lost node) | The lock of the certificate has a lease of 1 minute. Another replica gets the lock after the lease ends and starts a new order. The CA can count the first order. | Nothing. Look at the Insights page if orders fail. |
-| SIGTERM during an ACME order | The server does not wait for an order. After the grace period, the process stops, and the effect is the same as above. | Give the pod `shutdown-delay` plus 20 seconds, at least. |
+| A replica stops during an ACME order (killed, out of memory, lost node) | The lock of the certificate has a lease of 5 minutes, which is longer than a usual failover of Postgres. A replica that loses the lock logs an error and stops the refresh. Another replica gets the lock after the lease ends and starts a new order. The CA can count the first order. | Nothing. Look at the Insights page if orders fail. |
+| SIGTERM during an ACME order | The server does not wait for an order. After the grace period, the process stops, and the effect is the same as above. | Give the pod `shutdown-delay` plus 25 seconds, at least. The example uses 40 seconds for a margin. |
 | A replica stops during a forced renewal | The claim of the name has a lease of 1 minute, and the replica extends it each 20 seconds. After the replica stops, another replica can claim the name in not more than 1 minute. The automatic renewal is not affected. | Wait 1 minute. |
 | Postgres restarts or fails over | Requests fail with `Unavailable`, and `/readyz` gives 503. The notification listener connects again with a delay of 1 to 30 seconds. | Nothing. After the new connection, the replica sends again the renewals of the time without a connection. |
 | The network drops the connection of the listener without a close | The listener pings the connection each 20 seconds, and connects again if the ping takes more than 10 seconds. It then sends again the renewals of the last minutes. | Nothing. |

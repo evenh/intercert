@@ -118,7 +118,7 @@ func listen(ctx context.Context, db *sql.DB, since *time.Time, handle func(chann
 			cancel()
 			if gapErr != nil {
 				*since = previous // The next connection must send the same time again.
-				return fmt.Errorf("send the changes since the last connection: %w", gapErr)
+				return fmt.Errorf("%w: send the changes since the last connection: %w", driver.ErrBadConn, gapErr)
 			}
 		}
 		return receive(ctx, pg, since, handle)
