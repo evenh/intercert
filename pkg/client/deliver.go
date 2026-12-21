@@ -81,6 +81,9 @@ func newDelivery(c *config.ClientConfig, m *metrics, logger *slog.Logger) (*deli
 		}
 		d.certs[cert.name] = cert
 	}
+	if len(d.certs) > config.MaxNames {
+		return nil, fmt.Errorf("the configuration has %d certificates, and the server accepts at most %d", len(d.certs), config.MaxNames)
+	}
 	return d, nil
 }
 
@@ -90,7 +93,11 @@ func newCertificate(cc config.Certificate) (*certificate, error) {
 	if err != nil {
 		return nil, err
 	}
-	cert := &certificate{name: strings.ToLower(cc.Name), file: file, hooks: cc.Hooks, check: cc.Check}
+	name := config.NormalizeName(cc.Name)
+	if !config.ValidDNSName(name) {
+		return nil, fmt.Errorf("certificate %s: not a DNS name that the server supports", cc.Name)
+	}
+	cert := &certificate{name: name, file: file, hooks: cc.Hooks, check: cc.Check}
 	if len(cc.Outputs) == 0 {
 		return nil, fmt.Errorf("certificate %s has no outputs", cc.Name)
 	}
@@ -126,7 +133,7 @@ func (d *delivery) names() []string {
 // they did not succeed for this certificate before. Thus a failed hook runs again on the next
 // reconcile, also after a restart. If an output fails, the hooks do not run.
 func (d *delivery) deliver(ctx context.Context, name string, response *api.IssueCertResponse) error {
-	cert, ok := d.certs[strings.ToLower(name)]
+	cert, ok := d.certs[config.NormalizeName(name)]
 	if !ok {
 		return fmt.Errorf("no configuration for %s", name)
 	}
@@ -139,6 +146,13 @@ func (d *delivery) deliver(ctx context.Context, name string, response *api.Issue
 
 	info := tlscheck.Info(b.Leaf())
 	serial := info.GetSerial()
+	// Four workers can hold the same name, so a late response can be older than a newer
+	// delivery. The same serial is not older, so it runs as before.
+	if old := cert.delivered.Load(); old != nil && old.GetSerial() != serial &&
+		b.Leaf().NotBefore.Unix() < old.GetNotBefore() {
+		d.log.InfoContext(ctx, "ignored a certificate that is older than the delivered one", "dns_name", cert.name, "serial", serial)
+		return nil
+	}
 	env := []string{
 		"INTERCERT_NAME=" + cert.name,
 		"INTERCERT_SERIAL=" + serial,

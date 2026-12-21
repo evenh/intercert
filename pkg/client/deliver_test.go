@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/pem"
+	"fmt"
 	"log/slog"
 	"math/big"
 	"os"
@@ -158,6 +159,9 @@ func TestNewDeliveryRejectsBadConfiguration(t *testing.T) {
 		"unknown field": {{Name: "a.example.com", Outputs: []map[string]any{{"type": "pem-bundle", "pth": "a"}}}},
 		"empty hook":    {{Name: "a.example.com", Hooks: []config.Hook{{}}}},
 		"bad name":      {{Name: "../a"}},
+		"one label":     {{Name: "example", Outputs: []map[string]any{{"type": "pem", "cert": "a.cer", "key": "a.key"}}}},
+		"bad label":     {{Name: "a b.example.com", Outputs: []map[string]any{{"type": "pem", "cert": "a.cer", "key": "a.key"}}}},
+		"wildcard last": {{Name: "a.*.com", Outputs: []map[string]any{{"type": "pem", "cert": "a.cer", "key": "a.key"}}}},
 	}
 	for name, certs := range tests {
 		c := &config.ClientConfig{Storage: t.TempDir(), Certificates: certs}
@@ -346,5 +350,65 @@ func TestBundleValidity(t *testing.T) {
 	}
 	if _, err := bundle("example.com", testCertificate(t, now.Add(-48*time.Hour), now.Add(-time.Hour))); err == nil {
 		t.Error("bundle of an expired certificate returned nil")
+	}
+}
+
+// TestNewDeliveryNameLimit makes sure that the client accepts 100 names and rejects 101, and that
+// it accepts a wildcard and a name with a final dot or capital letters.
+func TestNewDeliveryNameLimit(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	certs := func(n int) []config.Certificate {
+		var cc []config.Certificate
+		for i := range n {
+			cc = append(cc, pemCertificate(dir, fmt.Sprintf("h%d.example.com", i), fmt.Sprintf("h%d", i)))
+		}
+		return cc
+	}
+	m := newMetrics(prometheus.NewRegistry())
+	logger := slog.New(slog.DiscardHandler)
+	if _, err := newDelivery(&config.ClientConfig{Storage: dir, Certificates: certs(config.MaxNames)}, m, logger); err != nil {
+		t.Errorf("%d names: %v", config.MaxNames, err)
+	}
+	if _, err := newDelivery(&config.ClientConfig{Storage: dir, Certificates: certs(config.MaxNames + 1)}, m, logger); err == nil {
+		t.Errorf("%d names: no error", config.MaxNames+1)
+	}
+	d, err := newDelivery(&config.ClientConfig{Storage: dir, Certificates: []config.Certificate{
+		pemCertificate(dir, "*.Example.com", "w"), pemCertificate(dir, "Web.example.com.", "x"),
+	}}, m, logger)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := d.names(); !slices.Equal(got, []string{"*.example.com", "web.example.com"}) {
+		t.Errorf("names = %v", got)
+	}
+}
+
+// TestDeliverIgnoresOlderCertificate makes sure that a late response does not replace a newer
+// certificate and does not run the hooks again.
+func TestDeliverIgnoresOlderCertificate(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	marker := filepath.Join(dir, "hook-runs")
+	cc := pemCertificate(dir, "example.com", "example.com")
+	cc.Hooks = []config.Hook{{Command: []string{"sh", "-c", "echo run >> " + marker}}}
+	if runtime.GOOS == "windows" {
+		t.Skip("the hook needs sh")
+	}
+	d := newTestDelivery(t, &config.ClientConfig{Storage: t.TempDir(), Certificates: []config.Certificate{cc}})
+	now := time.Now()
+	older := testCertificate(t, now.Add(-2*time.Hour), now.Add(48*time.Hour))
+	newer := testCertificate(t, now, now.Add(48*time.Hour))
+	for _, res := range []*api.IssueCertResponse{newer, older} {
+		if err := d.deliver(t.Context(), "example.com", res); err != nil {
+			t.Fatal(err)
+		}
+	}
+	data, err := os.ReadFile(filepath.Join(dir, "example.com.cer"))
+	if err != nil || string(data) != newer.GetCertificate() {
+		t.Fatalf("the older certificate replaced the newer one: %v", err)
+	}
+	if runs, _ := os.ReadFile(marker); strings.Count(string(runs), "run") != 1 {
+		t.Errorf("hook runs = %q, want one", runs)
 	}
 }

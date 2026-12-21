@@ -1,22 +1,9 @@
 package config
 
 import (
-	"slices"
 	"strings"
 	"testing"
 )
-
-// TestNames makes sure that Names gives the names of Certificates in lowercase, sorted and once.
-func TestNames(t *testing.T) {
-	t.Parallel()
-	c := ClientConfig{Certificates: []Certificate{
-		{Name: "c.example.com"}, {Name: "B.example.com"}, {Name: "a.example.com"}, {Name: "b.example.com"},
-	}}
-	want := []string{"a.example.com", "b.example.com", "c.example.com"}
-	if got := c.Names(); !slices.Equal(got, want) {
-		t.Errorf("Names() = %v, want %v", got, want)
-	}
-}
 
 // TestDialTarget makes sure that the target has the passthrough scheme and the address.
 func TestDialTarget(t *testing.T) {
@@ -46,5 +33,26 @@ func TestValidateServer(t *testing.T) {
 		if err != nil && !strings.Contains(err.Error(), want) {
 			t.Errorf("ValidateServer(%q) = %q, want text %q", server, err, want)
 		}
+	}
+}
+
+// TestValidDNSName makes sure that the rule accepts a wildcard in the first label only, and
+// rejects one label, empty labels, bad characters and long names.
+func TestValidDNSName(t *testing.T) {
+	t.Parallel()
+	tests := map[string]bool{
+		"example.com": true, "*.example.com": true, "a_b-c.example.com": true,
+		"example": false, "a.*.com": false, "*": false, "a..com": false, "example.com.": false,
+		"a b.example.com": false, "ä.example.com": false,
+		strings.Repeat("a", 63) + ".com": true, strings.Repeat("a", 64) + ".com": false,
+		strings.Repeat("a.", 126) + "ab": false,
+	}
+	for name, want := range tests {
+		if got := ValidDNSName(name); got != want {
+			t.Errorf("ValidDNSName(%q) = %v, want %v", name, got, want)
+		}
+	}
+	if got := NormalizeName("Web.Example.COM."); got != "web.example.com" {
+		t.Errorf("NormalizeName = %q", got)
 	}
 }

@@ -39,20 +39,14 @@ const (
 
 // ensureIdentity enrolls the machine if it has no valid identity, and waits until the server
 // approves it. Otherwise it logs that the machine is enrolled.
-func ensureIdentity(ctx context.Context, cfg *config.ClientConfig, id *machineIdentity, userAgent string, logger *slog.Logger) error {
+func ensureIdentity(ctx context.Context, cfg *config.ClientConfig, names []string, id *machineIdentity, userAgent string, logger *slog.Logger) error {
 	if id.valid(time.Now()) {
 		logger.InfoContext(ctx, "already enrolled", id.attrs()...)
 		return nil
 	}
-	enrollmentKey, err := readEnrollmentKey(cfg.EnrollmentKeyFile)
+	enrollmentKey, err := readEnrollmentKey(ctx, cfg.EnrollmentKeyFile, logger)
 	if err != nil {
 		return err
-	}
-	if cfg.EnrollmentKeyFile != "" && enrollmentKey == "" {
-		if _, statErr := os.Stat(cfg.EnrollmentKeyFile); errors.Is(statErr, fs.ErrNotExist) {
-			logger.WarnContext(ctx, "the enrollment key file does not exist, and the client enrolls without a key",
-				"path", cfg.EnrollmentKeyFile)
-		}
 	}
 	hostname, err := os.Hostname()
 	if err != nil {
@@ -64,7 +58,7 @@ func ensureIdentity(ctx context.Context, cfg *config.ClientConfig, id *machineId
 	}
 	defer conn.Close()
 	return enrollUntilAccepted(ctx, api.NewEnrollmentServiceClient(conn), id, enrollment{
-		hostname: hostname, key: enrollmentKey, dnsNames: cfg.Names(),
+		hostname: hostname, key: enrollmentKey, dnsNames: names,
 	}, logger)
 }
 
@@ -108,13 +102,16 @@ func enrollUntilAccepted(ctx context.Context, client api.EnrollmentServiceClient
 }
 
 // readEnrollmentKey returns the key in path, or "" if path is empty or the file does not exist.
-func readEnrollmentKey(path string) (string, error) {
+// If the file does not exist, it logs a warning.
+func readEnrollmentKey(ctx context.Context, path string, logger *slog.Logger) (string, error) {
 	if path == "" {
 		return "", nil
 	}
 	data, err := os.ReadFile(path)
 	if errors.Is(err, fs.ErrNotExist) {
-		return "", nil // The docs tell to remove the key file after the enrollment.
+		// The docs tell to remove the key file after the enrollment.
+		logger.WarnContext(ctx, "the enrollment key file does not exist, and the client enrolls without a key", "path", path)
+		return "", nil
 	}
 	if err != nil {
 		return "", fmt.Errorf("read the enrollment key: %w", err)
@@ -198,7 +195,8 @@ const minIdentityRetry = time.Minute
 // a renewal fails, it tries again after a tenth of the remaining lifetime, but not later than
 // identityRetryInterval. If the identity expires, it returns an error, because each call of the
 // client fails then. The service manager starts the client again, and the machine enrolls again
-// without the key if the server does not accept it.
+// without the key if the server does not accept it. The expired identity sends no certificate in the
+// handshake, and the machine keeps its key and its machine ID.
 func renewIdentity(ctx context.Context, client api.EnrollmentServiceClient, id *machineIdentity, logger *slog.Logger) error {
 	var earliest time.Time // The end of the wait after the last renewal.
 	for {

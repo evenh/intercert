@@ -127,9 +127,11 @@ func (m *machineIdentity) renewAt() time.Time {
 }
 
 // clientCertificate is the tls.Config.GetClientCertificate function. Each new connection uses
-// the current certificate. Without a certificate, the client sends none.
+// the current certificate. Without a certificate, or with an expired one, the client sends none.
+// The server rejects an expired certificate in the TLS handshake, so the client must send none to
+// enroll again. The machine keeps its key and its machine ID.
 func (m *machineIdentity) clientCertificate(*tls.CertificateRequestInfo) (*tls.Certificate, error) {
-	if c := m.cert.Load(); c != nil {
+	if c := m.cert.Load(); c != nil && time.Now().Before(c.Leaf.NotAfter) {
 		return c, nil
 	}
 	return &tls.Certificate{}, nil

@@ -3,12 +3,19 @@ package client
 import (
 	"cmp"
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
 	"crypto/x509"
 	"errors"
 	"log/slog"
+	"math/big"
+	"net"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"testing/synctest"
@@ -217,14 +224,6 @@ func (k *keyEnrollment) Enroll(ctx context.Context, in *api.EnrollRequest, opts 
 		return nil, status.Error(codes.Unauthenticated, "unknown enrollment key")
 	}
 	return k.fakeEnrollment.Enroll(ctx, in, opts...)
-}
-
-func TestReadEnrollmentKeyMissingFile(t *testing.T) {
-	t.Parallel()
-	key, err := readEnrollmentKey(filepath.Join(t.TempDir(), "removed"))
-	if err != nil || key != "" {
-		t.Fatalf("readEnrollmentKey of a missing file = %q, %v, want an empty key and no error", key, err)
-	}
 }
 
 // TestEnrollWithoutRejectedKey makes sure that the client enrolls again without a key that the
@@ -469,4 +468,120 @@ func TestPingUntilUpReturnsWhenIdentityExpires(t *testing.T) {
 			t.Error("pingUntilUp returned before the identity expired")
 		}
 	})
+}
+
+// TestExpiredIdentitySendsNoCertificate makes sure that a machine with an expired identity can
+// finish the TLS handshake of the server. The server rejects an expired client certificate, so
+// the client sends none and can enroll again with the same key.
+func TestExpiredIdentitySendsNoCertificate(t *testing.T) {
+	t.Parallel()
+	ca := testIdentityCA(t)
+	id, err := loadIdentity(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	der, err := ca.Sign(id.key.Public(), "web1", -time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = id.setCertificate(der); err != nil {
+		t.Fatal(err)
+	}
+	machineID := id.id
+
+	serverKey, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverTemplate := &x509.Certificate{
+		SerialNumber: big.NewInt(1), DNSNames: []string{"server.test"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		ExtKeyUsage: []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	serverDER, err := x509.CreateCertificate(rand.Reader, serverTemplate, serverTemplate, &serverKey.PublicKey, serverKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	serverLeaf, err := x509.ParseCertificate(serverDER)
+	if err != nil {
+		t.Fatal(err)
+	}
+	roots := x509.NewCertPool()
+	roots.AddCert(serverLeaf)
+
+	// This is the configuration of serverTLSConfig in pkg/server.
+	serverConf := identity.TLSConfig()
+	serverConf.Certificates = []tls.Certificate{{Certificate: [][]byte{serverDER}, PrivateKey: serverKey}}
+	serverConf.ClientAuth = tls.VerifyClientCertIfGiven
+	serverConf.ClientCAs = ca.Pool()
+	clientConf := identity.TLSConfig()
+	clientConf.RootCAs = roots
+	clientConf.ServerName = "server.test"
+	clientConf.GetClientCertificate = id.clientCertificate
+
+	serverSide, clientSide := net.Pipe()
+	deadline := time.Now().Add(10 * time.Second) // A failed handshake must not hang the test.
+	_ = serverSide.SetDeadline(deadline)
+	_ = clientSide.SetDeadline(deadline)
+	server := tls.Server(serverSide, serverConf)
+	handshake := make(chan error, 1)
+	go func() {
+		handshake <- server.Handshake()
+		server.Close()
+	}()
+	conn := tls.Client(clientSide, clientConf)
+	defer conn.Close()
+	if err = conn.Handshake(); err != nil {
+		t.Fatalf("client handshake: %v", err)
+	}
+	if err = <-handshake; err != nil {
+		t.Fatalf("server handshake: %v", err)
+	}
+	if n := len(server.ConnectionState().PeerCertificates); n != 0 {
+		t.Errorf("the server got %d client certificates, want none", n)
+	}
+	if id.id != machineID {
+		t.Error("the machine ID changed")
+	}
+}
+
+// TestReadEnrollmentKey makes sure that a missing file gives a warning and no key, and that an
+// unreadable file gives an error.
+func TestReadEnrollmentKey(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	write := func(name, content string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	tests := []struct {
+		name    string
+		path    string
+		want    string
+		warning bool
+		wantErr bool
+	}{
+		{name: "unset", path: ""},
+		{name: "missing", path: filepath.Join(dir, "removed"), warning: true},
+		{name: "empty", path: write("empty", " \n")},
+		{name: "key", path: write("key", "secret\n"), want: "secret"},
+		{name: "unreadable", path: dir, wantErr: true},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			var logs strings.Builder
+			logger := slog.New(slog.NewTextHandler(&logs, nil))
+			key, err := readEnrollmentKey(t.Context(), tt.path, logger)
+			if (err != nil) != tt.wantErr || key != tt.want {
+				t.Fatalf("readEnrollmentKey = %q, %v, want %q, error %v", key, err, tt.want, tt.wantErr)
+			}
+			if warned := strings.Contains(logs.String(), "level=WARN"); warned != tt.warning {
+				t.Errorf("warning = %v, want %v (log %q)", warned, tt.warning, logs.String())
+			}
+		})
+	}
 }

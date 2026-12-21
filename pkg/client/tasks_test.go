@@ -9,8 +9,12 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/prometheus/client_golang/prometheus"
+	"github.com/prometheus/client_golang/prometheus/testutil"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/metadata"
+	"google.golang.org/grpc/status"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 )
@@ -155,4 +159,42 @@ func TestWatchRenewalsBacksOffWhenTheServerEndsTheStream(t *testing.T) {
 			t.Errorf("the client connected %d times in 30 seconds, want a growing delay", calls)
 		}
 	})
+}
+
+// rejectedStream is a stream that the server rejected with trailers only. Header returns no
+// metadata and no error, as gRPC does then.
+type rejectedStream struct {
+	api.CertificateIssuerService_OnCertificateRenewalClient
+}
+
+func (rejectedStream) Header() (metadata.MD, error) { return nil, nil } //nolint:nilnil // gRPC returns this for a rejected call.
+
+func (rejectedStream) Recv() (*api.OnCertificateRenewalResponse, error) {
+	return nil, status.Error(codes.PermissionDenied, "the machine is not approved")
+}
+
+type rejectedClient struct {
+	api.CertificateIssuerServiceClient
+}
+
+func (rejectedClient) OnCertificateRenewal(
+	context.Context, *api.OnCertificateRenewalRequest, ...grpc.CallOption,
+) (api.CertificateIssuerService_OnCertificateRenewalClient, error) {
+	return rejectedStream{}, nil
+}
+
+// TestRejectedStreamDoesNotReconcile makes sure that a stream that the server rejected does not
+// start a reconcile and does not show as connected.
+func TestRejectedStreamDoesNotReconcile(t *testing.T) {
+	t.Parallel()
+	connected := prometheus.NewGauge(prometheus.GaugeOpts{Name: "test_connected", Help: "A test gauge."})
+	reconciles := 0
+	subscribed, err := receiveRenewals(t.Context(), []string{"example.com"}, rejectedClient{},
+		make(chan certReq, 1), make(chan certReq, 1), func() { reconciles++ }, connected, slog.New(slog.DiscardHandler))
+	if subscribed || status.Code(err) != codes.PermissionDenied {
+		t.Errorf("receiveRenewals = %v, %v, want false and PermissionDenied", subscribed, err)
+	}
+	if reconciles != 0 || testutil.ToFloat64(connected) != 0 {
+		t.Errorf("reconciles = %d, connected = %v, want 0 and 0", reconciles, testutil.ToFloat64(connected))
+	}
 }

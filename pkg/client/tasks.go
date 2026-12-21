@@ -202,7 +202,16 @@ func receiveRenewals(
 	// The server sends the header after it has the subscription. A renewal after the header
 	// comes as an event. A renewal before it is in the reconcile that starts now. The first
 	// connection also reconciles, so that no renewal falls between a reconcile and the subscription.
-	if _, err = stream.Header(); err != nil {
+	md, err := stream.Header()
+	if md == nil && err == nil {
+		// A rejected call can end with trailers only, and then Header returns no error.
+		// Recv returns the status of the call.
+		_, err = stream.Recv()
+		if err == nil {
+			err = errors.New("the server sent an event before the header")
+		}
+	}
+	if err != nil {
 		return false, err
 	}
 	reconcile()

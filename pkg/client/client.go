@@ -75,7 +75,7 @@ func Run(ctx context.Context, cfg *config.ClientConfig, userAgent string, logger
 	defer stopReload()
 	schedule := newReconcileSchedule()
 	wg.Go(func() { reloadOnSignal(ctx, reload, schedule, logger) })
-	if err = ensureIdentity(ctx, cfg, id, userAgent, logger); err != nil {
+	if err = ensureIdentity(ctx, cfg, d.names(), id, userAgent, logger); err != nil {
 		if ctx.Err() != nil {
 			return nil
 		}

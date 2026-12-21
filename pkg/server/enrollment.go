@@ -22,12 +22,8 @@ import (
 )
 
 const (
-	// maxHostnameLength is the longest DNS name.
-	maxHostnameLength = 253
-	// maxLabelLength is the longest label of a DNS name.
-	maxLabelLength = 63
 	// maxEnrollNames is the largest number of DNS names in one enrollment.
-	maxEnrollNames = 100
+	maxEnrollNames = config.MaxNames
 	// maxPendingMachines is the largest number of machines that wait for an administrator.
 	// Enroll is public, so without a limit a caller can fill the database and the queue.
 	// ponytail: one limit for all sources. If one source must not block the others, add a
@@ -62,8 +58,8 @@ func NewEnrollmentService(db *sql.DB, ca *identity.CA, p *policy, lifetime time.
 // not valid.
 func validateEnrollRequest(req *api.EnrollRequest) error {
 	hostname := req.GetHostname()
-	if hostname == "" || len(hostname) > maxHostnameLength ||
-		strings.ContainsFunc(hostname, func(r rune) bool { return r != '.' && notLabelRune(r) }) {
+	if hostname == "" || len(hostname) > config.MaxHostnameLength ||
+		strings.ContainsFunc(hostname, func(r rune) bool { return r != '.' && config.NotLabelRune(r) }) {
 		return status.Error(codes.InvalidArgument, "the hostname must have 1 to 253 letters, digits, '.', '-' or '_'")
 	}
 	if len(req.GetDnsNames()) > maxEnrollNames {
@@ -283,29 +279,9 @@ func (p *policy) enrollmentKey(ctx context.Context, now time.Time) (string, erro
 	return "", errors.New("the enrollment key is not known")
 }
 
-// validDNSName reports whether name is a DNS name that the server can get a certificate for: at
-// least two labels of 1 to 63 letters, digits, hyphens or underscores. Only the first label of
-// a wildcard name is "*", as ACME requires. A wildcard covers one label only.
-func validDNSName(name string) bool {
-	labels := strings.Split(name, ".")
-	if len(name) > maxHostnameLength || len(labels) < 2 {
-		return false
-	}
-	for i, label := range labels {
-		if label == "*" && i == 0 {
-			continue
-		}
-		if label == "" || len(label) > maxLabelLength || strings.ContainsFunc(label, notLabelRune) {
-			return false
-		}
-	}
-	return true
-}
-
-// notLabelRune reports whether r cannot be in a DNS label.
-func notLabelRune(r rune) bool {
-	return (r < 'a' || r > 'z') && (r < 'A' || r > 'Z') && (r < '0' || r > '9') && r != '-' && r != '_'
-}
+// validDNSName reports whether name is a DNS name that the server can get a certificate for. The
+// client uses the same rule.
+func validDNSName(name string) bool { return config.ValidDNSName(name) }
 
 func enrollmentState(s store.MachineState) api.EnrollmentState {
 	switch s {

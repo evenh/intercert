@@ -6,9 +6,7 @@ import (
 	"net"
 	"net/netip"
 	"path/filepath"
-	"slices"
 	"strconv"
-	"strings"
 	"time"
 )
 
@@ -200,14 +198,4 @@ func (c *ClientConfig) DialTarget() string {
 // IdentityDir returns the directory with the identity of the machine: key.pem and cert.pem.
 func (c *ClientConfig) IdentityDir() string {
 	return filepath.Join(c.Storage, "identity")
-}
-
-// Names returns the DNS names of Certificates, in lowercase, sorted and without duplicates.
-func (c *ClientConfig) Names() []string {
-	names := make([]string, 0, len(c.Certificates))
-	for _, cc := range c.Certificates {
-		names = append(names, strings.ToLower(cc.Name))
-	}
-	slices.Sort(names)
-	return slices.Compact(names)
 }
