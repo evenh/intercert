@@ -259,7 +259,7 @@ func hooksID(hooks []config.Hook) string {
 	return hex.EncodeToString(h.Sum(nil)[:8])
 }
 
-// bundle returns the certificate in response if it is valid now and for name.
+// bundle returns the certificate in response if it is not expired and is valid for name.
 func bundle(name string, response *api.IssueCertResponse) (output.Bundle, error) {
 	pair, err := tls.X509KeyPair([]byte(response.GetCertificate()), []byte(response.GetPrivateKey()))
 	if err != nil {
@@ -268,8 +268,10 @@ func bundle(name string, response *api.IssueCertResponse) (output.Bundle, error)
 	if err = pair.Leaf.VerifyHostname(name); err != nil {
 		return output.Bundle{}, fmt.Errorf("certificate does not match %q: %w", name, err)
 	}
-	if now := time.Now(); now.Before(pair.Leaf.NotBefore) || !now.Before(pair.Leaf.NotAfter) {
-		return output.Bundle{}, fmt.Errorf("certificate for %q is outside its validity period", name)
+	// The client does not check NotBefore. A machine clock that is some hours behind must not
+	// stop the delivery and let the old certificate expire.
+	if !time.Now().Before(pair.Leaf.NotAfter) {
+		return output.Bundle{}, fmt.Errorf("certificate for %q expired at %s", name, pair.Leaf.NotAfter)
 	}
 	b := output.Bundle{Name: name, Chain: []*x509.Certificate{pair.Leaf}}
 	for _, der := range pair.Certificate[1:] {

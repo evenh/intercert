@@ -60,6 +60,14 @@
     <CustomAction Id="WriteConfigRun" DllEntry="WixQuietExec64" BinaryRef="Wix4UtilCA_X64"
                   Execute="deferred" Impersonate="no" Return="check" />
 
+    <!-- The failure actions also apply when the service stops with an error and not only when it
+         crashes. The ServiceConfig element of the core schema is not used, see WIX1149. The action
+         ignores errors, so the install does not fail. -->
+    <SetProperty Id="FailureFlagRun" Sequence="execute" Before="FailureFlagRun" Condition="NOT REMOVE~=&quot;ALL&quot;"
+                 Value="&quot;[System64Folder]sc.exe&quot; failureflag intercert 1" />
+    <CustomAction Id="FailureFlagRun" DllEntry="WixQuietExec64" BinaryRef="Wix4UtilCA_X64"
+                  Execute="deferred" Impersonate="no" Return="ignore" />
+
     <!-- The service enrolls itself. The action ignores errors, so the install does not fail. -->
     <SetProperty Id="StartRun" Sequence="execute" Before="StartRun" Condition="NOT REMOVE~=&quot;ALL&quot;"
                  Value="&quot;[System64Folder]sc.exe&quot; start intercert" />
@@ -68,6 +76,7 @@
 
     <InstallExecuteSequence>
       <Custom Action="WriteConfigRun" After="InstallFiles" Condition="SERVER AND NOT Installed AND NOT WIX_UPGRADE_DETECTED" />
+      <Custom Action="FailureFlagRun" After="InstallServices" Condition="NOT REMOVE~=&quot;ALL&quot;" />
       <Custom Action="StartRun" After="StartServices" Condition="NOT REMOVE~=&quot;ALL&quot;" />
     </InstallExecuteSequence>
   </Package>

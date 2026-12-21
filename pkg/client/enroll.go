@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"os"
 	"slices"
@@ -47,6 +48,12 @@ func ensureIdentity(ctx context.Context, cfg *config.ClientConfig, id *machineId
 	if err != nil {
 		return err
 	}
+	if cfg.EnrollmentKeyFile != "" && enrollmentKey == "" {
+		if _, statErr := os.Stat(cfg.EnrollmentKeyFile); errors.Is(statErr, fs.ErrNotExist) {
+			logger.WarnContext(ctx, "the enrollment key file does not exist, and the client enrolls without a key",
+				"path", cfg.EnrollmentKeyFile)
+		}
+	}
 	hostname, err := os.Hostname()
 	if err != nil {
 		return fmt.Errorf("read the hostname: %w", err)
@@ -61,29 +68,54 @@ func ensureIdentity(ctx context.Context, cfg *config.ClientConfig, id *machineId
 	}, logger)
 }
 
-// enrollUntilAccepted calls enroll. If the server refuses the machine, it logs an error and asks
-// again after identityRecheck, until the server approves it or ctx is done. If the client exited,
-// the service manager would start it again and again, and each start would add an audit entry.
+// enrollUntilAccepted calls enroll until the server approves the machine or ctx is done. The
+// client does not exit, because the service manager will start it again and again, and each start
+// will add an audit entry.
+//   - If the server refuses the machine, the client logs an error and asks again after identityRecheck.
+//   - If the server does not accept the enrollment key, the client enrolls again without the key.
+//     The key can be expired or deleted after the first enrollment. An approved machine stays
+//     approved on the server, so it gets its identity again without the key, unless the policy
+//     denies the machine without a key. The client then asks again after identityRecheck.
+//   - If the server cannot be reached, the client tries again with a backoff.
 func enrollUntilAccepted(ctx context.Context, client api.EnrollmentServiceClient, id *machineIdentity, e enrollment, logger *slog.Logger) error {
+	delay := renewalReconnectFirst
 	for {
 		err := enroll(ctx, client, id, e, logger)
-		if !errors.Is(err, errRefused) && status.Code(err) != codes.PermissionDenied {
+		if err == nil || ctx.Err() != nil {
 			return err
 		}
-		logger.ErrorContext(ctx, "the server refused the machine, and the client will ask again later",
-			"machine_id", id.id, "error", err, "retry_in", identityRecheck)
-		if !waitForRetry(ctx, identityRecheck) {
+		wait := jitter(delay)
+		switch _, isStatus := status.FromError(err); {
+		case status.Code(err) == codes.Unauthenticated && e.key != "":
+			logger.WarnContext(ctx, "the server does not accept the enrollment key, and the client will enroll without it",
+				"machine_id", id.id, "error", err)
+			e.key = ""
+			continue
+		case errors.Is(err, errRefused) || final(err):
+			wait = identityRecheck
+			logger.ErrorContext(ctx, "the server refused the machine, and the client will ask again later",
+				"machine_id", id.id, "error", err, "retry_in", wait)
+		case isStatus:
+			delay = min(delay*2, startRetryLongest)
+			logger.WarnContext(ctx, "cannot enroll, and the client will try again", "machine_id", id.id, "error", err, "retry_in", wait)
+		default:
+			return err
+		}
+		if !waitForRetry(ctx, wait) {
 			return ctx.Err()
 		}
 	}
 }
 
-// readEnrollmentKey returns the key in path, or "" if path is empty.
+// readEnrollmentKey returns the key in path, or "" if path is empty or the file does not exist.
 func readEnrollmentKey(path string) (string, error) {
 	if path == "" {
 		return "", nil
 	}
 	data, err := os.ReadFile(path)
+	if errors.Is(err, fs.ErrNotExist) {
+		return "", nil // The docs tell to remove the key file after the enrollment.
+	}
 	if err != nil {
 		return "", fmt.Errorf("read the enrollment key: %w", err)
 	}
@@ -166,7 +198,7 @@ const minIdentityRetry = time.Minute
 // a renewal fails, it tries again after a tenth of the remaining lifetime, but not later than
 // identityRetryInterval. If the identity expires, it returns an error, because each call of the
 // client fails then. The service manager starts the client again, and the machine enrolls again
-// with the same key.
+// without the key if the server does not accept it.
 func renewIdentity(ctx context.Context, client api.EnrollmentServiceClient, id *machineIdentity, logger *slog.Logger) error {
 	var earliest time.Time // The end of the wait after the last renewal.
 	for {

@@ -3,6 +3,7 @@ package client
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"math/rand/v2"
@@ -34,6 +35,30 @@ const syncSpread = 30 * time.Second
 // jitter returns a random duration from d/2 to d.
 func jitter(d time.Duration) time.Duration {
 	return d/2 + rand.N(d/2+1) //nolint:gosec // The jitter needs no crypto random.
+}
+
+// startRetryLongest is the longest wait between two tries to reach the server at start. A
+// machine often starts before its network, so the client waits and does not exit.
+const startRetryLongest = 5 * time.Minute
+
+// pingUntilUp pings the server until it answers. It returns nil if ctx is done first. It returns
+// an error if the identity expires before the server answers. The renewal of the identity has not
+// started yet, so the service manager must start the client again, and the machine enrolls again.
+func pingUntilUp(ctx context.Context, client api.CertificateIssuerServiceClient, id *machineIdentity, schedule *reconcileSchedule, logger *slog.Logger) error {
+	for delay := renewalReconnectFirst; ; delay = min(delay*2, startRetryLongest) {
+		err := pingServer(ctx, client, schedule)
+		if err == nil || ctx.Err() != nil {
+			return nil //nolint:nilerr // A canceled ctx is a normal stop, and the ping error is a result of it.
+		}
+		if !id.valid(time.Now()) {
+			return fmt.Errorf("the identity expired and the server cannot be reached: %w", err)
+		}
+		wait := jitter(delay)
+		logger.WarnContext(ctx, "cannot reach the server, and the client will try again", "error", err, "retry_in", wait)
+		if !waitForRetry(ctx, wait) {
+			return nil
+		}
+	}
 }
 
 // pingServer pings the server and takes the reconcile interval from the response.

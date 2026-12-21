@@ -116,7 +116,7 @@ Without `server.oidc.issuer`, the admin API and the web UI are off.
 |---|---|---|---|
 | `client.server` | `--server` | | Required. The address of the server as `host:port`, for example `intercert.example.com:6300`. The port is required. The host is also the TLS server name. The client does not start if the value has no host or a bad port. |
 | `client.storage` | `-s`, `--storage` | `~/.intercert/client-data` | Directory for the identity and the state. |
-| `client.enrollment-key-file` | `--enrollment-key-file` | | File with the enrollment key. The client reads it only to enroll. The service enrolls at the start if the machine has no identity. |
+| `client.enrollment-key-file` | `--enrollment-key-file` | | File with the enrollment key. The client reads it only to enroll. If the file does not exist, the client enrolls without a key. If the server does not accept the key, the client enrolls again without it. If the policy denies the machine without a key, the client asks again each hour. The service enrolls at the start if the machine has no identity. |
 | `client.server-ca-file` | `--server-ca-file` | the system roots | PEM file with the CA certificates for the server certificate. |
 | `client.metrics-addr` | `--metrics-addr` | | Address of the `/metrics` listener, for example `127.0.0.1:6302`. Off if empty. |
 | `client.retry-period` | `--retry-period` | `336h` | How long the client tries again after a failed certificate request or a failed delivery (an output or a hook). The delay doubles from 1 second to 1 hour. Then the client asks again at each reconcile (each hour by default). |

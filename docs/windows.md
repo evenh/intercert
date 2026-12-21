@@ -18,7 +18,7 @@ msiexec /i intercert-client.msi /qn SERVER=intercert.example.com:6300 ENROLLMENT
 | Property | Meaning |
 |---|---|
 | `SERVER` | Required on a first install. The address of the intercert server as `host:port`, for example `intercert.example.com:6300`. The MSI writes the configuration. |
-| `ENROLLMENT_KEY_FILE` | The path of the file with the enrollment key. The MSI puts this path in the configuration. The client reads the file only to enroll. |
+| `ENROLLMENT_KEY_FILE` | The path of the file with the enrollment key. The MSI puts this path in the configuration. The client reads the file only to enroll. If the file does not exist, the client enrolls without a key. |
 | `SERVER_CA_FILE` | The path of a PEM file with the CA certificates for the server certificate. Use it if the server has a certificate from a private CA. The MSI writes it as `server-ca-file`. |
 
 No property has the enrollment key. Thus the installer log (`msiexec /l*v install.log`) never
@@ -30,7 +30,8 @@ What the MSI does:
 
 - It puts `intercert.exe` in `C:\Program Files\intercert`.
 - It makes the service `intercert` (LocalSystem, automatic start) and starts it if a
-  configuration exists. The service starts again after a failure.
+  configuration exists. The service starts again after a failure, also if the client stops with an
+  error.
 - It makes `C:\ProgramData\intercert` with a protected access list. Only SYSTEM and the
   Administrators have access, as in step 1 of the manual install. The access list applies before
   the MSI writes a file.
@@ -136,7 +137,7 @@ sc.exe create intercert binPath= "C:\intercert\intercert.exe client --service --
 sc.exe description intercert "Gets certificates from the intercert server"
 # Start the service again after a failure: after 1 minute, 1 minute and 5 minutes.
 sc.exe failure intercert reset= 86400 actions= restart/60000/restart/60000/restart/300000
-# Also do this if the client stops with an error, for example if the server is down at boot.
+# Also do this if the client stops with an error.
 sc.exe failureflag intercert 1
 sc.exe start intercert
 ```

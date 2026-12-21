@@ -69,6 +69,12 @@ func Run(ctx context.Context, cfg *config.ClientConfig, userAgent string, logger
 		}
 		wg.Go(func() { serveMetrics(ctx, ln, reg, logger.With("subsystem", "metrics")) })
 	}
+	// The process catches SIGHUP before the first slow step. Without it, a SIGHUP during the
+	// enrollment stops the process.
+	reload, stopReload := notifyReload()
+	defer stopReload()
+	schedule := newReconcileSchedule()
+	wg.Go(func() { reloadOnSignal(ctx, reload, schedule, logger) })
 	if err = ensureIdentity(ctx, cfg, id, userAgent, logger); err != nil {
 		if ctx.Err() != nil {
 			return nil
@@ -84,18 +90,16 @@ func Run(ctx context.Context, cfg *config.ClientConfig, userAgent string, logger
 	defer conn.Close()
 
 	client := api.NewCertificateIssuerServiceClient(conn)
-	schedule := newReconcileSchedule()
-	if err = pingServer(ctx, client, schedule); err != nil {
-		if ctx.Err() != nil {
-			return nil
-		}
-		return fmt.Errorf("ping intercert at %s: %w", addr, err)
+	if err = pingUntilUp(ctx, client, id, schedule, logger); err != nil {
+		return err
+	}
+	if ctx.Err() != nil {
+		return nil
 	}
 	logger.InfoContext(ctx, "the client is running", "address", addr)
 	if len(cfg.Certificates) == 0 {
 		logger.InfoContext(ctx, "the configuration has no certificates to deliver")
 	}
-	wg.Go(func() { reloadOnSignal(ctx, schedule, logger) })
 	identityErr := make(chan error, 1)
 	wg.Go(func() {
 		if renewErr := renewIdentity(ctx, api.NewEnrollmentServiceClient(conn), id, logger.With("subsystem", "identity")); renewErr != nil {

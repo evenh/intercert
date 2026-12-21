@@ -198,6 +198,78 @@ func TestEnrollWaitsWhenDenied(t *testing.T) {
 	})
 }
 
+// keyEnrollment is an EnrollmentServiceClient that rejects an enrollment key with Unauthenticated
+// and fails the first unavailable calls with Unavailable.
+type keyEnrollment struct {
+	*fakeEnrollment
+
+	unavailable int
+	calls       int
+}
+
+func (k *keyEnrollment) Enroll(ctx context.Context, in *api.EnrollRequest, opts ...grpc.CallOption) (*api.EnrollResponse, error) {
+	k.calls++
+	if k.unavailable > 0 {
+		k.unavailable--
+		return nil, status.Error(codes.Unavailable, "down")
+	}
+	if md, _ := metadata.FromOutgoingContext(ctx); len(md.Get("authorization")) > 0 {
+		return nil, status.Error(codes.Unauthenticated, "unknown enrollment key")
+	}
+	return k.fakeEnrollment.Enroll(ctx, in, opts...)
+}
+
+func TestReadEnrollmentKeyMissingFile(t *testing.T) {
+	t.Parallel()
+	key, err := readEnrollmentKey(filepath.Join(t.TempDir(), "removed"))
+	if err != nil || key != "" {
+		t.Fatalf("readEnrollmentKey of a missing file = %q, %v, want an empty key and no error", key, err)
+	}
+}
+
+// TestEnrollWithoutRejectedKey makes sure that the client enrolls again without a key that the
+// server does not accept.
+func TestEnrollWithoutRejectedKey(t *testing.T) {
+	t.Parallel()
+	ca := testIdentityCA(t)
+	id, err := loadIdentity(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	fake := &keyEnrollment{fakeEnrollment: &fakeEnrollment{ca: ca, states: []api.EnrollmentState{api.EnrollmentState_ENROLLMENT_STATE_APPROVED}}}
+	if err = enrollUntilAccepted(t.Context(), fake, id, enrollment{hostname: "web1", key: "old"}, slog.New(slog.DiscardHandler)); err != nil {
+		t.Fatal(err)
+	}
+	if fake.calls != 2 {
+		t.Errorf("Enroll calls = %d, want 2", fake.calls)
+	}
+}
+
+// TestEnrollRetriesWhenUnavailable makes sure that the client waits and tries again if the server
+// cannot be reached.
+func TestEnrollRetriesWhenUnavailable(t *testing.T) {
+	t.Parallel()
+	ca := testIdentityCA(t)
+	dir := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		id, err := loadIdentity(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fake := &keyEnrollment{
+			fakeEnrollment: &fakeEnrollment{ca: ca, states: []api.EnrollmentState{api.EnrollmentState_ENROLLMENT_STATE_APPROVED}},
+			unavailable:    2,
+		}
+		start := time.Now()
+		if err = enrollUntilAccepted(t.Context(), fake, id, enrollment{hostname: "web1"}, slog.New(slog.DiscardHandler)); err != nil {
+			t.Fatal(err)
+		}
+		if fake.calls != 3 || time.Since(start) <= 0 {
+			t.Errorf("Enroll calls = %d after %v, want 3 after a wait", fake.calls, time.Since(start))
+		}
+	})
+}
+
 func TestLoadIdentityKeepsTheKey(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -353,6 +425,48 @@ func TestRenewIdentityStopsWhenExpired(t *testing.T) {
 		time.Sleep(time.Until(id.cert.Load().Leaf.NotAfter) + time.Hour)
 		if err = renewIdentity(t.Context(), fake, id, slog.New(slog.DiscardHandler)); err == nil {
 			t.Fatal("renewIdentity returned nil for an expired identity")
+		}
+	})
+}
+
+// downIssuer is a client of the issuer service that cannot reach the server.
+type downIssuer struct {
+	api.CertificateIssuerServiceClient
+}
+
+func (downIssuer) Ping(context.Context, *api.PingRequest, ...grpc.CallOption) (*api.PingResponse, error) {
+	return nil, status.Error(codes.Unavailable, "down")
+}
+
+// TestPingUntilUpReturnsWhenIdentityExpires makes sure that a client that cannot reach the server
+// returns an error when its identity expires, so that the service manager starts it again.
+func TestPingUntilUpReturnsWhenIdentityExpires(t *testing.T) {
+	t.Parallel()
+	ca := testIdentityCA(t)
+	dir := t.TempDir()
+	synctest.Test(t, func(t *testing.T) {
+		id, err := loadIdentity(dir)
+		if err != nil {
+			t.Fatal(err)
+		}
+		fake := &fakeEnrollment{ca: ca, states: []api.EnrollmentState{api.EnrollmentState_ENROLLMENT_STATE_APPROVED}}
+		if err = enroll(t.Context(), fake, id, enrollment{hostname: "web1"}, slog.New(slog.DiscardHandler)); err != nil {
+			t.Fatal(err)
+		}
+		fake.lifetime = time.Hour
+		res, err := fake.RenewIdentity(t.Context(), &api.RenewIdentityRequest{})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = id.setCertificate(res.GetIdentityCertificate()); err != nil {
+			t.Fatal(err)
+		}
+		err = pingUntilUp(t.Context(), downIssuer{}, id, newReconcileSchedule(), slog.New(slog.DiscardHandler))
+		if err == nil {
+			t.Fatal("pingUntilUp returned nil, want an error after the identity expired")
+		}
+		if id.valid(time.Now()) {
+			t.Error("pingUntilUp returned before the identity expired")
 		}
 	})
 }

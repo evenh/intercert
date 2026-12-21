@@ -549,7 +549,8 @@ A client gets the settings in the response of each ping, so a change reaches it 
 The reconcile is the second protection for a renewal that the client did not get as an event. The
 client also reconciles at start and after each new renewal stream. A short interval gives a smaller
 delay for a missed event, and more calls to the server. A client that cannot reach the server
-keeps its last value.
+keeps its last value. At start, the client waits and asks again with a backoff of up to 5 minutes,
+and does not exit.
 
 ### Roles
 

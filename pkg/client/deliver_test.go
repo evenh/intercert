@@ -335,3 +335,16 @@ func TestStatus(t *testing.T) {
 		t.Error("newDelivery accepted a check address without a host")
 	}
 }
+
+// TestBundleValidity makes sure that a certificate that is not yet valid is accepted, because the
+// machine clock can be behind, and that an expired certificate is rejected.
+func TestBundleValidity(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	if _, err := bundle("example.com", testCertificate(t, now.Add(2*time.Hour), now.Add(48*time.Hour))); err != nil {
+		t.Errorf("bundle of a certificate with a future NotBefore: %v", err)
+	}
+	if _, err := bundle("example.com", testCertificate(t, now.Add(-48*time.Hour), now.Add(-time.Hour))); err == nil {
+		t.Error("bundle of an expired certificate returned nil")
+	}
+}
