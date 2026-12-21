@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"io/fs"
 	"log/slog"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -58,7 +59,13 @@ type AdminService struct {
 	logger *slog.Logger
 	// background has the key replacements that continue after RevokeMachine returns.
 	background sync.WaitGroup
+	// stopping is closed when the server stops. The key replacements stop then. A nil channel
+	// means that they never stop.
+	stopping <-chan struct{}
 }
+
+// backgroundWait is the longest time that the server waits for the key replacements at shutdown.
+const backgroundWait = 3 * time.Second
 
 // certificateFunc returns the leaf certificate that intercert has now for a DNS name, or
 // [fs.ErrNotExist].
@@ -75,6 +82,57 @@ func NewAdminService(
 	logger *slog.Logger,
 ) *AdminService {
 	return &AdminService{db: db, certificate: certificate, checks: checks, renew: renew, logger: logger}
+}
+
+// nameQueue has the names that wait for a key replacement.
+type nameQueue struct {
+	mu    sync.Mutex
+	names []string
+}
+
+// take returns the next name, or false if there is none.
+func (q *nameQueue) take() (string, bool) {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if len(q.names) == 0 {
+		return "", false
+	}
+	name := q.names[0]
+	q.names = q.names[1:]
+	return name, true
+}
+
+// takeAll returns the remaining names.
+func (q *nameQueue) takeAll() []string {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	names := q.names
+	q.names = nil
+	return names
+}
+
+// stopped reports whether the server is stopping.
+func (s *AdminService) stopped() bool {
+	select {
+	case <-s.stopping:
+		return true
+	default:
+		return false
+	}
+}
+
+// waitBackground waits until the key replacements end, but not longer than backgroundWait.
+func (s *AdminService) waitBackground() {
+	done := make(chan struct{})
+	go func() {
+		s.background.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(backgroundWait):
+		s.logger.Warn("the key replacements did not end before the server stopped")
+	}
 }
 
 // require returns the principal of the call if it has at least role r.
@@ -198,11 +256,37 @@ func (s *AdminService) RevokeMachine(ctx context.Context, req *api.RevokeMachine
 	}
 	p, _ := principalFrom(ctx) // decideMachine made sure that the call has a principal.
 	bg := context.WithoutCancel(ctx)
+	q := &nameQueue{names: slices.Clone(res.GetRenewingNames())}
+	done := make(chan struct{})
 	// ponytail: one name after the other, so that a machine with many names does not start many
-	// ACME orders at once. Each name can take up to renewTimeout.
+	// ACME orders at once. Each name can take up to renewTimeout. The name in progress finishes
+	// when the server stops, because a stop must not leave a certificate unrevoked.
 	s.background.Go(func() {
-		for _, name := range res.GetRenewingNames() {
+		defer close(done)
+		for !s.stopped() {
+			name, ok := q.take()
+			if !ok {
+				return
+			}
+			if s.stopped() { // The server stopped after take. The stop goroutine does not see this name.
+				s.auditKeyReplacement(bg, p, m.GetId(), name, "replace_key_failed", "the server stopped before the key replacement")
+				return
+			}
 			s.replaceKey(bg, p, m.GetId(), name)
+		}
+	})
+	// When the server stops, the audit gets an entry for each name at once. The name in progress
+	// can take minutes, and the process does not wait for it.
+	s.background.Go(func() {
+		select {
+		case <-s.stopping:
+		case <-done:
+		}
+		if !s.stopped() {
+			return
+		}
+		for _, name := range q.takeAll() {
+			s.auditKeyReplacement(bg, p, m.GetId(), name, "replace_key_failed", "the server stopped before the key replacement")
 		}
 	})
 	return res, nil
@@ -242,6 +326,11 @@ func (s *AdminService) replaceKey(ctx context.Context, p principal, machineID, n
 		s.logger.InfoContext(ctx, "replaced the key of a name of a compromised machine",
 			"dns_name", name, "machine_id", machineID, "detail", detail)
 	}
+	s.auditKeyReplacement(ctx, p, machineID, name, action, detail)
+}
+
+// auditKeyReplacement writes the audit entry of a key replacement. It does not stop if ctx is done.
+func (s *AdminService) auditKeyReplacement(ctx context.Context, p principal, machineID, name, action, detail string) {
 	auditCtx, cancel := writeContext(ctx)
 	defer cancel()
 	if auditErr := store.RecordAdminAction(auditCtx, s.db, store.AdminAction{

@@ -269,7 +269,8 @@ func acmeProblem(err error) (string, time.Time) {
 // pauseBeforeOrder is the CertMagic OnEvent function that stops an order for a name that waits.
 // CertMagic emits cert_obtaining before each new order and each renewal, and an error stops it.
 // The error has ErrNoRetry, so that CertMagic does not try again at once. The next check of
-// the expiry tries again.
+// the expiry tries again, but only for a certificate in the cache. For the first order of the
+// server certificate, serverCertificate starts a goroutine that tries again after the pause.
 func pauseBeforeOrder(ctx context.Context, db *sql.DB, logger *slog.Logger, event string, data map[string]any) error {
 	if event != eventObtaining {
 		return nil

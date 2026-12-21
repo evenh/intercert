@@ -2,9 +2,11 @@ package server
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"net"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"google.golang.org/grpc"
@@ -88,4 +90,47 @@ func TestWaitingTakesQueueOnce(t *testing.T) {
 	if open || len(batch) != 2 || batch[0].GetDnsName() != "a" || batch[1].GetDnsName() != "b" {
 		t.Errorf("waiting = %v, open %v, want a and b, closed", batch, open)
 	}
+}
+
+// TestObtainUntilReadyCapsLongPause makes sure that the first order comes after store.PauseBase
+// and not after a long pause, so that the function sees a pause that an administrator removed.
+func TestObtainUntilReadyCapsLongPause(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		start := time.Now()
+		var first time.Duration
+		obtainUntilReady(t.Context(), func() bool { return first != 0 },
+			func(context.Context) time.Duration { return 10 * store.PauseBase },
+			func(context.Context) error {
+				first = time.Since(start)
+				return nil
+			}, slog.New(slog.DiscardHandler))
+		if first != store.PauseBase {
+			t.Errorf("first obtain after %v, want %v", first, store.PauseBase)
+		}
+	})
+}
+
+// TestObtainUntilReady makes sure that the server orders its certificate again after a failure,
+// and stops when it has the certificate.
+func TestObtainUntilReady(t *testing.T) {
+	t.Parallel()
+	synctest.Test(t, func(t *testing.T) {
+		calls := 0
+		have := false
+		start := time.Now()
+		obtainUntilReady(t.Context(), func() bool { return have },
+			func(context.Context) time.Duration { return store.PauseBase },
+			func(context.Context) error {
+				calls++
+				if calls < 3 {
+					return errors.New("paused")
+				}
+				have = true
+				return nil
+			}, slog.New(slog.DiscardHandler))
+		if calls != 3 || time.Since(start) != 3*store.PauseBase {
+			t.Errorf("obtain calls = %d after %v, want 3 after %v", calls, time.Since(start), 3*store.PauseBase)
+		}
+	})
 }

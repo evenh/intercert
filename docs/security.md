@@ -310,6 +310,10 @@ that do not use the new key.
      certificate that works.
 3. The names of a machine are the names that it reported, the names that an administrator
    allowed for it and the names that it ordered. The renewals continue after the command returns.
+   If the process stops before the renewal of a name ends, the name has no entry. Read
+   `replace_key` for each name, and revoke again if one is missing.
+   If the server stops first, it does not start the remaining renewals. It writes
+   `replace_key_failed` with the detail "the server stopped before the key replacement".
 4. Read the result in the audit: `replace_key` or `replace_key_failed` with the reason, one entry
    for each name. If a name failed, revoke the machine as compromised again.
 5. The limits of the CA and the limit of one forced renewal of a name each hour apply.

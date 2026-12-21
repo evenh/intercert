@@ -255,6 +255,14 @@ each DNS name.
   - A metric label must never be a serial number, a fingerprint, a machine ID or another value
     with many members. Use a DNS name or a fixed state. `dbCollector` reads the database at most each
     30 seconds.
+- A CertMagic lock has a lease of 5 minutes, which a refresh extends each 20 seconds. If the refresh
+  finds that the replica does not hold the lock (`errLockLost`), it logs an error and stops.
+- The server must start when the OIDC issuer is down. `tokenVerifier` gets the discovery document at
+  the first use after the issuer is up. Until then, admin calls give `Unavailable` and the web UI gives 503.
+- If the first order of the server certificate fails, `obtainUntilReady` orders again after the pause.
+- The key replacements of a compromised revoke stop when the server stops. Each name that did not
+  start has a `replace_key_failed` audit entry. The name in progress has no entry if the process stops
+  before its renewal ends.
 - Settings that an administrator changes at run time are in the `settings` table
   (`store.LoadSettings`). Do not add a configuration key for such a value. A client gets a setting in
   the response of `Ping`. Each new setting needs a limit in `UpdateSettings` and an audit detail.

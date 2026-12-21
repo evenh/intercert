@@ -191,6 +191,75 @@ func TestCompromisedRevokeReplacesKeys(t *testing.T) { //nolint:paralleltest // 
 	assertKeyAudit(t, db, map[string]string{"*.example.com": "replace_key_failed", "x.example.com": "replace_key_failed"})
 }
 
+// TestRevokeStopsReplacementsAtShutdown makes sure that a key replacement that the stopping server
+// does not start has an audit entry.
+func TestRevokeStopsReplacementsAtShutdown(t *testing.T) { //nolint:paralleltest // NewIssuerService sets a global of CertMagic, and newReplicas sets an environment variable.
+	db := storetest.OpenDB(t)
+	ca := newFakeCA(t, 10*time.Millisecond)
+	r := newReplicas(t, db, ca, 1)[0]
+	m := approvedMachines(t, db, 1)[0]
+	ctx := t.Context()
+	if _, err := r.issuer.IssueCert(withMachine(ctx, m), &api.IssueCertRequest{DnsName: "s.example.com"}); err != nil {
+		t.Fatal(err)
+	}
+	stopping := make(chan struct{})
+	close(stopping)
+	r.admin.stopping = stopping
+	if _, err := r.admin.RevokeMachine(withPrincipal(ctx, roleAdmin), &api.RevokeMachineRequest{MachineId: m.ID, Compromised: true}); err != nil {
+		t.Fatal(err)
+	}
+	r.admin.waitBackground()
+	assertKeyAudit(t, db, map[string]string{"s.example.com": "replace_key_failed"})
+	if got := len(ca.revocations()); got != 0 {
+		t.Errorf("the CA revoked %d certificates, want 0", got)
+	}
+}
+
+// TestRevokeStopsWhileReplacing makes sure that the names that wait have their audit entries at
+// once when the server stops during a replacement, and that the replacement in progress finishes.
+func TestRevokeStopsWhileReplacing(t *testing.T) { //nolint:paralleltest // NewIssuerService sets a global of CertMagic, and newReplicas sets an environment variable.
+	db := storetest.OpenDB(t)
+	ca := newFakeCA(t, 10*time.Millisecond)
+	r := newReplicas(t, db, ca, 1)[0]
+	m := approvedMachines(t, db, 1)[0]
+	ctx := t.Context()
+	for _, name := range []string{"a.example.com", "b.example.com"} {
+		if _, err := r.issuer.IssueCert(withMachine(ctx, m), &api.IssueCertRequest{DnsName: name}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	started, release := make(chan string, 2), make(chan struct{})
+	renew := r.admin.renew
+	r.admin.renew = func(ctx context.Context, name string) error {
+		started <- name
+		<-release
+		return renew(ctx, name)
+	}
+	stopping := make(chan struct{})
+	r.admin.stopping = stopping
+	res, err := r.admin.RevokeMachine(withPrincipal(ctx, roleAdmin), &api.RevokeMachineRequest{MachineId: m.ID, Compromised: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	first := <-started
+	close(stopping)
+	var second string
+	for _, name := range res.GetRenewingNames() {
+		if name != first {
+			second = name
+		}
+	}
+	waitFor(t, 10*time.Second, "the audit entry of the name that waits", func() bool {
+		actions, listErr := store.ListAdminActions(ctx, db, 100)
+		return listErr == nil && slices.ContainsFunc(actions, func(a store.AdminAction) bool {
+			return a.Action == "replace_key_failed" && slices.Equal(a.DNSNames, []string{second})
+		})
+	})
+	close(release)
+	r.admin.background.Wait()
+	assertKeyAudit(t, db, map[string]string{first: "replace_key", second: "replace_key_failed"})
+}
+
 // assertKeyAudit makes sure that the newest audit entry of each name has the action.
 func assertKeyAudit(t *testing.T, db *sql.DB, want map[string]string) {
 	t.Helper()

@@ -55,7 +55,7 @@ spec:
       valueFrom:
         resourceFieldRef: {resource: limits.memory}
   podSettings:
-    terminationGracePeriodSeconds: 30
+    terminationGracePeriodSeconds: 40
     annotations:
       # The PROXY header comes before the TLS of intercert, so no sidecar can be on the port.
       traffic.sidecar.istio.io/excludeInboundPorts: "6300"

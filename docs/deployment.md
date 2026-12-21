@@ -95,7 +95,8 @@ The address is only for the log. It never authorizes a request.
 - Use `/healthz` for the liveness probe and `/readyz` for the readiness probe.
 - At SIGTERM, `/readyz` gives 503 at once. After `server.shutdown-delay`, the gRPC listener
   stops, and the calls in progress have 20 seconds to complete. Give the process at least
-  `shutdown-delay` plus 20 seconds before the platform kills it.
+  `shutdown-delay` plus 25 seconds before the platform kills it. The Skiperator example uses 40
+  seconds for a margin.
 - Run as many replicas as necessary. Locks in the database make sure that only one replica
   gets each certificate.
 - Set `GOMEMLIMIT` to the memory limit of the container.
@@ -128,6 +129,7 @@ of them is for the notification listener. A burst of requests waits for a free c
 | A replica stops during an ACME order (killed, out of memory, lost node) | The lock of the certificate has a lease of 5 minutes, which is longer than a usual failover of Postgres. A replica that loses the lock logs an error and stops the refresh. Another replica gets the lock after the lease ends and starts a new order. The CA can count the first order. | Nothing. Look at the Insights page if orders fail. |
 | SIGTERM during an ACME order | The server does not wait for an order. After the grace period, the process stops, and the effect is the same as above. | Give the pod `shutdown-delay` plus 25 seconds, at least. The example uses 40 seconds for a margin. |
 | A replica stops during a forced renewal | The claim of the name has a lease of 1 minute, and the replica extends it each 20 seconds. After the replica stops, another replica can claim the name in not more than 1 minute. The automatic renewal is not affected. | Wait 1 minute. |
+| The ACME order of the server certificate fails at the start | The server continues to run, and `/readyz` gives 503. The failed order pauses the name. The server orders again after the pause. | Read the log and the Insights page. Remove the pause if the cause is fixed. |
 | Postgres restarts or fails over | Requests fail with `Unavailable`, and `/readyz` gives 503. The notification listener connects again with a delay of 1 to 30 seconds. | Nothing. After the new connection, the replica sends again the renewals of the time without a connection. |
 | The network drops the connection of the listener without a close | The listener pings the connection each 20 seconds, and connects again if the ping takes more than 10 seconds. It then sends again the renewals of the last minutes. | Nothing. |
 | The renewing replica cannot send the notification | It tries 3 times. Other replicas can miss the renewal if all tries fail. | Nothing. The clients get the renewal at the next reconcile (each hour), or when the stream connects again. |

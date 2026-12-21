@@ -75,11 +75,14 @@ func run(ctx context.Context, cfg *config.ServerConfig, userAgent string, logger
 	// Each replica listens for the renewals and check requests of all replicas and sends them to
 	// its own streams.
 	wg.Go(func() { listen(ctx, db, storage, issuerService, auth, logger.With("component", "notifications")) })
-	wg.Go(func() { pruneHistory(ctx, db, cfg.HistoryRetention, logger.With("component", "retention")) })
-	wg.Go(func() { issuerService.notify.run(ctx) })
-	wg.Go(func() { issuerService.notify.watchExpiry(ctx, issuerService.storedCertificate) })
+	startWorkers(ctx, &wg, db, cfg, issuerService, logger)
 	admin := NewAdminService(db, issuerService.storedCertificate, issuerService.checks, issuerService.renewCertificate, logger.With("component", "admin"))
-	admin.revoke = issuerService.revokeCertificate
+	admin.revoke, admin.stopping = issuerService.revokeCertificate, ctx.Done()
+	// cancel comes first, so that the key replacements stop. The audit writes need the database.
+	defer func() {
+		cancel()
+		admin.waitBackground()
+	}()
 	audit := newAuditLog(logger.With("component", "audit"))
 	web, err := newWeb(ctx, cfg.OIDC, auth, admin, storage, audit, logger)
 	if err != nil {
@@ -121,6 +124,13 @@ func run(ctx context.Context, cfg *config.ServerConfig, userAgent string, logger
 		time.AfterFunc(cfg.ShutdownDelay, stopServing)
 	})
 	return serve(stopCtx, s, ln, shutdownTimeout)
+}
+
+// startWorkers starts the history pruning and the notifier in wg.
+func startWorkers(ctx context.Context, wg *sync.WaitGroup, db *sql.DB, cfg *config.ServerConfig, issuer *IssuerService, logger *slog.Logger) {
+	wg.Go(func() { pruneHistory(ctx, db, cfg.HistoryRetention, logger.With("component", "retention")) })
+	wg.Go(func() { issuer.notify.run(ctx) })
+	wg.Go(func() { issuer.notify.watchExpiry(ctx, issuer.storedCertificate) })
 }
 
 // openStorage opens the database and the encrypted CertMagic storage in it. The caller closes
@@ -182,7 +192,14 @@ func listen(ctx context.Context, db *sql.DB, storage *store.PostgresStorage, iss
 		}
 	}, func(ctx context.Context, since time.Time) error {
 		auth.forget("") // A lost notification can be a revoke.
-		return issuer.renewals.deliverChanged(ctx, db, since, logger)
+		if err := issuer.renewals.deliverChanged(ctx, db, since, logger); err != nil {
+			return err
+		}
+		// A lost notification can also be a reconcile request. The streams ask for all names again
+		// after the spread delay. This runs only after a gap that worked, so that a failing gap does
+		// not make a herd of reconciles at each new connection.
+		issuer.renewals.deliverReconcile("")
+		return nil
 	})
 }
 
@@ -287,7 +304,58 @@ func serverCertificate(
 	}
 	name := strings.ToLower(cfg.Hostname)
 	hasCertificate := func() bool { return len(issuer.cache.AllMatchingCertificates(name)) > 0 }
+	// A failed first order pauses the name, and CertMagic then stops its tries. CertMagic renews
+	// only the certificates that it has in the cache, so this goroutine orders again.
+	wg.Go(func() {
+		paused := func(ctx context.Context) *store.ACMEPause {
+			pause, err := store.ACMEPauseOf(ctx, issuer.db, name)
+			if err != nil {
+				return nil
+			}
+			return pause
+		}
+		obtainUntilReady(ctx, hasCertificate, func(ctx context.Context) time.Duration {
+			if pause := paused(ctx); pause != nil {
+				return time.Until(pause.Until)
+			}
+			return store.PauseBase
+		}, func(ctx context.Context) error {
+			if paused(ctx) != nil {
+				return nil // An administrator or a later failure made a new pause. Wait again.
+			}
+			return issuer.magic.ManageSync(ctx, []string{cfg.Hostname})
+		}, logger.With("component", "tls"))
+	})
 	return issuer.magic.GetCertificate, hasCertificate, nil
+}
+
+// minObtainWait is the shortest wait between two orders of the server certificate.
+const minObtainWait = time.Minute
+
+// obtainUntilReady calls obtain until hasCertificate is true or ctx is done. Before each try, it
+// waits for the time that wait returns, but not less than minObtainWait and not more than
+// store.PauseBase. The short limit makes sure that the function sees a pause that an administrator
+// removed. The pause of a failed order is also in pauseBeforeOrder, so the pause still applies.
+func obtainUntilReady(
+	ctx context.Context,
+	hasCertificate func() bool,
+	wait func(context.Context) time.Duration,
+	obtain func(context.Context) error,
+	logger *slog.Logger,
+) {
+	for !hasCertificate() {
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(min(max(wait(ctx), minObtainWait), store.PauseBase)):
+		}
+		if hasCertificate() {
+			return
+		}
+		if err := obtain(ctx); err != nil && ctx.Err() == nil {
+			logger.WarnContext(ctx, "cannot get the server certificate, and the server will try again", "error", err)
+		}
+	}
 }
 
 // serverTLSConfig returns the TLS configuration of the gRPC listener. A client certificate is
