@@ -44,9 +44,9 @@ secret itself is never a key.
 | `server.http-addr` | `--http-addr` | `:6301` | Address of the HTTP listener: the web UI, `/healthz` and `/readyz`. |
 | `server.metrics-addr` | `--metrics-addr` | `:6302` | Address of the `/metrics` listener. The listener has no authentication, so let only Prometheus reach it. Off if empty. |
 | `server.trusted-proxies` | `--trusted-proxies` | | Networks (CIDR) that can send a PROXY v2 header, for example `[10.0.0.0/8]`. Without it, the server refuses each header. |
-| `server.shutdown-delay` | `--shutdown-delay` | `5s` | Time between SIGTERM and the stop of the gRPC listener. In this time `/readyz` gives 503. |
+| `server.shutdown-delay` | `--shutdown-delay` | `5s` | Time between SIGTERM and the stop of the gRPC listener and the HTTP listeners. In this time `/readyz` gives 503. |
 | `server.hostname` | `--hostname` | | DNS name of the server. Without a certificate file, the server gets its own certificate for this name, and the policy denies this name and each wildcard that covers it to all machines. |
-| `server.tls-cert-file` | `--tls-cert-file` | | PEM file with the server certificate. Set it with `server.tls-key-file`. |
+| `server.tls-cert-file` | `--tls-cert-file` | | PEM file with the server certificate. Set it with `server.tls-key-file`. The server reads the file again each minute. It keeps the current certificate if the new pair is not valid or has expired, and writes an error to the log. |
 | `server.tls-key-file` | `--tls-key-file` | | PEM file with the key of the server certificate. |
 | `server.identity-ca-cert-file` | `--identity-ca-cert-file` | | PEM file with the identity CA. Without it, the server makes a CA and keeps it in the database. |
 | `server.identity-ca-key-file` | `--identity-ca-key-file` | | PEM file with the key of the identity CA. |

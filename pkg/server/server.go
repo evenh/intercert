@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/caddyserver/certmagic"
+	"github.com/prometheus/client_golang/prometheus"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/credentials"
@@ -69,6 +70,10 @@ func run(ctx context.Context, cfg *config.ServerConfig, userAgent string, logger
 	defer wg.Wait()
 	ctx, cancel := context.WithCancel(ctx) // Stops the goroutines in wg when Run returns.
 	defer cancel()
+	// stopCtx ends ShutdownDelay after ctx. The HTTP listeners and the gRPC listener use it, so that
+	// /readyz gives 503 during the delay. It ends before wg.Wait and before the database closes.
+	stopCtx, stopServing := context.WithCancel(context.WithoutCancel(ctx))
+	defer stopServing()
 	auth := newAuthenticator(func(ctx context.Context, id, ip string) (store.Machine, error) {
 		return store.SeenMachine(ctx, db, id, ip)
 	}, logger.With("component", "auth"))
@@ -76,8 +81,7 @@ func run(ctx context.Context, cfg *config.ServerConfig, userAgent string, logger
 	// its own streams.
 	wg.Go(func() { listen(ctx, db, storage, issuerService, auth, logger.With("component", "notifications")) })
 	startWorkers(ctx, &wg, db, cfg, issuerService, logger)
-	admin := NewAdminService(db, issuerService.storedCertificate, issuerService.checks, issuerService.renewCertificate, logger.With("component", "admin"))
-	admin.revoke, admin.stopping = issuerService.revokeCertificate, ctx.Done()
+	admin := newServerAdmin(ctx, db, issuerService, logger)
 	// cancel comes first, so that the key replacements stop. The audit writes need the database.
 	defer func() {
 		cancel()
@@ -90,11 +94,12 @@ func run(ctx context.Context, cfg *config.ServerConfig, userAgent string, logger
 	}
 	// The server does not wait for its certificate. Until the certificate is available, TLS
 	// handshakes fail and /readyz gives 503.
-	getCertificate, hasCertificate, err := serverCertificate(ctx, &wg, cfg, issuerService, logger)
+	reg := newRegistry()
+	getCertificate, hasCertificate, err := serverCertificate(ctx, &wg, reg, cfg, issuerService, logger)
 	if err != nil {
 		return err
 	}
-	health, grpcMetrics, err := startHTTP(ctx, &wg, cfg, db, issuerService, web, hasCertificate, logger)
+	health, grpcMetrics, err := startHTTP(stopCtx, &wg, reg, cfg, db, issuerService, web, hasCertificate, logger)
 	if err != nil {
 		return err
 	}
@@ -115,15 +120,21 @@ func run(ctx context.Context, cfg *config.ServerConfig, userAgent string, logger
 		logger.With("component", "grpc"))
 	logger.InfoContext(ctx, "listening", "port", cfg.Port, "http_addr", cfg.HTTPAddr, "metrics_addr", cfg.MetricsAddr)
 
-	// At shutdown, /readyz gives 503 at once. GracefulStop comes after ShutdownDelay, so load
-	// balancers have time to stop sending new connections.
-	stopCtx, stopServing := context.WithCancel(context.WithoutCancel(ctx))
-	defer stopServing()
+	// At shutdown, /readyz gives 503 at once. GracefulStop and the stop of the HTTP listeners come
+	// after ShutdownDelay, so load balancers have time to stop sending new connections.
 	context.AfterFunc(ctx, func() {
 		health.draining.Store(true)
 		time.AfterFunc(cfg.ShutdownDelay, stopServing)
 	})
 	return serve(stopCtx, s, ln, shutdownTimeout)
+}
+
+// newServerAdmin returns the admin service of the server. Its key replacements and forced renewals
+// stop when ctx is canceled.
+func newServerAdmin(ctx context.Context, db *sql.DB, issuer *IssuerService, logger *slog.Logger) *AdminService {
+	admin := NewAdminService(db, issuer.storedCertificate, issuer.checks, issuer.renewCertificate, logger.With("component", "admin"))
+	admin.revoke, admin.stopping = issuer.revokeCertificate, ctx.Done()
+	return admin
 }
 
 // startWorkers starts the history pruning and the notifier in wg.
@@ -190,25 +201,23 @@ func listen(ctx context.Context, db *sql.DB, storage *store.PostgresStorage, iss
 		default:
 			issuer.checks.handle(channel, payload)
 		}
-	}, func(ctx context.Context, since time.Time) error {
+	}, func(context.Context) error {
 		auth.forget("") // A lost notification can be a revoke.
-		if err := issuer.renewals.deliverChanged(ctx, db, since, logger); err != nil {
-			return err
-		}
-		// A lost notification can also be a reconcile request. The streams ask for all names again
-		// after the spread delay. This runs only after a gap that worked, so that a failing gap does
-		// not make a herd of reconciles at each new connection.
+		// A lost notification can also be a renewal or a reconcile request. The streams ask for all
+		// names again after the spread delay, and the server sends all certificates that it has.
 		issuer.renewals.deliverReconcile("")
 		return nil
 	})
 }
 
-// startHTTP starts the HTTP listener and the metrics listener in wg. It returns the readiness
+// startHTTP starts the HTTP listener and the metrics listener in wg. They stop when ctx is
+// canceled. It returns the readiness
 // for /readyz and the metrics of the gRPC listener. hasCertificate tells if the server
 // certificate is available. If MetricsAddr is empty, the metrics listener is off.
 func startHTTP(
 	ctx context.Context,
 	wg *sync.WaitGroup,
+	reg *prometheus.Registry,
 	cfg *config.ServerConfig,
 	db *sql.DB,
 	issuer *IssuerService,
@@ -216,7 +225,6 @@ func startHTTP(
 	hasCertificate func() bool,
 	logger *slog.Logger,
 ) (*readiness, *grpcMetrics, error) {
-	reg := newRegistry()
 	reg.MustRegister(issuer.collectors()...)
 	reg.MustRegister(newDBCollector(db, issuer.storedCertificate, logger.With("component", "metrics")))
 	health := &readiness{db: db, hasCertificate: hasCertificate}
@@ -279,6 +287,7 @@ func identityCA(ctx context.Context, cfg *config.ServerConfig, storage certmagic
 func serverCertificate(
 	ctx context.Context,
 	wg *sync.WaitGroup,
+	reg prometheus.Registerer,
 	cfg *config.ServerConfig,
 	issuer *IssuerService,
 	logger *slog.Logger,
@@ -288,6 +297,7 @@ func serverCertificate(
 		if err != nil {
 			return nil, nil, err
 		}
+		reg.MustRegister(f.collector())
 		wg.Go(func() { f.run(ctx, certFileReloadInterval) })
 		return f.getCertificate, func() bool { return true }, nil
 	}

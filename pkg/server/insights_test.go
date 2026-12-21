@@ -149,24 +149,108 @@ func TestBlockedBy(t *testing.T) {
 	for _, tt := range []struct {
 		name   string
 		events []store.ACMEEvent
+		orders []store.ACMEOrder // The orders that run now.
 		target string
 		want   string // A part of the reason. Empty if no limit blocks.
 	}{
-		{"none", many(3, "a.example.com", true, time.Minute), "a.example.com", ""},
-		{"orders", many(ordersLimit, "x.example.org", true, time.Minute), "a.example.com", "last 3 hours"},
-		{"old orders", many(ordersLimit, "x.example.org", true, 4*time.Hour), "a.example.com", ""},
-		{"domain", many(domainLimit, "b.example.com", true, 24*time.Hour), "a.example.com", "certificates for example.com"},
-		{"other domain", many(domainLimit, "b.example.net", true, 24*time.Hour), "a.example.com", ""},
-		{"same name", many(duplicateLimit, "A.example.com", true, 24*time.Hour), "a.example.com", "certificates for a.example.com"},
-		{"failed", many(validationLimit, "a.example.com", false, 10*time.Minute), "a.example.com", "failed in the last 1 hour"},
-		{"failed other name", many(validationLimit, "b.example.com", false, 10*time.Minute), "a.example.com", ""},
-		{"failed before the CA", many2NoProblem(validationLimit, "a.example.com", 10*time.Minute), "a.example.com", ""},
-		{"failed long ago", many(validationLimit, "a.example.com", false, 2*time.Hour), "a.example.com", ""},
+		{"none", many(3, "a.example.com", true, time.Minute), nil, "a.example.com", ""},
+		{"orders", many(ordersLimit, "x.example.org", true, time.Minute), nil, "a.example.com", "last 3 hours"},
+		{"old orders", many(ordersLimit, "x.example.org", true, 4*time.Hour), nil, "a.example.com", ""},
+		{"domain", many(domainLimit, "b.example.com", true, 24*time.Hour), nil, "a.example.com", "certificates for example.com"},
+		{"other domain", many(domainLimit, "b.example.net", true, 24*time.Hour), nil, "a.example.com", ""},
+		{"same name", many(duplicateLimit, "A.example.com", true, 24*time.Hour), nil, "a.example.com", "certificates for a.example.com"},
+		{"failed", many(validationLimit, "a.example.com", false, 10*time.Minute), nil, "a.example.com", "failed in the last 1 hour"},
+		{"failed other name", many(validationLimit, "b.example.com", false, 10*time.Minute), nil, "a.example.com", ""},
+		{"failed before the CA", many2NoProblem(validationLimit, "a.example.com", 10*time.Minute), nil, "a.example.com", ""},
+		{"failed long ago", many(validationLimit, "a.example.com", false, 2*time.Hour), nil, "a.example.com", ""},
+		{"running orders fill the domain", many(domainLimit-1, "b.example.com", true, 24*time.Hour),
+			[]store.ACMEOrder{{DNSName: "c.example.com", Started: now}}, "a.example.com", "certificates for example.com"},
+		{"running order of the name itself", many(domainLimit-1, "b.example.com", true, 24*time.Hour),
+			[]store.ACMEOrder{{DNSName: "a.example.com", Started: now}}, "a.example.com", ""},
 	} {
-		got := blockedBy(tt.events, tt.target, now)
+		got := blockedBy(tt.events, tt.orders, tt.target, false, now)
 		if (tt.want == "") != (got == "") || !strings.Contains(got, tt.want) {
 			t.Errorf("%s: blockedBy = %q, want %q", tt.name, got, tt.want)
 		}
+	}
+}
+
+// TestBlockedByRenewal makes sure that a renewal does not meet the limits of the account and of the
+// registered domain, but meets the limit of the exact set of names and the limit of failed orders.
+func TestBlockedByRenewal(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	many := func(n int, name string, ok bool) []store.ACMEEvent {
+		var out []store.ACMEEvent
+		for range n {
+			out = append(out, store.ACMEEvent{Time: now.Add(-time.Minute), DNSName: name, Success: ok, Problem: failProblem(ok)})
+		}
+		return out
+	}
+	for _, tt := range []struct {
+		name    string
+		events  []store.ACMEEvent
+		blocked bool // For a renewal. A new order is blocked in each row.
+	}{
+		{"domain", many(domainLimit, "b.example.com", true), false},
+		{"account", many(ordersLimit, "x.example.org", true), false},
+		{"name", many(duplicateLimit, "a.example.com", true), true},
+		{"failed", many(validationLimit, "a.example.com", false), true},
+	} {
+		if got := blockedBy(tt.events, nil, "a.example.com", true, now); (got != "") != tt.blocked {
+			t.Errorf("%s: blockedBy for a renewal = %q, want blocked %t", tt.name, got, tt.blocked)
+		}
+		if got := blockedBy(tt.events, nil, "a.example.com", false, now); got == "" {
+			t.Errorf("%s: blockedBy for a new order gave no limit", tt.name)
+		}
+	}
+}
+
+// TestRenewalsAreNotBlocked makes sure that renewals of names in one domain are admitted beyond
+// the limit of the domain, because the CA does not count a renewal for that limit.
+func TestRenewalsAreNotBlocked(t *testing.T) {
+	t.Parallel()
+	now := time.Now()
+	var events []store.ACMEEvent
+	for i := range domainLimit + 5 {
+		events = append(events, store.ACMEEvent{Time: now.Add(-time.Hour), DNSName: fmt.Sprintf("n%d.example.com", i), Success: true, Renewal: true})
+	}
+	for i := range domainLimit + 5 {
+		name := fmt.Sprintf("n%d.example.com", i)
+		if got := blockedBy(events, nil, name, true, now); got != "" {
+			t.Fatalf("renewal of %s blocked: %q", name, got)
+		}
+	}
+	if got := blockedBy(events, nil, "new.example.com", false, now); got == "" {
+		t.Error("a new order beyond the limit of the domain must be blocked")
+	}
+}
+
+// TestStoppedOrderGivesNoPause makes sure that an order that the server stopped (context.Canceled)
+// writes no failed event and no pause, and that the record of the running order goes away.
+func TestStoppedOrderGivesNoPause(t *testing.T) {
+	t.Parallel()
+	db := storetest.OpenDB(t)
+	ctx := t.Context()
+	logger := slog.New(slog.DiscardHandler)
+	const name = "stop.example.com"
+	data := map[string]any{"identifier": name, "renewal": true}
+	if err := admitOrder(ctx, db, logger, "cert_obtaining", data); err != nil {
+		t.Fatal(err)
+	}
+	if orders, err := store.ListOrders(ctx, db); err != nil || len(orders) != 1 {
+		t.Fatalf("orders before = %v, %v, want 1", orders, err)
+	}
+	data["error"] = fmt.Errorf("obtain: %w", context.Canceled)
+	recordACMEEvent(ctx, db, nil, logger, "cert_failed", data)
+	if pause, err := store.ACMEPauseOf(ctx, db, name); err != nil || pause != nil {
+		t.Errorf("pause = %v, %v, want none", pause, err)
+	}
+	if events, err := store.ListACMEEvents(ctx, db, time.Now().Add(-time.Hour)); err != nil || len(events) != 0 {
+		t.Errorf("events = %v, %v, want none", events, err)
+	}
+	if orders, err := store.ListOrders(ctx, db); err != nil || len(orders) != 0 {
+		t.Errorf("orders after = %v, %v, want none", orders, err)
 	}
 }
 
@@ -226,7 +310,7 @@ func TestPauseBeforeOrder(t *testing.T) {
 	if err = pauseBeforeOrder(ctx, db, logger, "cert_obtained", obtaining); err != nil {
 		t.Errorf("other events must pass: %v", err)
 	}
-	if why, blockErr := acmeBlocked(ctx, db, "WEB.example.com"); blockErr != nil || !strings.Contains(why, "wait until") {
+	if why, blockErr := acmeBlocked(ctx, db, "WEB.example.com", false); blockErr != nil || !strings.Contains(why, "wait until") {
 		t.Errorf("acmeBlocked = %q, %v, want the pause", why, blockErr)
 	}
 	recordACMEEvent(ctx, db, nil, logger, "cert_obtained", map[string]any{"identifier": "web.example.com"})

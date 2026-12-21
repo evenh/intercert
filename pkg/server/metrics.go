@@ -125,16 +125,21 @@ func newRegistry() *prometheus.Registry {
 	return reg
 }
 
-// serveHTTP serves h on ln until ctx is canceled.
+// serveHTTP serves h on ln until ctx is canceled. It returns after the shutdown, which takes at
+// most httpShutdownTimeout.
 func serveHTTP(ctx context.Context, ln net.Listener, h http.Handler, logger *slog.Logger) {
 	s := &http.Server{Handler: h, ReadHeaderTimeout: readHeaderTimeout, IdleTimeout: httpIdleTimeout}
+	shutdown := make(chan struct{})
 	stop := context.AfterFunc(ctx, func() {
+		defer close(shutdown)
 		shutdownCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), httpShutdownTimeout)
 		defer cancel()
 		_ = s.Shutdown(shutdownCtx)
 	})
-	defer stop()
 	if err := s.Serve(ln); err != nil && !errors.Is(err, http.ErrServerClosed) {
 		logger.ErrorContext(ctx, "the HTTP listener stopped", "error", err)
+	}
+	if !stop() { // The shutdown started, so Serve returned because of it. Wait for it to end.
+		<-shutdown
 	}
 }

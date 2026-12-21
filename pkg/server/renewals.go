@@ -2,8 +2,6 @@ package server
 
 import (
 	"context"
-	"database/sql"
-	"log/slog"
 	"maps"
 	"math/rand/v2"
 	"slices"
@@ -12,7 +10,6 @@ import (
 	"time"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
-	"github.com/evenh/intercert/pkg/store"
 )
 
 // subscriber is a renewal stream: the machine and the names that it wants.
@@ -200,40 +197,6 @@ func (s *renewalSubscriptions) deliverReconcile(machineID string) {
 		}
 		s.sendAfter(delay, events, names)
 	}
-}
-
-// deliverChanged sends a renewal event for each certificate that changed since the time, to the
-// streams that want it. The listener calls it after a new connection, because the notifications of
-// the time without a connection are lost. A client that already has the certificate ignores the
-// event.
-func (s *renewalSubscriptions) deliverChanged(ctx context.Context, db *sql.DB, since time.Time, logger *slog.Logger) error {
-	keys, err := store.ChangedCertificates(ctx, db, since)
-	if err != nil {
-		return err
-	}
-	for _, key := range keys {
-		name, ok := certificateName(key)
-		if !ok {
-			continue
-		}
-		logger.InfoContext(ctx, "sent a renewal that the listener missed", "dns_name", name)
-		s.deliver(name)
-	}
-	return nil
-}
-
-// certificateName returns the DNS name in the storage key certificates/<issuer>/<name>/<name>.crt.
-// CertMagic writes a wildcard as "wildcard_".
-func certificateName(key string) (string, bool) {
-	parts := strings.Split(key, "/")
-	if len(parts) < 4 {
-		return "", false
-	}
-	name := strings.TrimSuffix(parts[len(parts)-1], ".crt")
-	if rest, ok := strings.CutPrefix(name, "wildcard_"); ok {
-		name = "*" + rest
-	}
-	return name, true
 }
 
 // end closes each stream of the machine on this replica. The handler then makes sure that the

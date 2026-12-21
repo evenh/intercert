@@ -112,6 +112,9 @@ func TestCertMetrics(t *testing.T) {
 	if _, err := store.RecordACMEEvent(ctx, db, store.ACMEEvent{DNSName: "c.example.com", Error: "rate limited", Problem: "rateLimited"}); err != nil {
 		t.Fatal(err)
 	}
+	if err := store.AddPendingRevocation(ctx, db, "a.example.com", "pem", "failed"); err != nil {
+		t.Fatal(err)
+	}
 	a := certs["a.example.com"]
 	renewalStart := a.NotAfter.Add(-time.Duration(float64(a.NotAfter.Sub(a.NotBefore)) * certmagic.DefaultRenewalWindowRatio))
 	reg := prometheus.NewRegistry()
@@ -128,6 +131,7 @@ func TestCertMetrics(t *testing.T) {
 		`intercert_certificates{state="expired"} 1`,
 		`intercert_certificates{state="missing"} 1`,
 		`intercert_acme_paused_names 1`,
+		`intercert_pending_revocations 1`,
 		`intercert_acme_pause_until_timestamp_seconds{name="c.example.com"}`,
 		`intercert_acme_limit_used_ratio{limit="failed_validations"} 0.2`,
 		`intercert_machine_certificates{state="outdated"} 0`,

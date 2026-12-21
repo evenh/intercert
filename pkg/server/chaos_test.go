@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/caddyserver/certmagic"
+	"google.golang.org/grpc/codes"
 
 	api "github.com/evenh/intercert/pkg/api/v1alpha1"
 	"github.com/evenh/intercert/pkg/config"
@@ -41,6 +42,8 @@ type fakeCA struct {
 	orders   atomic.Int32
 	fail     atomic.Bool
 	serial   atomic.Int64
+	// failRevoke makes Revoke fail without a record.
+	failRevoke atomic.Bool
 
 	mu      sync.Mutex
 	revoked map[string]int // serial → reason
@@ -94,6 +97,9 @@ func (f *fakeCA) Issue(ctx context.Context, csr *x509.CertificateRequest) (*cert
 
 // Revoke records the serial of the certificate with the reason.
 func (f *fakeCA) Revoke(_ context.Context, cert certmagic.CertificateResource, reason int) error {
+	if f.failRevoke.Load() {
+		return errors.New("fake CA: cannot revoke")
+	}
 	block, _ := pem.Decode(cert.CertificatePEM)
 	if block == nil {
 		return errors.New("fake CA: the certificate is not PEM")
@@ -151,7 +157,7 @@ func newReplicasChecking(t *testing.T, db *sql.DB, ca *fakeCA, n int, checkEvery
 			t.Fatal(err)
 		}
 		issuer, err := NewIssuerService(&config.ServerConfig{
-			DNSProvider: "digitalocean", Domains: []string{"example.com"}, ExpiryCheckAt: checkEvery,
+			DNSProvider: "digitalocean", Domains: []string{"example.com", "example.net", "example.org"}, ExpiryCheckAt: checkEvery,
 		}, db, storage, "test", logger)
 		if err != nil {
 			t.Fatal(err)
@@ -370,7 +376,8 @@ func checkPair(res *api.IssueCertResponse) error {
 
 // TestManyNamesAtOnce makes sure that a burst of new names on many replicas does not use all
 // the connections of Postgres. A replica that waits for the storage lock of a name must not
-// hold a connection for each name that it waits for.
+// hold a connection for each name that it waits for. The names are in three registered domains,
+// because the orders that run now count against the limit of 50 certificates for each domain.
 func TestManyNamesAtOnce(t *testing.T) { //nolint:paralleltest // NewIssuerService sets a global of CertMagic, and newReplicas sets an environment variable.
 	db := storetest.OpenDB(t)
 	const poolSize = 10 // The default of server.database-max-connections.
@@ -383,7 +390,7 @@ func TestManyNamesAtOnce(t *testing.T) { //nolint:paralleltest // NewIssuerServi
 	var wg sync.WaitGroup
 	var failed atomic.Int32
 	for i := range count {
-		name := fmt.Sprintf("n%d.example.com", i)
+		name := fmt.Sprintf("n%d.%s", i, []string{"example.com", "example.net", "example.org"}[i%3])
 		for _, r := range replicas {
 			wg.Go(func() {
 				// Each machine asks for 10 names, on all 3 replicas.
@@ -412,13 +419,15 @@ func TestManyNamesAtOnce(t *testing.T) { //nolint:paralleltest // NewIssuerServi
 	}
 }
 
-// TestMaintenanceRenewsOnce makes sure that all replicas that hold the same certificate in their
-// caches, and run the maintenance at the same time, make one renewal order in total.
+// TestMaintenanceRenewsOnce makes sure that replicas that hold the same certificate and renew it at
+// the same time make one renewal order in total. The renewal of each replica takes the storage lock
+// and then reads the certificate again. The replica that gets the lock second sees the new
+// certificate, which is not in its renewal window, and does not order.
 func TestMaintenanceRenewsOnce(t *testing.T) { //nolint:paralleltest // NewIssuerService sets a global of CertMagic, and newReplicas sets an environment variable.
 	db := storetest.OpenDB(t)
 	ca := newFakeCA(t, 200*time.Millisecond)
-	ca.lifetime = 2 * time.Hour // Less than a third of it is left soon, and ARI is off.
-	replicas := newReplicas(t, db, ca, 3)
+	ca.lifetime = 2 * time.Minute // The first certificate is in the renewal window at once.
+	replicas := newReplicasChecking(t, db, ca, 3, time.Minute)
 	machines := approvedMachines(t, db, 1)
 	const name = "m.example.com"
 	if _, err := replicas[0].issuer.IssueCert(withMachine(t.Context(), machines[0]), &api.IssueCertRequest{DnsName: name}); err != nil {
@@ -428,30 +437,23 @@ func TestMaintenanceRenewsOnce(t *testing.T) { //nolint:paralleltest // NewIssue
 	if err := store.ReportStatus(t.Context(), db, []store.CertificateStatus{{MachineID: machines[0].ID, DNSName: name}}); err != nil {
 		t.Fatal(err)
 	}
+	ca.lifetime = 0 // The renewed certificate lives 60 days, so it is not in the window.
 	for _, r := range replicas {
 		if _, err := r.issuer.magic.CacheManagedCertificate(t.Context(), name); err != nil {
 			t.Fatal(err)
 		}
-		// A renewal window that has begun: the certificate has 2 hours, and CertMagic renews at a third.
-		r.issuer.magic.RenewalWindowRatio = 0.99
+		r.issuer.magic.RenewalWindowRatio = 0.9
 	}
 	before := ca.orders.Load()
 	var wg sync.WaitGroup
 	for _, r := range replicas {
 		wg.Go(func() {
-			if err := r.issuer.cache.RenewManagedCertificates(t.Context()); err != nil {
-				t.Errorf("RenewManagedCertificates: %v", err)
+			if err := r.issuer.magic.RenewCertSync(t.Context(), name, false); err != nil {
+				t.Errorf("RenewCertSync: %v", err)
 			}
 		})
 	}
 	wg.Wait()
-	// CertMagic renews in background jobs. Wait for the first order, then give a second order
-	// time to show.
-	deadline := time.Now().Add(10 * time.Second)
-	for ca.orders.Load() == before && time.Now().Before(deadline) {
-		time.Sleep(50 * time.Millisecond)
-	}
-	time.Sleep(2 * time.Second)
 	if got := ca.orders.Load() - before; got != 1 {
 		t.Errorf("the replicas made %d renewal orders, want 1", got)
 	}
@@ -507,4 +509,85 @@ func watchConnections(db *sql.DB) (*atomic.Int32, chan struct{}) {
 		}
 	}()
 	return &peak, stop
+}
+
+// TestRevokeDuringOrderGivesNoKey makes sure that a machine that loses its access while the
+// server orders its certificate gets no private key, and that an approved machine still gets one.
+func TestRevokeDuringOrderGivesNoKey(t *testing.T) { //nolint:paralleltest // NewIssuerService sets a global of CertMagic, and newReplicas sets an environment variable.
+	for _, tt := range []struct { //nolint:paralleltest // NewIssuerService sets a global of CertMagic.
+		name string
+		lose func(ctx context.Context, db *sql.DB, id string) error
+		want codes.Code
+	}{
+		{"revoked", func(ctx context.Context, db *sql.DB, id string) error {
+			return store.SetMachineState(ctx, db, id, store.MachineRevoked)
+		}, codes.PermissionDenied},
+		{"deleted", func(ctx context.Context, db *sql.DB, id string) error {
+			return store.DeleteMachine(ctx, db, id)
+		}, codes.PermissionDenied},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			db := storetest.OpenDB(t)
+			ca := newFakeCA(t, 500*time.Millisecond)
+			r := newReplicas(t, db, ca, 1)[0]
+			machines := approvedMachines(t, db, 2)
+			ctx := t.Context()
+			var (
+				res *api.IssueCertResponse
+				err error
+			)
+			done := make(chan struct{})
+			go func() {
+				defer close(done)
+				res, err = r.issuer.IssueCert(withMachine(ctx, machines[0]), &api.IssueCertRequest{DnsName: "x.example.com"})
+			}()
+			waitFor(t, 10*time.Second, "the order did not start", func() bool { return ca.orders.Load() == 1 })
+			// The request has the machine from the cache of the authenticator. Only the database knows
+			// the change.
+			if loseErr := tt.lose(ctx, db, machines[0].ID); loseErr != nil {
+				t.Fatal(loseErr)
+			}
+			<-done
+			if wantCodeOf(err) != tt.want || res.GetPrivateKey() != "" {
+				t.Errorf("IssueCert = %v, key %q, want code %v and no key", err, res.GetPrivateKey(), tt.want)
+			}
+			res, err = r.issuer.IssueCert(withMachine(ctx, machines[1]), &api.IssueCertRequest{DnsName: "x.example.com"})
+			if err != nil || res.GetPrivateKey() == "" {
+				t.Errorf("IssueCert of an approved machine = %v, want a certificate with a key", err)
+			}
+		})
+	}
+}
+
+// TestConcurrentOrdersShareRateLimit makes sure that two replicas cannot both start an order for
+// the last free place of a rate limit of the CA. The check and the record of the order are atomic.
+func TestConcurrentOrdersShareRateLimit(t *testing.T) { //nolint:paralleltest // NewIssuerService sets a global of CertMagic, and newReplicas sets an environment variable.
+	db := storetest.OpenDB(t)
+	ca := newFakeCA(t, 300*time.Millisecond)
+	replicas := newReplicas(t, db, ca, 2)
+	machines := approvedMachines(t, db, 2)
+	ctx := t.Context()
+	for i := range domainLimit - 1 {
+		if _, err := store.RecordACMEEvent(ctx, db, store.ACMEEvent{DNSName: fmt.Sprintf("seed%d.example.com", i), Success: true}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var admitted atomic.Int32
+	var wg sync.WaitGroup
+	for i, name := range []string{"a.example.com", "b.example.com"} {
+		wg.Go(func() {
+			callCtx, cancel := context.WithTimeout(withMachine(ctx, machines[i]), 30*time.Second)
+			defer cancel()
+			if _, err := replicas[i].issuer.IssueCert(callCtx, &api.IssueCertRequest{DnsName: name}); err == nil {
+				admitted.Add(1)
+			}
+		})
+	}
+	wg.Wait()
+	if got := admitted.Load(); got != 1 {
+		t.Errorf("%d new names got a certificate with one free place in the limit, want 1", got)
+	}
+	if got := ca.orders.Load(); got != 1 {
+		t.Errorf("the CA got %d orders, want 1", got)
+	}
 }

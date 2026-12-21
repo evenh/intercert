@@ -9,6 +9,8 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"github.com/prometheus/client_golang/prometheus"
 )
 
 // certFileReloadInterval is the time between two reads of the server certificate files.
@@ -35,8 +37,8 @@ func newFileCertificate(certFile, keyFile string, logger *slog.Logger) (*fileCer
 	return f, nil
 }
 
-// reload reads the files. If the content changed and the new pair is valid, it replaces the
-// current certificate and returns true. If the new pair is not valid, it keeps the current one.
+// reload reads the files. If the content changed and the new pair is valid and has not expired,
+// it replaces the current certificate and returns true. Otherwise it keeps the current one.
 func (f *fileCertificate) reload() (bool, error) {
 	certPEM, err := os.ReadFile(f.certFile)
 	if err != nil {
@@ -55,6 +57,9 @@ func (f *fileCertificate) reload() (bool, error) {
 	cert, err := tls.X509KeyPair(certPEM, keyPEM)
 	if err != nil {
 		return false, fmt.Errorf("parse the server certificate in %s: %w", f.certFile, err)
+	}
+	if notAfter := cert.Leaf.NotAfter; !notAfter.After(time.Now()) {
+		return false, fmt.Errorf("the server certificate in %s expired at %s", f.certFile, notAfter.UTC().Format(time.RFC3339))
 	}
 	f.mu.Lock()
 	f.cert, f.certPEM, f.keyPEM = &cert, certPEM, keyPEM
@@ -86,6 +91,14 @@ func (f *fileCertificate) current() *tls.Certificate {
 	f.mu.RLock()
 	defer f.mu.RUnlock()
 	return f.cert
+}
+
+// collector returns the metric of the expiry of the current server certificate.
+func (f *fileCertificate) collector() prometheus.Collector {
+	return prometheus.NewGaugeFunc(prometheus.GaugeOpts{
+		Name: "intercert_server_certificate_expiry_timestamp_seconds",
+		Help: "End of validity of the server certificate from the certificate file.",
+	}, func() float64 { return float64(f.current().Leaf.NotAfter.Unix()) })
 }
 
 // getCertificate is the tls.Config.GetCertificate function.

@@ -42,6 +42,15 @@ type ACMEPause struct {
 	Reason   string
 }
 
+// EndOrder removes the record of the order that runs for the DNS name. It writes no event and no
+// pause. Use it for an order that stopped before the CA gave a result.
+func EndOrder(ctx context.Context, db Execer, dnsName string) error {
+	if _, err := db.ExecContext(ctx, "DELETE FROM acme_orders WHERE dns_name = $1", strings.ToLower(dnsName)); err != nil {
+		return fmt.Errorf("end the order of %s: %w", dnsName, err)
+	}
+	return nil
+}
+
 // RecordACMEEvent stores the result of an ACME order. A success removes the pause of the name.
 // A failure makes or extends the pause. The result is the pause, or nil.
 func RecordACMEEvent(ctx context.Context, db *sql.DB, e ACMEEvent) (*ACMEPause, error) {
@@ -148,8 +157,41 @@ func StartOrder(ctx context.Context, db Execer, dnsName string, renewal bool) er
 	return nil
 }
 
+// AdmitOrder records that an ACME order for dnsName starts, unless blocked gives a reason. blocked
+// gets the events since since and the orders that run now. The check and the record are one
+// transaction under one lock, so two replicas cannot both start an order for the last free place
+// of a rate limit. If blocked gives a reason, AdmitOrder records nothing and returns the reason.
+func AdmitOrder(
+	ctx context.Context,
+	db *sql.DB,
+	dnsName string,
+	renewal bool,
+	since time.Time,
+	blocked func([]ACMEEvent, []ACMEOrder) string,
+) (string, error) {
+	var why string
+	err := InTx(ctx, db, func(tx *sql.Tx) error {
+		if err := xactLock(ctx, tx, "intercert.acme_orders"); err != nil {
+			return err
+		}
+		events, err := ListACMEEvents(ctx, tx, since)
+		if err != nil {
+			return err
+		}
+		orders, err := ListOrders(ctx, tx)
+		if err != nil {
+			return err
+		}
+		if why = blocked(events, orders); why != "" {
+			return nil
+		}
+		return StartOrder(ctx, tx, dnsName, renewal)
+	})
+	return why, err
+}
+
 // ListOrders returns the orders that run now, the oldest first.
-func ListOrders(ctx context.Context, db *sql.DB) ([]ACMEOrder, error) {
+func ListOrders(ctx context.Context, db Querier) ([]ACMEOrder, error) {
 	orders, err := queryAll(ctx, db, func(rows *sql.Rows) (ACMEOrder, error) {
 		var o ACMEOrder
 		err := rows.Scan(&o.DNSName, &o.Renewal, &o.Started)
@@ -197,7 +239,7 @@ func ListCertificateHistory(ctx context.Context, db *sql.DB) ([]CertificateRecor
 }
 
 // ListACMEEvents returns the events since the time, the newest first.
-func ListACMEEvents(ctx context.Context, db *sql.DB, since time.Time) ([]ACMEEvent, error) {
+func ListACMEEvents(ctx context.Context, db Querier, since time.Time) ([]ACMEEvent, error) {
 	events, err := queryAll(ctx, db, func(rows *sql.Rows) (ACMEEvent, error) {
 		var e ACMEEvent
 		err := rows.Scan(&e.Time, &e.DNSName, &e.Success, &e.Renewal, &e.Error, &e.Problem)
@@ -207,6 +249,18 @@ func ListACMEEvents(ctx context.Context, db *sql.DB, since time.Time) ([]ACMEEve
 		return nil, fmt.Errorf("list ACME events: %w", err)
 	}
 	return events, nil
+}
+
+// ObtainedSince reports whether the server got a certificate for dnsName at or after since.
+func ObtainedSince(ctx context.Context, db Querier, dnsName string, since time.Time) (bool, error) {
+	var found bool
+	err := db.QueryRowContext(ctx,
+		"SELECT EXISTS (SELECT 1 FROM acme_events WHERE dns_name = $1 AND success AND occurred_at >= $2)",
+		strings.ToLower(dnsName), since).Scan(&found)
+	if err != nil {
+		return false, fmt.Errorf("read the certificates of %s: %w", dnsName, err)
+	}
+	return found, nil
 }
 
 // AllowOrder records a new ACME order of a machine for a name. It reports whether the machine

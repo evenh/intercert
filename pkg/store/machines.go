@@ -210,7 +210,8 @@ func MachineDNSNames(ctx context.Context, db Querier, id string) ([]string, erro
 // SetMachineState sets the state of the machine with the ID id. This is the decision of an
 // administrator. If there is no such machine, the error wraps ErrMachineNotFound.
 func SetMachineState(ctx context.Context, db Execer, id string, state MachineState) error {
-	res, err := db.ExecContext(ctx, "UPDATE machines SET state = $2 WHERE id = $1", id, state)
+	res, err := db.ExecContext(ctx,
+		"UPDATE machines SET state = $2, compromised = CASE WHEN $2 = 'revoked' THEN compromised END WHERE id = $1", id, state)
 	if err != nil {
 		return fmt.Errorf("set the state of machine %s: %w", id, err)
 	}
@@ -218,6 +219,30 @@ func SetMachineState(ctx context.Context, db Execer, id string, state MachineSta
 		return fmt.Errorf("set the state of machine %s: %w", id, ErrMachineNotFound)
 	}
 	return nil
+}
+
+// MarkCompromised records the time of a revoke as compromised, if the machine has none. A new
+// revoke as compromised keeps the first time. If there is no such machine, the error wraps
+// ErrMachineNotFound.
+func MarkCompromised(ctx context.Context, db Execer, id string) error {
+	res, err := db.ExecContext(ctx, "UPDATE machines SET compromised = COALESCE(compromised, now()) WHERE id = $1", id)
+	if err != nil {
+		return fmt.Errorf("mark machine %s as compromised: %w", id, err)
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return fmt.Errorf("mark machine %s as compromised: %w", id, ErrMachineNotFound)
+	}
+	return nil
+}
+
+// CompromisedAt returns the time of the first revoke of the machine as compromised. The time is
+// zero if the machine has none.
+func CompromisedAt(ctx context.Context, db Querier, id string) (time.Time, error) {
+	var at sql.NullTime
+	if err := db.QueryRowContext(ctx, "SELECT compromised FROM machines WHERE id = $1", id).Scan(&at); err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, fmt.Errorf("read the compromised time of machine %s: %w", id, err)
+	}
+	return at.Time, nil
 }
 
 // DeleteMachine removes the machine with the ID id. The database removes its names and the

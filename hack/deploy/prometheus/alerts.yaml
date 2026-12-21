@@ -59,6 +59,14 @@ groups:
         annotations:
           summary: "{{ $value }} DNS names wait after a failed ACME order."
           description: The Insights page shows the names, the errors and the end of each wait.
+      - alert: IntercertPendingRevocations
+        # All replicas give the same value, so the rule uses max().
+        expr: max(intercert_pending_revocations) > 0
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: "Compromised certificates that the CA did not revoke: {{ $value }}."
+          description: Revoke the machine as compromised again. The server then revokes the outstanding serials. The audit shows the serials.
       - alert: IntercertHittingRateLimits
         expr: max by (limit) (intercert_acme_limit_used_ratio) > 0.8
         for: 15m
@@ -81,6 +89,15 @@ groups:
         labels: {severity: critical}
         annotations:
           summary: No replica of the intercert server is up.
+      - alert: IntercertServerCertificateExpiresSoon
+        # The metric exists only if server.tls-cert-file is set. Another tool, for example
+        # cert-manager, renews that file. Normal renewals leave more than 7 days.
+        expr: min(intercert_server_certificate_expiry_timestamp_seconds) - time() < 7 * 86400
+        for: 1h
+        labels: {severity: warning}
+        annotations:
+          summary: The server certificate from the file has less than 7 days left.
+          description: The tool that renews the file did not renew it, or the server refused a new file that had expired. Look at the log of the server.
       - alert: IntercertServerErrors
         expr: |
           sum(rate(intercert_grpc_requests_total{code=~"Internal|Unavailable|Unknown"}[5m]))

@@ -46,3 +46,38 @@ tests:
           - exp_labels: {severity: warning, instance: a}
             exp_annotations:
               summary: The client on a got no certificate for more than 2 days.
+  - interval: 1m
+    input_series:
+      # The server certificate ends at 10 days (864000 s). The time of the test starts at 0.
+      - series: intercert_server_certificate_expiry_timestamp_seconds{pod="r1"}
+        values: 864000+0x20000
+    alert_rule_test:
+      - eval_time: 2d
+        alertname: IntercertServerCertificateExpiresSoon
+        exp_alerts: []
+      - eval_time: 4d
+        alertname: IntercertServerCertificateExpiresSoon
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: The server certificate from the file has less than 7 days left.
+              description: The tool that renews the file did not renew it, or the server refused a new file that had expired. Look at the log of the server.
+  - interval: 1m
+    input_series:
+      # One certificate waits for a revoke from 10 minutes to 120 minutes.
+      - series: intercert_pending_revocations{pod="r1"}
+        values: 0x9 1x110 0x10
+    alert_rule_test:
+      - eval_time: 30m
+        alertname: IntercertPendingRevocations
+        exp_alerts: []
+      - eval_time: 90m
+        alertname: IntercertPendingRevocations
+        exp_alerts:
+          - exp_labels: {severity: warning}
+            exp_annotations:
+              summary: "Compromised certificates that the CA did not revoke: 1."
+              description: Revoke the machine as compromised again. The server then revokes the outstanding serials. The audit shows the serials.
+      - eval_time: 130m
+        alertname: IntercertPendingRevocations
+        exp_alerts: []

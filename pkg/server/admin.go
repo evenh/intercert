@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/x509"
 	"database/sql"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -14,6 +15,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/mholt/acmez/v3/acme"
 	"google.golang.org/grpc/codes"
 	"google.golang.org/grpc/status"
 
@@ -119,6 +121,19 @@ func (s *AdminService) stopped() bool {
 	default:
 		return false
 	}
+}
+
+// untilStopped returns a context that ends when ctx ends or when the server stops.
+func (s *AdminService) untilStopped(ctx context.Context) (context.Context, context.CancelFunc) {
+	ctx, cancel := context.WithCancel(ctx)
+	go func() {
+		select {
+		case <-s.stopping:
+			cancel()
+		case <-ctx.Done():
+		}
+	}()
+	return ctx, cancel
 }
 
 // waitBackground waits until the key replacements end, but not longer than backgroundWait.
@@ -251,6 +266,9 @@ func (s *AdminService) RevokeMachine(ctx context.Context, req *api.RevokeMachine
 	if !req.GetCompromised() {
 		return res, nil
 	}
+	if err = store.MarkCompromised(ctx, s.db, m.GetId()); err != nil {
+		return nil, s.unavailable(ctx, err)
+	}
 	if res.RenewingNames, err = s.certificateNames(ctx, m.GetId()); err != nil {
 		return nil, err
 	}
@@ -259,8 +277,8 @@ func (s *AdminService) RevokeMachine(ctx context.Context, req *api.RevokeMachine
 	q := &nameQueue{names: slices.Clone(res.GetRenewingNames())}
 	done := make(chan struct{})
 	// ponytail: one name after the other, so that a machine with many names does not start many
-	// ACME orders at once. Each name can take up to renewTimeout. The name in progress finishes
-	// when the server stops, because a stop must not leave a certificate unrevoked.
+	// ACME orders at once. Each name can take up to renewTimeout. A renewal in progress stops
+	// when the server stops, and its audit entry is replace_key_failed.
 	s.background.Go(func() {
 		defer close(done)
 		for !s.stopped() {
@@ -314,19 +332,127 @@ func (s *AdminService) certificateNames(ctx context.Context, id string) ([]strin
 // replaceKey gets a new key and certificate for name, and then revokes the old certificate at the
 // CA. The other machines with the name get the new certificate through their renewal streams. If
 // the renewal fails, the old certificate stays valid, so that these machines keep a certificate
-// that works. The audit entry records the result, also a failure.
+// that works. Before it replaces the key, it tries again to revoke the certificates that an earlier
+// replacement left (see revokePending). If the server got a certificate for the name after the
+// first revoke of the machine as compromised, the key is already new, so a retry only revokes the
+// pending certificates. The audit entry records the result, also a failure.
 func (s *AdminService) replaceKey(ctx context.Context, p principal, machineID, name string) {
 	action := "replace_key"
-	detail, err := s.renewAndRevoke(ctx, p, name)
+	note := s.revokePending(ctx, name)
+	var detail string
+	var err error
+	if s.keyReplaced(ctx, machineID, name) {
+		detail = "the server already replaced the key"
+	} else {
+		detail, err = s.renewAndRevoke(ctx, p, name)
+	}
 	if err != nil {
-		action, detail = "replace_key_failed", clip(status.Convert(err).Message())
+		action, detail = "replace_key_failed", status.Convert(err).Message()
 		s.logger.ErrorContext(ctx, "cannot replace the key of a name of a compromised machine",
 			"dns_name", name, "machine_id", machineID, "error", err)
 	} else {
 		s.logger.InfoContext(ctx, "replaced the key of a name of a compromised machine",
 			"dns_name", name, "machine_id", machineID, "detail", detail)
 	}
-	s.auditKeyReplacement(ctx, p, machineID, name, action, detail)
+	if note != "" {
+		detail = note + ". " + detail
+	}
+	s.auditKeyReplacement(ctx, p, machineID, name, action, clip(detail))
+}
+
+// keyReplaced reports whether the server got a certificate for name after the first revoke of
+// the machine as compromised. A read error gives false, so that the server renews again.
+func (s *AdminService) keyReplaced(ctx context.Context, machineID, name string) bool {
+	at, err := store.CompromisedAt(ctx, s.db, machineID)
+	if err == nil && !at.IsZero() {
+		var found bool
+		if found, err = store.ObtainedSince(ctx, s.db, name, at); found {
+			return true
+		}
+	}
+	if err != nil {
+		s.logger.WarnContext(ctx, "cannot read if the key was replaced", "dns_name", name, "machine_id", machineID, "error", err)
+	}
+	return false
+}
+
+// revokePending revokes at the CA each certificate of name that an earlier key replacement could
+// not revoke. It removes the row of a certificate that the CA revoked, or that has expired and
+// needs no revoke. It returns a short text for the audit entry, or an empty text if no
+// certificate waited. A failure stays in the table, and the next try is the next compromised
+// revoke of a machine with the name. This runs before the renewal, because the limit of one
+// forced renewal each hour can stop the renewal.
+func (s *AdminService) revokePending(ctx context.Context, name string) string {
+	if s.revoke == nil {
+		return ""
+	}
+	pending, err := store.ListPendingRevocations(ctx, s.db, name)
+	if err != nil {
+		s.logger.ErrorContext(ctx, "cannot read the pending revocations", "dns_name", name, "error", err)
+		return "cannot read the pending revocations"
+	}
+	if len(pending) == 0 {
+		return ""
+	}
+	// The certificate in storage is the live one. A pending row for it must not be revoked: the
+	// renewal did not finish, or the server did not store the new certificate yet.
+	live, liveErr := s.certificate(ctx, name)
+	if liveErr != nil && !errors.Is(liveErr, fs.ErrNotExist) {
+		s.logger.ErrorContext(ctx, "cannot read the stored certificate, so no pending revocation ran", "dns_name", name, "error", liveErr)
+		return "cannot read the stored certificate"
+	}
+	var notes []string
+	for _, r := range pending {
+		cert, parseErr := parseCertificatePEM(r.Certificate)
+		if parseErr != nil {
+			// The CA can never revoke this row, so it must not stay and keep the alert on.
+			s.logger.ErrorContext(ctx, "removed a pending revocation that has no readable certificate", "dns_name", name, "id", r.ID, "error", parseErr)
+			notes = append(notes, fmt.Sprintf("removed the unreadable pending revocation %d", r.ID))
+			s.removePending(ctx, name, r.Certificate)
+			continue
+		}
+		serial := tlscheck.Info(cert).GetSerial()
+		if live != nil && live.SerialNumber.Cmp(cert.SerialNumber) == 0 {
+			continue
+		}
+		if cert.NotAfter.After(time.Now()) {
+			revokeCtx, cancel := context.WithTimeout(ctx, revokeTimeout)
+			revokeErr := s.revoke(revokeCtx, cert)
+			cancel()
+			if revokeErr != nil && !alreadyRevoked(revokeErr) {
+				s.logger.ErrorContext(ctx, "cannot revoke an earlier certificate again", "dns_name", name, "serial", serial, "error", revokeErr)
+				notes = append(notes, "cannot revoke the earlier serial "+serial)
+				continue
+			}
+			notes = append(notes, "revoked the earlier serial "+serial)
+		}
+		s.removePending(ctx, name, r.Certificate)
+	}
+	return strings.Join(notes, ". ")
+}
+
+// removePending removes a pending revocation. A failure only goes to the log.
+func (s *AdminService) removePending(ctx context.Context, name, certPEM string) {
+	writeCtx, cancel := writeContext(ctx)
+	defer cancel()
+	if err := store.DeletePendingRevocation(writeCtx, s.db, name, certPEM); err != nil {
+		s.logger.ErrorContext(ctx, "cannot remove a pending revocation", "dns_name", name, "error", err)
+	}
+}
+
+// alreadyRevoked reports whether the CA says that it revoked the certificate before.
+func alreadyRevoked(err error) bool {
+	var problem acme.Problem
+	return errors.As(err, &problem) && problem.Type == acme.ProblemTypeAlreadyRevoked
+}
+
+// parseCertificatePEM returns the first certificate of a PEM text.
+func parseCertificatePEM(text string) (*x509.Certificate, error) {
+	block, _ := pem.Decode([]byte(text))
+	if block == nil {
+		return nil, errors.New("the text is not PEM")
+	}
+	return x509.ParseCertificate(block.Bytes)
 }
 
 // auditKeyReplacement writes the audit entry of a key replacement. It does not stop if ctx is done.
@@ -342,7 +468,10 @@ func (s *AdminService) auditKeyReplacement(ctx context.Context, p principal, mac
 
 // renewAndRevoke renews the certificate of name with a new key, and then revokes the old
 // certificate with the reason keyCompromise. It does not revoke if the renewal fails. It returns
-// the serials for the audit entry.
+// the serials for the audit entry. Before the renewal, it records the old certificate as a pending
+// revocation. If the server stops after the renewal and before the revoke, the next compromised
+// revoke finds the row (see revokePending). The row stays until the CA revoked the certificate. It
+// is removed if the renewal fails, because the old certificate is then the live one.
 func (s *AdminService) renewAndRevoke(ctx context.Context, p principal, name string) (string, error) {
 	if s.revoke == nil {
 		return "", errors.New("the server cannot revoke a certificate")
@@ -351,14 +480,22 @@ func (s *AdminService) renewAndRevoke(ctx context.Context, p principal, name str
 	if err != nil {
 		return "", fmt.Errorf("read the old certificate: %w", err)
 	}
+	oldSerial := tlscheck.Info(old).GetSerial()
+	writeCtx, cancelWrite := writeContext(ctx)
+	defer cancelWrite()
+	oldPEM := string(pem.EncodeToMemory(&pem.Block{Type: pemCertificate, Bytes: old.Raw}))
+	if err = store.AddPendingRevocation(writeCtx, s.db, name, oldPEM, "the renewal did not finish"); err != nil {
+		return "", fmt.Errorf("cannot record the old serial %s before the renewal: %w", oldSerial, err)
+	}
 	if _, err = s.forceRenew(ctx, p, name); err != nil {
+		s.removePending(ctx, name, oldPEM) // The old certificate is still the live one.
 		return "", err
 	}
 	cert, err := s.certificate(ctx, name)
 	if err != nil {
 		return "", fmt.Errorf("read the new certificate: %w", err)
 	}
-	oldSerial, newSerial := tlscheck.Info(old).GetSerial(), tlscheck.Info(cert).GetSerial()
+	newSerial := tlscheck.Info(cert).GetSerial()
 	// CertMagic makes a new key at each renewal, because ReusePrivateKeys is false. The check makes
 	// sure that the server does not keep a compromised key.
 	if bytes.Equal(old.RawSubjectPublicKeyInfo, cert.RawSubjectPublicKeyInfo) {
@@ -366,9 +503,12 @@ func (s *AdminService) renewAndRevoke(ctx context.Context, p principal, name str
 	}
 	revokeCtx, cancel := context.WithTimeout(ctx, revokeTimeout)
 	defer cancel()
-	if err = s.revoke(revokeCtx, old); err != nil {
-		return "", fmt.Errorf("new serial %s, but cannot revoke the old serial %s: %w", newSerial, oldSerial, err)
+	if err = s.revoke(revokeCtx, old); err != nil && !alreadyRevoked(err) {
+		// The row stays. The next renewal replaces the new certificate, so it cannot find the old
+		// one in storage. The table keeps it for the next compromised revoke (see revokePending).
+		return "", fmt.Errorf("new serial %s, but cannot revoke the old serial %s. A new revoke as compromised tries again: %w", newSerial, oldSerial, err)
 	}
+	s.removePending(ctx, name, oldPEM)
 	return fmt.Sprintf("new serial %s, revoked the old serial %s", newSerial, oldSerial), nil
 }
 
@@ -553,7 +693,7 @@ func (s *AdminService) RenewCertificate(ctx context.Context, req *api.RenewCerti
 // the renewal before the CA saw it. Then the error is a gRPC status. Otherwise the error is the
 // error of the renewal.
 func (s *AdminService) forceRenew(ctx context.Context, p principal, name string) (bool, error) {
-	if why, blockErr := acmeBlocked(ctx, s.db, name); blockErr != nil {
+	if why, blockErr := acmeBlocked(ctx, s.db, name, true); blockErr != nil {
 		return false, s.unavailable(ctx, blockErr)
 	} else if why != "" {
 		return false, status.Errorf(codes.ResourceExhausted, "a renewal of %s will break a rate limit of the CA: %s", name, why)
@@ -569,7 +709,10 @@ func (s *AdminService) forceRenew(ctx context.Context, p principal, name string)
 			"%s had a forced renewal not long ago. Try again in %s", name, wait.Round(time.Minute))
 	}
 	// The renewal must finish also if the caller leaves, so the ACME order does not stop half way.
-	renewCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), renewTimeout)
+	// It stops when the server stops, because the process does not wait for it.
+	renewCtx, cancelStop := s.untilStopped(context.WithoutCancel(ctx))
+	defer cancelStop()
+	renewCtx, cancel := context.WithTimeout(renewCtx, renewTimeout)
 	defer cancel()
 	s.logger.InfoContext(ctx, "forced renewal", "dns_name", name, "actor", p.actor())
 	stopBeat := s.holdClaim(renewCtx, name, claimed)

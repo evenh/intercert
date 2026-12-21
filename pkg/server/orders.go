@@ -40,19 +40,13 @@ func writeContext(ctx context.Context) (context.Context, context.CancelFunc) {
 const dbWriteTimeout = 5 * time.Second
 
 // trackOrder logs the start and the end of an ACME order, so that the log shows an order that
-// takes minutes, and records the order that runs now for the Insights page and the Certificates
-// page. The result of the order ends the record (see store.RecordACMEEvent). A failed write only
-// goes to the log, so that it cannot stop an order.
-func trackOrder(ctx context.Context, db *sql.DB, logger *slog.Logger, event string, data map[string]any) {
+// takes minutes. admitOrder records the order that runs now, and the result of the order ends the
+// record (see store.RecordACMEEvent).
+func trackOrder(ctx context.Context, logger *slog.Logger, event string, data map[string]any) {
 	name, renewal := orderEvent(data)
 	switch event {
 	case eventObtaining:
 		logger.InfoContext(ctx, "started an ACME order", "dns_name", name, "renewal", renewal)
-		writeCtx, cancel := writeContext(ctx)
-		defer cancel()
-		if err := store.StartOrder(writeCtx, db, name, renewal); err != nil {
-			logger.WarnContext(ctx, "cannot record the ACME order", "dns_name", name, "error", err)
-		}
 	case eventObtained:
 		logger.InfoContext(ctx, "the ACME order finished and the server has the certificate", "dns_name", name, "renewal", renewal)
 	case eventFailed:

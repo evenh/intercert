@@ -34,7 +34,7 @@ func TestListenReconnects(t *testing.T) {
 	t.Cleanup(func() { _ = db.Close() })
 
 	received := make(chan string, 8)
-	gaps := make(chan time.Time, 8)
+	gaps := make(chan struct{}, 8)
 	var calls atomic.Int32
 	ctx, stop := context.WithCancel(t.Context())
 	defer stop()
@@ -42,8 +42,8 @@ func TestListenReconnects(t *testing.T) {
 		if channel == ChannelRenewed {
 			received <- payload
 		}
-	}, func(_ context.Context, since time.Time) error {
-		gaps <- since
+	}, func(context.Context) error {
+		gaps <- struct{}{}
 		if calls.Add(1) == 1 {
 			return errors.New("the first gap fails")
 		}
@@ -82,26 +82,22 @@ func TestListenReconnects(t *testing.T) {
 	default:
 	}
 
-	before := time.Now()
 	if _, err = db.ExecContext(ctx, `
 		SELECT pg_terminate_backend(pid) FROM pg_stat_activity
-		WHERE application_name = $1 AND pid <> pg_backend_pid() AND query LIKE 'SELECT clock_timestamp%'`, app); err != nil {
+		WHERE application_name = $1 AND pid <> pg_backend_pid() AND query LIKE '%intercert listen ping%'`, app); err != nil {
 		t.Fatal(err)
 	}
-	expectGap(t, gaps, before, "after the connection closed")
-	expectGap(t, gaps, before, "again after it failed")
+	expectGap(t, gaps, "after the connection closed")
+	expectGap(t, gaps, "again after it failed")
 	notify("second")
 	expect("second")
 }
 
-// expectGap waits for a call of gap with a time before the loss.
-func expectGap(t *testing.T, gaps <-chan time.Time, before time.Time, when string) {
+// expectGap waits for a call of gap.
+func expectGap(t *testing.T, gaps <-chan struct{}, when string) {
 	t.Helper()
 	select {
-	case since := <-gaps:
-		if since.After(before) {
-			t.Errorf("gap %s since %v is after the loss at %v", when, since, before)
-		}
+	case <-gaps:
 	case <-time.After(10 * time.Second):
 		t.Fatalf("gap not called %s", when)
 	}
@@ -114,13 +110,13 @@ func TestListenKeepsConnectionAfterPing(t *testing.T) { //nolint:paralleltest //
 	old := pingInterval
 	pingInterval = 100 * time.Millisecond
 	received := make(chan string, 4)
-	gaps := make(chan time.Time, 4)
+	gaps := make(chan struct{}, 4)
 	ctx, stop := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		Listen(ctx, db, slog.New(slog.DiscardHandler), func(_, payload string) { received <- payload },
-			func(_ context.Context, since time.Time) error { gaps <- since; return nil })
+			func(context.Context) error { gaps <- struct{}{}; return nil })
 	}()
 	t.Cleanup(func() { stop(); <-done; pingInterval = old })
 	time.Sleep(time.Second) // About ten pings.
@@ -237,13 +233,13 @@ func TestListenHalfOpenConnection(t *testing.T) { //nolint:paralleltest // It ch
 	oldInterval, oldTimeout := pingInterval, pingTimeout
 	pingInterval, pingTimeout = 200*time.Millisecond, 500*time.Millisecond
 	received := make(chan string, 8)
-	gaps := make(chan time.Time, 8)
+	gaps := make(chan struct{}, 8)
 	ctx, stop := context.WithCancel(t.Context())
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
 		Listen(ctx, listenDB, slog.New(slog.DiscardHandler), func(_, payload string) { received <- payload },
-			func(_ context.Context, since time.Time) error { gaps <- since; return nil })
+			func(context.Context) error { gaps <- struct{}{}; return nil })
 	}()
 	t.Cleanup(func() { stop(); <-done; pingInterval, pingTimeout = oldInterval, oldTimeout })
 
@@ -277,13 +273,9 @@ func TestListenHalfOpenConnection(t *testing.T) { //nolint:paralleltest // It ch
 		}
 	}
 	proxy.blackhole()
-	lost := time.Now()
 	send("lost-" + tag) // Goes to the dead connection.
 	select {
-	case since := <-gaps:
-		if since.After(lost) {
-			t.Errorf("gap since %v is after the first lost notification at %v", since, lost)
-		}
+	case <-gaps:
 	case <-time.After(10 * time.Second):
 		t.Fatal("the listener did not find the connection that passes no data")
 	}

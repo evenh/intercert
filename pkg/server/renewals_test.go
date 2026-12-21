@@ -132,7 +132,7 @@ func TestRenewalsReachAllReplicas(t *testing.T) {
 	// Close the listener connections of this test. The listeners connect again. Other tests use
 	// the same database, so the application name selects the connections of this test.
 	if _, err := db.ExecContext(ctx, `SELECT pg_terminate_backend(pid) FROM pg_stat_activity
-		WHERE (query LIKE 'LISTEN %' OR query LIKE 'SELECT clock_timestamp%') AND application_name = current_setting('application_name')
+		WHERE (query LIKE 'LISTEN %' OR query LIKE '%intercert listen ping%') AND application_name = current_setting('application_name')
 		AND pid <> pg_backend_pid()`); err != nil {
 		t.Fatal(err)
 	}
@@ -165,54 +165,6 @@ func TestRenewalStreamLimits(t *testing.T) {
 		if status.Code(err) != tt.code {
 			t.Errorf("%s: OnCertificateRenewal = %v, want %v", tt.name, err, tt.code)
 		}
-	}
-}
-
-// TestDeliverChanged makes sure that a certificate that changed while the listener was down
-// reaches the streams that want it, and only those.
-func TestDeliverChanged(t *testing.T) {
-	t.Parallel()
-	db := storetest.OpenDB(t)
-	ctx := t.Context()
-	r := &renewalSubscriptions{}
-	web, stopWeb := r.subscribe("m1", []string{"web.example.com", "*.wild.example.com"})
-	defer stopWeb()
-	other, stopOther := r.subscribe("m2", []string{"other.example.com"})
-	defer stopOther()
-	for _, key := range []string{
-		"certificates/acme/web.example.com/web.example.com.crt",
-		"certificates/acme/wildcard_.wild.example.com/wildcard_.wild.example.com.crt",
-		"certificates/acme/web.example.com/web.example.com.key", // Not a certificate file.
-	} {
-		if _, err := db.ExecContext(ctx, "INSERT INTO certmagic_data (storage_key, ciphertext, plaintext_size) VALUES ($1, '\\x00', 1)", key); err != nil {
-			t.Fatal(err)
-		}
-	}
-	if _, err := db.ExecContext(ctx, `INSERT INTO certmagic_data (storage_key, ciphertext, plaintext_size, modified)
-		VALUES ('certificates/acme/other.example.com/other.example.com.crt', '\\x00', 1, now() - interval '1 hour')`); err != nil {
-		t.Fatal(err)
-	}
-	if err := r.deliverChanged(ctx, db, time.Now().Add(-time.Minute), slog.New(slog.DiscardHandler)); err != nil {
-		t.Fatal(err)
-	}
-	got := map[string]bool{}
-	for range 2 {
-		select {
-		case e := <-web:
-			got[e.GetDnsName()] = true
-		case <-time.After(time.Second):
-			t.Fatalf("got %v, want web.example.com and *.wild.example.com", got)
-		}
-	}
-	if !got["web.example.com"] || !got["*.wild.example.com"] {
-		t.Errorf("got %v, want web.example.com and *.wild.example.com", got)
-	}
-	select {
-	case e := <-web:
-		t.Errorf("extra event %q", e.GetDnsName())
-	case e := <-other:
-		t.Errorf("event %q for a certificate that did not change", e.GetDnsName())
-	default:
 	}
 }
 

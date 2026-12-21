@@ -21,13 +21,13 @@ TLS-ALPN-01 challenges.
 | `main.go`, `cmd/` | Cobra commands: `serve`, `serve rotate-encryption-key`, `client`, `admin` (the admin API with a device login: machines, keys, policy, renew, audit), `version`. Viper reads the configuration from `--config` or `~/.intercert/config.yaml`. `client --service` runs under the Windows service control manager. |
 | `proto/api/v1alpha1/` | API definition, one file for each service: `issuer.proto`, `enrollment.proto`, `admin.proto`. `certificate.proto` has the messages that they share. Run `make proto` after a change (`buf` is necessary). |
 | `pkg/api/v1alpha1/` | Generated code. Do not edit it by hand. |
-| `pkg/server/` | Issuer service (CertMagic), policy (domain allowlist in the configuration, enrollment keys, rules and defaults in the database), enrollment service, distribution of renewal events, the audit, metrics (`metrics.go` for gRPC and the HTTP listener, `dbmetrics.go` for the metrics from the database) and auth interceptors, the admin API (`admin.go`, `admin_policy.go` for keys and rules, `admin_settings.go` for the settings, `insights.go` for the Insights page and the record of ACME orders), the HTTP listener (`/healthz`, `/readyz`) and the metrics listener (`/metrics`, `server.metrics-addr`), the PROXY v2 listener (`proxyproto.go`), the web UI (`ui.go`, `ui_policy.go`, templates and static files in `web/`), the server certificate sources, the Slack notifier (`notify.go`). |
+| `pkg/server/` | Issuer service (CertMagic), policy (domain allowlist in the configuration, enrollment keys, rules and defaults in the database), enrollment service, distribution of renewal events, the audit, metrics (`metrics.go` for gRPC and the HTTP listener, `dbmetrics.go` for the metrics from the database) and auth interceptors, the admin API (`admin.go`, `admin_policy.go` for keys and rules, `admin_settings.go` for the settings, `insights.go` for the Insights page and the record of ACME orders), the HTTP listener (`/healthz`, `/readyz`) and the metrics listener (`/metrics`, `server.metrics-addr`), the PROXY v2 listener (`proxyproto.go`), the web UI (`ui.go`, `ui_policy.go`, templates and static files in `web/`), the server certificate sources (a certificate file that has expired is not used, and its expiry is a metric), the Slack notifier (`notify.go`). |
 | `pkg/identity/` | Identity CA, `MachineID` (SHA-256 of the SPKI), enrollment keys and `TLSConfig`, which the server and the client share. |
 | `pkg/tlscheck/` | `Presented` (the certificate that a TLS host shows) and `Info`. The certificate check of the server and of the client use it. |
 | `pkg/store/storetest/` | `OpenDB(t)`: a migrated test database in its own schema, for tests outside `pkg/store`. `OpenDBURL(t)` also gives the URL. |
 | `pkg/client/` | Client run loop, worker queue, renewal stream, reconcile, delivery to the outputs and the hooks. |
 | `pkg/client/output/` | Output types (`pem`, `pem-bundle`, `pkcs12`, `windows-store`). To add a type, add a file with its `factory`, a line in `factories`, and a row in `TestOutputs`. |
-| `pkg/store/` | Postgres: `Open` (pgx, embedded migrations under an advisory lock), `PostgresStorage`, the CertMagic storage (AES-256-GCM values, lease locks, a wake-up of the waiters on unlock), `Notify`/`Listen`, the claims of the Slack messages (`notifications.go`), the fan-out of renewals, unlocks and check requests to all replicas, the certificate status of the machines, the policy (`policy.go`), the ACME events, pauses and orders of the machines (`acme.go`), the forced-renewal claims (`renew.go`), the settings (`settings.go`) and `Prune`. |
+| `pkg/store/` | Postgres: `Open` (pgx, embedded migrations under an advisory lock), `PostgresStorage`, the CertMagic storage (AES-256-GCM values, lease locks, a wake-up of the waiters on unlock), `Notify`/`Listen`, the claims of the Slack messages (`notifications.go`), the fan-out of renewals, unlocks and check requests to all replicas, the certificate status of the machines, the policy (`policy.go`), the ACME events, pauses and orders of the machines (`acme.go`), the forced-renewal claims (`renew.go`), the replaced certificates that the CA did not revoke yet (`revocations.go`), the settings (`settings.go`) and `Prune`. |
 | `pkg/dnsprovider/` | DNS providers for libdns (DigitalOcean, Route 53, Google Cloud DNS). To add a provider, add a `case` in `New` and a constructor file. |
 | `pkg/doh/` | `Proxy`: a DNS server on the loopback address that sends each query to a DNS over HTTPS resolver. If `server.dns-over-https` is set, `serve` starts it, and the ACME client and the DNS-01 solver of CertMagic use it. Do not route Postgres or OIDC through it. |
 | `pkg/logging/` | `NewLogger(w, debug)` and the bridge from CertMagic (zap) to slog. |
@@ -129,6 +129,8 @@ go test -race ./pkg/store/
   - It calls `GracefulStop`. After 20 s it calls `Stop`, because renewal streams stay open
     until the client disconnects.
   - A handler that runs for a long time must return when `stream.Context()` is done.
+  - The HTTP and metrics listeners use `stopCtx`, which ends `server.shutdown-delay` after SIGTERM, so
+    that `/readyz` gives 503 during the delay. `run` waits for them before it closes the database.
 - **Files with key material.** Write the file to a temporary file, then rename it. Use mode
   `0600`.
 - **Key types.** New certificate keys are ECDSA P-384 (CNSA 1.0). Encrypt values at rest with
@@ -261,15 +263,22 @@ each DNS name.
   the first use after the issuer is up. Until then, admin calls give `Unavailable` and the web UI gives 503.
 - If the first order of the server certificate fails, `obtainUntilReady` orders again after the pause.
 - The key replacements of a compromised revoke stop when the server stops. Each name that did not
-  start has a `replace_key_failed` audit entry. The name in progress has no entry if the process stops
-  before its renewal ends.
+  start has a `replace_key_failed` audit entry. The renewal in progress stops with the server, and
+  also has a `replace_key_failed` entry. The name has no entry only if the process is killed first.
+  A forced renewal (`forceRenew`) also stops when the server stops.
+- Before the renewal, `renewAndRevoke` records the old certificate in `pending_revocations` (public
+  certificate only). It removes the row when the renewal fails or the CA revoked the certificate.
+  Each compromised revoke of a machine with the name first revokes these certificates
+  (`revokePending`). Do not add this table to
+  `store.Prune`: a row must stay until the CA revoked the certificate or the certificate expired.
 - Settings that an administrator changes at run time are in the `settings` table
   (`store.LoadSettings`). Do not add a configuration key for such a value. A client gets a setting in
   the response of `Ping`. Each new setting needs a limit in `UpdateSettings` and an audit detail.
 - Notifications are not reliable. Postgres does not keep a notification for a connection that is
   down. Do not use a notification as the only way to tell a replica or a client about a change.
-  `Listen` pings its connection and calls `gap` after a new connection, so that the replica sends
-  again what changed. The client asks for each certificate after each new renewal stream.
+  `Listen` pings its connection and calls `gap` after a new connection. `gap` drops the cache of the
+  authenticator and makes all streams reconcile, and the server then sends all certificates that it
+  has. The client asks for each certificate after each new renewal stream.
 - Messages to the Slack webhook go through `notifier.notify`. It never blocks, and it drops a message
   when the queue is full. The worker claims each message in `notifications` before it posts, so that
   the replicas send it one time. Do not log the webhook URL. Do not put keys, certificates or full
@@ -280,19 +289,22 @@ each DNS name.
 - A revoke as compromised renews each name of the machine with `forceRenew`, and revokes the old
   certificate at the CA only after the renewal works (`replaceKey`). Do not revoke a certificate
   that the machines still need.
-- An enrollment key can have a use limit. `useEnrollmentKey` counts a use in the transaction of the
-  enrollment. A used-up key gives the same error as an unknown key. A used-up key does not change
-  the decisions for the machines that enrolled with it.
-- The server logs the start and the end of each ACME order (`trackOrder`) and keeps the orders that run
-  now in `acme_orders`. Certificates are in `certificate_history` as data only, never the certificate
-  or the key. Add each new history table to `store.Prune`.
-- Operations must reach the client at once, and a manual retry must be possible.
-  - An event from the server runs at once and does not wait for a scheduled retry.
-  - Prevent a thundering herd before you make an event fast. An event for more than one stream
 - A delete of an enrollment key does not change the machines that used it, so their decisions stay
   the same. `AddEnrollmentKey` refuses a name that a machine still has (`ErrKeyNameUsed`), so that a
   new key with that name does not give them its rules. A rule change locks its keys
   (`LockEnrollmentKeys`), so that a rule cannot name a key that a parallel delete removes.
+- An enrollment key can have a use limit. `useEnrollmentKey` counts a use in the transaction of the
+  enrollment. A used-up key gives the same error as an unknown key. A used-up key does not change
+  the decisions for the machines that enrolled with it.
+- The server logs the start and the end of each ACME order (`trackOrder`) and keeps the orders that run
+  now in `acme_orders`. `admitOrder` writes the row at `cert_obtaining`. It counts the rows with the
+  events against the rate limits in one transaction under one lock (`store.AdmitOrder`), so that
+  replicas cannot use the last place of a limit together. `ListOrders` ignores a row that is older
+  than `MaxOrderAge`, so a replica that stopped does not block orders. Certificates are in `certificate_history` as data only, never the certificate
+  or the key. Add each new history table to `store.Prune`.
+- Operations must reach the client at once, and a manual retry must be possible.
+  - An event from the server runs at once and does not wait for a scheduled retry.
+  - Prevent a thundering herd before you make an event fast. An event for more than one stream
     goes to each stream after a random delay (`spread`). The client waits a random time before
     the reconcile after a new stream (`syncSpread`), and its reconcile interval has jitter. An
     event for one machine, for example `ReconcileMachine`, has no delay.
@@ -313,11 +325,16 @@ each DNS name.
   in the `cert_obtaining` event, so do not start an ACME order that bypasses CertMagic. Count against
   the rate limits only the events that the CA saw (`countsForCA`). `skipUnusedRenewal` stops the
   renewal of a name that no approved machine reported in 7 days, and removes it from the cache.
+  An order that the server stops (`context.Canceled`) writes no event and no pause. A renewal skips
+  the account limit and the registered-domain limit, but meets the per-name limit and the
+  failed-validation limit, as at Let's Encrypt.
   Add each new table of history to `store.Prune`, so that `server.history-retention` removes its
   old rows. Take `lockRules` when you change the order of the policy rules. The orders of each machine
   (`machine_orders`) and `acmeBlocked` protect the limits of the CA for all replicas.
 - Each path that gives a certificate or a renewal event to a machine must call
   `policy.authorize`. A policy decision is `FailedPrecondition` (pending) or `PermissionDenied`.
+  `IssueCert` decides again after the order, with the machine row from the database and not from the
+  cache, because an order takes minutes. It must not return a key before this second decision.
   The client does not retry these codes.
 
 ## Upstream issues

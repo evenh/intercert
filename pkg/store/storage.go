@@ -465,17 +465,6 @@ func bounded(ctx context.Context) (context.Context, context.CancelFunc) {
 	return context.WithTimeout(ctx, storageTimeout)
 }
 
-// ChangedCertificates returns the keys of the certificate files in storage that changed at or
-// after since. A key looks like certificates/<issuer>/<name>/<name>.crt.
-func ChangedCertificates(ctx context.Context, db *sql.DB, since time.Time) ([]string, error) {
-	keys, err := queryAll(ctx, db, scanString,
-		"SELECT storage_key FROM certmagic_data WHERE modified >= $1 AND storage_key LIKE 'certificates/%.crt'", since)
-	if err != nil {
-		return nil, fmt.Errorf("list the changed certificates: %w", err)
-	}
-	return keys, nil
-}
-
 func scanString(rows *sql.Rows) (string, error) {
 	var s string
 	err := rows.Scan(&s)

@@ -28,7 +28,8 @@ CREATE TABLE machines (
     created        timestamptz NOT NULL DEFAULT now(),
     last_seen      timestamptz, -- The last enrollment or authenticated call.
     last_ip        inet, -- The source address of the last enrollment or authenticated call.
-    enrollment_key text NOT NULL DEFAULT '' -- The key name of the last enrollment with a key.
+    enrollment_key text NOT NULL DEFAULT '', -- The key name of the last enrollment with a key.
+    compromised    timestamptz -- The time of the first revoke as compromised. A new state removes it.
 ) WITH (fillfactor = 80);
 
 -- The DNS names for which the policy gives "manual", and the decision of an administrator.
@@ -166,8 +167,8 @@ CREATE TABLE settings (
 
 -- The ACME orders that run now. A replica writes a row when CertMagic starts an order, and the
 -- result of the order removes it. A replica that stops during an order leaves its row, so the
--- Insights page ignores a row that is older than the longest order (see ListOrders). The server
--- removes old rows (see Prune).
+-- Insights page and the rate limit check ignore a row that is older than the longest order (see
+-- ListOrders). The server removes old rows (see Prune).
 CREATE TABLE acme_orders (
     dns_name text PRIMARY KEY CHECK (dns_name = lower(dns_name)),
     renewal  boolean NOT NULL,
@@ -197,3 +198,16 @@ CREATE TABLE notifications (
     sent_at timestamptz NOT NULL DEFAULT now(),
     PRIMARY KEY (kind, subject)
 );
+
+-- Certificates that the server replaced for a compromised machine, and that the CA did not revoke
+-- yet. The row has the public certificate only, never a key. The next compromised revoke of a
+-- machine with the name revokes the certificate again and removes the row. A certificate that has
+-- expired needs no revoke, so the server removes its row then. Prune does not remove these rows.
+CREATE TABLE pending_revocations (
+    id            bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+    dns_name      text NOT NULL CHECK (dns_name = lower(dns_name)),
+    certificate   text NOT NULL,
+    created       timestamptz NOT NULL DEFAULT now(),
+    error_message text NOT NULL DEFAULT ''
+);
+CREATE INDEX pending_revocations_dns_name ON pending_revocations (dns_name);

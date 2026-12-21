@@ -33,9 +33,11 @@ often.
 | `intercert_machines` | `state` | Machines by state. |
 | `intercert_machines_online` | | Machines that the server saw in the last minute. |
 | `intercert_policy_names` | `state` | DNS names that wait for or have a decision of an administrator. |
+| `intercert_server_certificate_expiry_timestamp_seconds` | | End of validity of the server certificate from `server.tls-cert-file`. Only with a certificate file. |
 | `intercert_acme_limit_used_ratio` | `limit` | The estimate of the use of a rate limit of the CA: `new_orders`, `certificates_per_domain`, `duplicate_certificates` or `failed_validations`. 1 means that the limit is full. |
 | `intercert_acme_paused_names` | | DNS names that wait after a failed order. |
 | `intercert_acme_pause_until_timestamp_seconds` | `name` | End of the wait of each name. |
+| `intercert_pending_revocations` | | Replaced certificates that the CA did not revoke yet, after a revoke as compromised. |
 | `intercert_acme_events_total` | `event` | CertMagic events on one replica, for example `cert_obtained` and `cert_failed`. Use `sum()`. |
 | `intercert_grpc_requests_total` | `method`, `code` | gRPC calls on one replica. |
 | `intercert_grpc_request_duration_seconds` | `method` | Duration of the unary calls. |
@@ -98,11 +100,13 @@ The alerts are in four groups. They have a severity label: `critical`, `warning`
 | `IntercertRenewalOverdue` | The renewal time is more than 1 day ago. | `CertManagerCertNotReady` |
 | `IntercertCertificateMissing` | An allowed name has no certificate for 1 day. | |
 | `IntercertOrdersPaused` | A name waits after a failed order for 30 minutes. | |
+| `IntercertPendingRevocations` | A replaced certificate is still valid at the CA for 1 hour. | |
 | `IntercertHittingRateLimits` | A rate limit of the CA is more than 80% used. | `CertManagerHittingRateLimits` |
 | `IntercertACMEOrdersFailing` | More than 3 orders failed in 1 hour. | |
 | `IntercertDown` | No scrape target of the server is up. | `CertManagerAbsent` |
 | `IntercertServerErrors` | More than 5% of the gRPC calls fail with a server error. | |
 | `IntercertMachineCertificateOutdated` | A machine has another certificate than the server, for 6 hours. | |
+| `IntercertServerCertificateExpiresSoon` | The server certificate from the file has less than 7 days left, for 1 hour. | |
 | `IntercertNotificationsFailing` | The server could not send messages to the Slack webhook in the last hour. | |
 | `IntercertDecisionsWaiting` | A machine or a name waits for an administrator for 1 day. | |
 | `IntercertClient*` | A client has an old or an expiring certificate, no stream, or a failing hook. | |

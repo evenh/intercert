@@ -15,6 +15,7 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,6 +34,12 @@ import (
 // newServerCertPEM returns a self-signed P-384 server certificate for 127.0.0.1, as PEM.
 func newServerCertPEM(t *testing.T, serial int64) ([]byte, []byte) {
 	t.Helper()
+	return newServerCertPEMUntil(t, serial, time.Now().Add(time.Hour))
+}
+
+// newServerCertPEMUntil returns a certificate that is valid until notAfter, and its key.
+func newServerCertPEMUntil(t *testing.T, serial int64, notAfter time.Time) ([]byte, []byte) {
+	t.Helper()
 	key, err := ecdsa.GenerateKey(elliptic.P384(), rand.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -42,7 +49,7 @@ func newServerCertPEM(t *testing.T, serial int64) ([]byte, []byte) {
 		Subject:      pkix.Name{CommonName: "intercert test server"},
 		IPAddresses:  []net.IP{net.IPv4(127, 0, 0, 1)},
 		NotBefore:    time.Now().Add(-time.Minute),
-		NotAfter:     time.Now().Add(time.Hour),
+		NotAfter:     notAfter,
 		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
 	}
 	der, err := x509.CreateCertificate(rand.Reader, template, template, key.Public(), key)
@@ -239,5 +246,15 @@ func TestFileCertificateReload(t *testing.T) {
 	write(newCert, oldKey) // A certificate with the wrong key, for example in the middle of an update.
 	if _, err = f.reload(); err == nil || serial() != 2 {
 		t.Fatalf("reload of a broken pair = %v, serial %d, want an error and serial 2", err, serial())
+	}
+	write(newServerCertPEMUntil(t, 5, time.Now().Add(-time.Second)))
+	if _, err = f.reload(); err == nil || !strings.Contains(err.Error(), "expired") || serial() != 2 {
+		t.Fatalf("reload of an expired pair = %v, serial %d, want an expired error and serial 2", err, serial())
+	}
+	reg := prometheus.NewPedanticRegistry()
+	reg.MustRegister(f.collector())
+	families, err := reg.Gather()
+	if err != nil || len(families) != 1 || families[0].GetMetric()[0].GetGauge().GetValue() != float64(f.current().Leaf.NotAfter.Unix()) {
+		t.Errorf("the expiry metric = %v, %v, want the end of validity of the current certificate", families, err)
 	}
 }

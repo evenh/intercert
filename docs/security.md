@@ -202,7 +202,7 @@ There are two audit records:
 |---|---|---|
 | A machine is stolen | Revoke the machine as compromised. All replicas refuse it at once. The server gets a new key for each name of the machine and revokes the old certificates at the CA. | An older certificate of a name, from before its last renewal, stays valid. The server keeps only the newest certificate. A name that the machine got and never reported is not renewed. |
 | A machine is compromised | The machine has only the names that the policy allows for it. Per-machine limits stop a flood of new names. | The attacker has the private keys of these names. Other machines with the same name share the key. Names have no owner, so a rule that allows a pattern allows each name under it. |
-| An enrollment key is stolen | The server keeps only the hash. A key can expire at a given time and can have a use limit, for example one use. A rule can limit a key to names and source networks. Delete the key to stop new enrollments. | Until the delete, the key can enroll machines up to its limit. If a rule with `allow` matches the key, these machines get the names of the rule at once. |
+| An enrollment key is stolen | The server keeps only the hash. A key can expire at a given time and can have a use limit, for example one use. A rule can limit a key to names and source networks. Delete the key to stop new enrollments. The machines that used the key keep its name, so their decisions do not change. The server does not make a new key with that name while a machine has it. | Until the delete, the key can enroll machines up to its limit. If a rule with `allow` matches the key, these machines get the names of the rule at once. |
 | A malicious administrator | Each decision is in `admin_audit` and in the stdout log, with the subject from the token. A trigger refuses each change of an `admin_audit` entry. | One `admin` can make a key, add a rule and approve a machine alone. There is no second approval. A database administrator can remove the trigger or delete entries. |
 | A server replica or pod is compromised | Non-root image, read-only root filesystem, egress rules of the platform. | The attacker has the encryption key, the database password, the DNS credentials and so all private keys. This is the main residual risk. |
 | A database dump is stolen | Each secret is AES-256-GCM ciphertext. The encryption key is not in the database. Enrollment keys are hashes of 256 random bits. | Hostnames, addresses, DNS names, the policy and the audit are plaintext. |
@@ -210,7 +210,7 @@ There are two audit records:
 | The DNS provider credentials are stolen | They stay on the server. Machines never get them. | The attacker can get certificates for each name in the zones of the token, from each CA. Use a token with the smallest scope that the provider allows. |
 | A network attacker | TLS 1.3 with client certificates. The client makes sure that the server certificate chains to the system roots or to `client.server-ca-file`. The server accepts a PROXY header only from `server.trusted-proxies`. | A host in a trusted network can send a false source address. The address is only for the `cidrs` rules and the log. |
 | Server-side request forgery through `CheckCertificate` | The server connects only to a name that has its own certificate in storage. A failed connection shows a general message. | A viewer can make the server connect to each port of such a name. Outbound rules of the platform must limit this. |
-| The CA is down, or a rate limit applies | The server renews at about 1/3 of the lifetime left. A failed order pauses the name, from 10 minutes up to 32 hours. The server counts the orders against the limits. | A long outage of the CA can let certificates expire. Orders of other ACME clients on the same account are not in the count. |
+| The CA is down, or a rate limit applies | The server renews at about 1/3 of the lifetime left. A failed order pauses the name, from 10 minutes up to 32 hours. The server counts the orders against the limits. It also counts the orders that run now, and the replicas share the count. | A long outage of the CA can let certificates expire. Orders of other ACME clients on the same account are not in the count. |
 | The server is down | The machines keep their files and keep serving. The client never removes an output. | No renewal and no new name until the server comes back (see section 8). |
 | A hook is abused | Hooks come only from the local configuration file, never from the server. The client refuses a configuration file that another user can change. The client runs a hook without a shell. The systemd unit runs the client as the user `intercert`, and polkit lets it reload only web server units. | On Windows the client makes sure of the owner of the file only, not of its access list. A user with write access to the file can run commands as LocalSystem. |
 | An enrollment flood | `Enroll` is public. At most 1000 machines can be pending. | A flood can fill the pending list, and then a new machine without an `allow` rule cannot enroll. |
@@ -311,15 +311,32 @@ that do not use the new key.
      keyCompromise.
    - If the renewal fails, the old certificate stays valid, so that the other machines keep a
      certificate that works.
+   - If the renewal works but the revoke fails, the audit entry `replace_key_failed` names the
+     serial that is still valid at the CA ("cannot revoke the old serial ..."). The server keeps
+     this certificate (the public part only) in the database. Revoke the machine as compromised
+     again: before it renews, the server revokes the outstanding serial, and the next audit entry
+     says "revoked the earlier serial ...". The server removes the record when the CA revoked the
+     certificate or the certificate has expired.
+   - A new revoke as compromised does not renew a name again if the server got a certificate for
+     it after the first revoke. It only revokes the outstanding serials. If the success event is
+     missing (the write of the event failed, or `server.history-retention` removed it), the retry
+     renews and revokes again. This also revokes the good replacement. This is acceptable, because
+     the machines then get one more new certificate. The server does not revoke a certificate that
+     storage holds now, also if its row is pending. Before each renewal, the server records the
+     old certificate, so that a stop between the renewal and the revoke does not lose it. The alert
+     `IntercertPendingRevocations` shows a serial that stays valid for more than one hour.
 3. The names of a machine are the names that it reported, the names that an administrator
    allowed for it and the names that it ordered. The renewals continue after the command returns.
-   If the process stops before the renewal of a name ends, the name has no entry. Read
-   `replace_key` for each name, and revoke again if one is missing.
-   If the server stops first, it does not start the remaining renewals. It writes
-   `replace_key_failed` with the detail "the server stopped before the key replacement".
+   If the server stops, it does not start the remaining renewals. It writes `replace_key_failed`
+   with the detail "the server stopped before the key replacement" for each of them.
+   A renewal in progress stops and gets `replace_key_failed`, if the process lives long enough to write it.
+   If the process is killed, the name in progress has no entry. Read `replace_key` for each name,
+   and revoke again if one is missing.
 4. Read the result in the audit: `replace_key` or `replace_key_failed` with the reason, one entry
    for each name. If a name failed, revoke the machine as compromised again.
-5. The limits of the CA and the limit of one forced renewal of a name each hour apply.
+5. The limits of the CA and the limit of one forced renewal of a name each hour apply. The limit of
+   one renewal each hour does not stop the revoke of an outstanding serial.
+   A revoked or deleted machine gets no key from a request that was in progress.
 6. If the OIDC provider is not available, use the break-glass SQL in the README ("Certificate
    check"). The break-glass SQL does not renew or revoke certificates.
 

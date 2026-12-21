@@ -227,15 +227,24 @@ func recordACMEEvent(ctx context.Context, db *sql.DB, notify *notifier, logger *
 	}
 	name, renewal := orderEvent(data)
 	e := store.ACMEEvent{DNSName: name, Success: event == eventObtained, Renewal: renewal}
-	if err, ok := data["error"].(error); ok && err != nil {
+	err, _ := data["error"].(error)
+	ctx, cancel := writeContext(ctx)
+	defer cancel()
+	if errors.Is(err, context.Canceled) {
+		// The server stopped the order, so the result is not known. It does not count as a failure.
+		if endErr := store.EndOrder(ctx, db, name); endErr != nil {
+			logger.WarnContext(ctx, "cannot end the stopped ACME order", "dns_name", name, "error", endErr)
+		}
+		logger.InfoContext(ctx, "an ACME order stopped before the CA gave a result", "dns_name", name)
+		return
+	}
+	if err != nil {
 		e.Error = clip(err.Error())
 		e.Problem, e.RetryAfter = acmeProblem(err)
 	}
-	ctx, cancel := writeContext(ctx)
-	defer cancel()
-	pause, err := store.RecordACMEEvent(ctx, db, e)
-	if err != nil {
-		logger.WarnContext(ctx, "cannot record the ACME event", "dns_name", name, "error", err)
+	pause, recordErr := store.RecordACMEEvent(ctx, db, e)
+	if recordErr != nil {
+		logger.WarnContext(ctx, "cannot record the ACME event", "dns_name", name, "error", recordErr)
 		return
 	}
 	if pause != nil {
@@ -339,8 +348,9 @@ func pauseText(p store.ACMEPause) string {
 }
 
 // acmeBlocked tells why a new ACME order for the DNS name would break a rate limit of the CA, or
-// returns an empty text. The events are in the database, so all replicas count the same orders.
-func acmeBlocked(ctx context.Context, db *sql.DB, dnsName string) (string, error) {
+// returns an empty text. The events and the orders that run now are in the database, so all
+// replicas count the same orders.
+func acmeBlocked(ctx context.Context, db *sql.DB, dnsName string, renewal bool) (string, error) {
 	pause, err := store.ACMEPauseOf(ctx, db, dnsName)
 	if err != nil {
 		return "", fmt.Errorf("read the pause: %w", err)
@@ -353,18 +363,59 @@ func acmeBlocked(ctx context.Context, db *sql.DB, dnsName string) (string, error
 	if err != nil {
 		return "", fmt.Errorf("count the ACME orders: %w", err)
 	}
-	return blockedBy(events, dnsName, now), nil
+	orders, err := store.ListOrders(ctx, db)
+	if err != nil {
+		return "", fmt.Errorf("count the ACME orders that run: %w", err)
+	}
+	return blockedBy(events, orders, dnsName, renewal, now), nil
 }
 
-// blockedBy returns the limit that the events have used up for the name, or an empty text.
-func blockedBy(events []store.ACMEEvent, dnsName string, now time.Time) string {
+// admitOrder is the CertMagic OnEvent function that starts the record of an order. It stops the
+// order if the orders that run now and the events together use up a rate limit. The check and the
+// record are atomic (see store.AdmitOrder), so two replicas cannot use the last place of a limit
+// together. A failed database call does not stop the order, because an order is better than no
+// certificate.
+func admitOrder(ctx context.Context, db *sql.DB, logger *slog.Logger, event string, data map[string]any) error {
+	if event != eventObtaining {
+		return nil
+	}
+	name, renewal := orderEvent(data)
+	ctx, cancel := writeContext(ctx) // CertMagic waits for this function.
+	defer cancel()
+	now := time.Now()
+	why, err := store.AdmitOrder(ctx, db, name, renewal, now.Add(-weekWindow), func(events []store.ACMEEvent, orders []store.ACMEOrder) string {
+		return blockedBy(events, orders, name, renewal, now)
+	})
+	if err != nil {
+		logger.WarnContext(ctx, "cannot record the ACME order", "dns_name", name, "error", err)
+		return nil
+	}
+	if why != "" {
+		logger.WarnContext(ctx, "did not start an ACME order that would break a rate limit", "dns_name", name, "reason", why)
+		return certmagic.ErrNoRetry{Err: errors.New(why)}
+	}
+	return nil
+}
+
+// blockedBy returns the limit that the events and the orders that run now have used up for the
+// name, or an empty text. An order that runs counts as a certificate that the CA will count. The
+// order of the name itself is not counted: one lock of the storage allows one order for a name.
+// The CA does not count a renewal for the limits of the account and of the registered domain, so a
+// renewal meets only the limit of the exact set of names (the name) and the limit of failed orders.
+func blockedBy(events []store.ACMEEvent, orders []store.ACMEOrder, dnsName string, renewal bool, now time.Time) string {
 	name := strings.ToLower(dnsName)
 	domain := domainOf(name)
+	events = slices.Clip(events) // The append must not change the array of the caller.
+	for _, o := range orders {
+		if o.DNSName != name {
+			events = append(events, store.ACMEEvent{Time: o.Started, DNSName: o.DNSName, Success: true})
+		}
+	}
 	c := countLimits(events, now)
 	switch {
-	case c.orders >= ordersLimit:
+	case !renewal && c.orders >= ordersLimit:
 		return fmt.Sprintf("the server made %d ACME orders in the last %s, the limit of the CA", c.orders, durationText(ordersWindow))
-	case c.perDomain[domain] >= domainLimit:
+	case !renewal && c.perDomain[domain] >= domainLimit:
 		return fmt.Sprintf("the server got %d certificates for %s in the last %s, the limit of the CA", c.perDomain[domain], domain, durationText(weekWindow))
 	case c.perName[name] >= duplicateLimit:
 		return fmt.Sprintf("the server got %d certificates for %s in the last %s, the limit of the CA", c.perName[name], name, durationText(weekWindow))

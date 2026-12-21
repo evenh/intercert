@@ -50,6 +50,9 @@ type IssuerService struct {
 	obtains singleflight.Group // Concurrent requests for one name share one ManageSync.
 }
 
+// pemCertificate is the type of the PEM block of a certificate.
+const pemCertificate = "CERTIFICATE"
+
 // presenceInterval is the time between two records of a connected machine. It is less than the
 // online window of the admin API, so a connected machine is always online.
 const presenceInterval = 20 * time.Second
@@ -123,7 +126,10 @@ func NewIssuerService(
 			if skipErr := skipUnusedRenewal(ctx, db, cache, cfg.Hostname, issuerLogger, event, data); skipErr != nil {
 				return skipErr
 			}
-			trackOrder(ctx, db, issuerLogger, event, data)
+			if admitErr := admitOrder(ctx, db, issuerLogger, event, data); admitErr != nil {
+				return admitErr
+			}
+			trackOrder(ctx, issuerLogger, event, data)
 			recordACMEEvent(ctx, db, notify, issuerLogger, event, data)
 			if event == eventObtained {
 				recordCertificate(ctx, db, magic, issuerLogger, data)
@@ -210,37 +216,41 @@ func (s *IssuerService) IssueCert(ctx context.Context, req *api.IssueCertRequest
 	reqLog = reqLog.With(slog.String("machine_id", m.ID))
 	reqLog.InfoContext(ctx, "received a certificate request")
 
-	state, err := s.policy.authorize(ctx, m, dnsName, peerIP(ctx))
-	switch {
-	case errors.Is(err, store.ErrTooManyPending):
-		reqLog.WarnContext(ctx, "the machine has too many pending names")
-		return nil, status.Error(codes.ResourceExhausted, err.Error())
-	case err != nil:
-		reqLog.ErrorContext(ctx, "cannot authorize the DNS name", slog.Any("error", err))
-		return nil, status.Error(codes.Unavailable, "cannot authorize the DNS name")
-	case state == store.NamePending:
-		reqLog.InfoContext(ctx, "the DNS name waits for an administrator")
-		return nil, status.Errorf(codes.FailedPrecondition, "%s waits for approval by an administrator", dnsName)
-	case state != store.NameAllowed:
-		reqLog.WarnContext(ctx, "the policy denies the DNS name")
-		return nil, status.Errorf(codes.PermissionDenied, "the policy denies %s for this machine", dnsName)
+	if err := s.authorizeName(ctx, reqLog, m, dnsName); err != nil {
+		return nil, err
 	}
 
 	// A name without a certificate in storage needs a new ACME order. Another error, for
-	// example a save of the certificate on another replica, is not a new order.
-	if _, cacheErr := s.magic.CacheManagedCertificate(ctx, dnsName); errors.Is(cacheErr, fs.ErrNotExist) {
-		if err = s.allowNewOrder(ctx, reqLog, m.ID, dnsName); err != nil {
-			return nil, err
+	// example a save of the certificate on another replica, is not a new order. A certificate that
+	// is in storage and has not expired needs no order. CertMagic already manages it, because the
+	// load puts it in the cache.
+	cert, err := s.magic.CacheManagedCertificate(ctx, dnsName)
+	if errors.Is(err, fs.ErrNotExist) {
+		if orderErr := s.allowNewOrder(ctx, reqLog, m.ID, dnsName); orderErr != nil {
+			return nil, orderErr
 		}
 	}
-	if err = s.obtain(ctx, dnsName); err != nil {
-		reqLog.WarnContext(ctx, "cannot get the certificate", slog.Any("error", err))
-		return nil, status.Error(codes.Unavailable, "cannot get the certificate")
-	}
-	cert, err := s.loadManaged(ctx, dnsName)
-	if err != nil {
-		reqLog.WarnContext(ctx, "cannot load the managed certificate", slog.Any("error", err))
-		return nil, status.Error(codes.Unavailable, "cannot load the certificate")
+	if err != nil || cert.Expired() {
+		if err = s.obtain(ctx, dnsName); err != nil {
+			reqLog.WarnContext(ctx, "cannot get the certificate", slog.Any("error", err))
+			return nil, status.Error(codes.Unavailable, "cannot get the certificate")
+		}
+		if cert, err = s.loadManaged(ctx, dnsName); err != nil {
+			reqLog.WarnContext(ctx, "cannot load the managed certificate", slog.Any("error", err))
+			return nil, status.Error(codes.Unavailable, "cannot load the certificate")
+		}
+		// The order can take minutes, and the machine can lose its access in that time. The cache of
+		// the authenticator and the first decision can be old now, so the decision is made again from
+		// the database before the response has the private key. Without an order, the first
+		// decision is new enough.
+		fresh, freshErr := s.approvedMachine(ctx, m.ID)
+		if freshErr != nil {
+			reqLog.WarnContext(ctx, "the machine lost its access during the request", slog.Any("error", freshErr))
+			return nil, freshErr
+		}
+		if err = s.authorizeName(ctx, reqLog, fresh, dnsName); err != nil {
+			return nil, err
+		}
 	}
 
 	privateKey, err := pemEncodeKey(cert.PrivateKey)
@@ -255,6 +265,27 @@ func (s *IssuerService) IssueCert(ctx context.Context, req *api.IssueCertRequest
 		PrivateKey:  string(privateKey),
 		Names:       cert.Names,
 	}, nil
+}
+
+// authorizeName returns nil if the policy allows dnsName for the machine m now. Otherwise it returns
+// the gRPC error for the client.
+func (s *IssuerService) authorizeName(ctx context.Context, reqLog *slog.Logger, m store.Machine, dnsName string) error {
+	state, err := s.policy.authorize(ctx, m, dnsName, peerIP(ctx))
+	switch {
+	case errors.Is(err, store.ErrTooManyPending):
+		reqLog.WarnContext(ctx, "the machine has too many pending names")
+		return status.Error(codes.ResourceExhausted, err.Error())
+	case err != nil:
+		reqLog.ErrorContext(ctx, "cannot authorize the DNS name", slog.Any("error", err))
+		return status.Error(codes.Unavailable, "cannot authorize the DNS name")
+	case state == store.NamePending:
+		reqLog.InfoContext(ctx, "the DNS name waits for an administrator")
+		return status.Errorf(codes.FailedPrecondition, "%s waits for approval by an administrator", dnsName)
+	case state != store.NameAllowed:
+		reqLog.WarnContext(ctx, "the policy denies the DNS name")
+		return status.Errorf(codes.PermissionDenied, "the policy denies %s for this machine", dnsName)
+	}
+	return nil
 }
 
 // Ping tells a client that the server is available. The response has the settings that a client
@@ -337,7 +368,7 @@ func (s *IssuerService) revokeCertificate(ctx context.Context, cert *x509.Certif
 	if !ok {
 		return errors.New("the issuer cannot revoke a certificate")
 	}
-	res := certmagic.CertificateResource{CertificatePEM: pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: cert.Raw})}
+	res := certmagic.CertificateResource{CertificatePEM: pem.EncodeToMemory(&pem.Block{Type: pemCertificate, Bytes: cert.Raw})}
 	if err := revoker.Revoke(ctx, res, acme.ReasonKeyCompromise); err != nil {
 		return fmt.Errorf("revoke the certificate: %w", err)
 	}
@@ -521,16 +552,23 @@ func (s *IssuerService) sendEvent(
 // approved returns PermissionDenied if the machine id is not approved now, for example after
 // an administrator revoked it.
 func (s *IssuerService) approved(ctx context.Context, id string) error {
+	_, err := s.approvedMachine(ctx, id)
+	return err
+}
+
+// approvedMachine returns the machine id from the database, not from a cache. It returns the same
+// errors as approved.
+func (s *IssuerService) approvedMachine(ctx context.Context, id string) (store.Machine, error) {
 	m, err := store.LookupMachine(ctx, s.db, id)
 	switch {
 	case errors.Is(err, store.ErrMachineNotFound):
-		return status.Error(codes.PermissionDenied, "the machine is not enrolled")
+		return m, status.Error(codes.PermissionDenied, "the machine is not enrolled")
 	case err != nil:
-		return status.Error(codes.Unavailable, "cannot look up the machine")
+		return m, status.Error(codes.Unavailable, "cannot look up the machine")
 	case m.State != store.MachineApproved:
-		return status.Error(codes.PermissionDenied, "the machine is "+string(m.State))
+		return m, status.Error(codes.PermissionDenied, "the machine is "+string(m.State))
 	}
-	return nil
+	return m, nil
 }
 
 // pemEncodeKey encodes key as a PKCS #8 PEM block. PKCS #8 covers RSA, ECDSA and Ed25519 keys.
@@ -548,7 +586,7 @@ func pemEncodeCerts(cert tls.Certificate) string {
 	for _, der := range cert.Certificate {
 		_ = pem.Encode(
 			&b,
-			&pem.Block{Type: "CERTIFICATE", Bytes: der},
+			&pem.Block{Type: pemCertificate, Bytes: der},
 		) // A strings.Builder does not return write errors.
 	}
 	return b.String()
@@ -575,7 +613,7 @@ func (s *IssuerService) collectors() []prometheus.Collector {
 // server refuses for the CA does not use the count of the machine.
 func (s *IssuerService) allowNewOrder(ctx context.Context, reqLog *slog.Logger, machineID, dnsName string) error {
 	// The count of all replicas is in the database, so the server does not use up a limit of the CA.
-	why, err := acmeBlocked(ctx, s.db, dnsName)
+	why, err := acmeBlocked(ctx, s.db, dnsName, false)
 	if err != nil {
 		reqLog.WarnContext(ctx, "cannot count the ACME orders", slog.Any("error", err))
 	} else if why != "" {

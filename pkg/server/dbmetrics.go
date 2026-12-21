@@ -41,6 +41,7 @@ type certMetrics struct {
 	limits   map[string]float64 // The use of each rate limit of the CA, by key.
 	pauses   map[string]time.Time
 	names    map[string]float64
+	pending  int // Replaced certificates that the CA did not revoke yet.
 }
 
 // dbCollector reads the state from the database. All replicas give the same values, so
@@ -58,7 +59,7 @@ type dbCollector struct {
 
 // dbDescs are the descriptors of the metrics of dbCollector.
 type dbDescs struct {
-	machines, online, names, expiry, start, renewal, states, statuses, limit, paused, pauseTime *prometheus.Desc
+	machines, online, names, expiry, start, renewal, states, statuses, limit, paused, pauseTime, pending *prometheus.Desc
 }
 
 func newDBCollector(db *sql.DB, certificate certificateFunc, logger *slog.Logger) *dbCollector {
@@ -79,6 +80,7 @@ func newDBCollector(db *sql.DB, certificate certificateFunc, logger *slog.Logger
 			limit:     d("acme_limit_used_ratio", "Estimate of the use of a rate limit of the ACME CA, from 0 to 1 and more.", "limit"),
 			paused:    d("acme_paused_names", "DNS names that wait after a failed ACME order."),
 			pauseTime: d("acme_pause_until_timestamp_seconds", "End of the wait after a failed ACME order, for each DNS name that waits.", "name"),
+			pending:   d("pending_revocations", "Replaced certificates that the CA did not revoke yet."),
 		},
 	}
 }
@@ -86,7 +88,7 @@ func newDBCollector(db *sql.DB, certificate certificateFunc, logger *slog.Logger
 func (c *dbCollector) Describe(ch chan<- *prometheus.Desc) {
 	d := c.descs
 	for _, desc := range []*prometheus.Desc{
-		d.machines, d.online, d.names, d.expiry, d.start, d.renewal, d.states, d.statuses, d.limit, d.paused, d.pauseTime,
+		d.machines, d.online, d.names, d.expiry, d.start, d.renewal, d.states, d.statuses, d.limit, d.paused, d.pauseTime, d.pending,
 	} {
 		ch <- desc
 	}
@@ -134,6 +136,7 @@ func (c *dbCollector) Collect(ch chan<- prometheus.Metric) {
 	for name, t := range m.pauses {
 		gauge(d.pauseTime, float64(t.Unix()), name)
 	}
+	gauge(d.pending, float64(m.pending))
 }
 
 // snapshot returns the numbers of the last scrape if they are new enough.
@@ -196,6 +199,9 @@ func (c *dbCollector) read(ctx context.Context) (*certMetrics, error) {
 	}
 	for _, p := range pauses {
 		m.pauses[p.DNSName] = p.Until
+	}
+	if m.pending, err = store.CountPendingRevocations(ctx, c.db); err != nil {
+		return nil, err
 	}
 	return m, nil
 }

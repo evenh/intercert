@@ -153,7 +153,7 @@ fails, CertMagic tries again with a backoff, and the server continues to run. Un
 has its certificate, TLS handshakes fail and `/readyz` gives 503.
 
 At SIGTERM, `/readyz` gives 503 at once. After `--shutdown-delay` (default `5s`), the server
-stops the gRPC listener. The calls in progress then have 20 seconds to complete.
+stops the gRPC listener and the HTTP listeners. The calls in progress then have 20 seconds to complete.
 
 The server serves `GET /metrics` on a separate listener, `--metrics-addr` (default `:6302`). This
 listener has no authentication. Let only Prometheus reach it. The metrics tell the expiry and the renewal time of
