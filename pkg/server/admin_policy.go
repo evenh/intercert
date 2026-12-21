@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"regexp"
-	"slices"
 	"strings"
 	"time"
 
@@ -70,6 +69,10 @@ func (s *AdminService) CreateEnrollmentKey(ctx context.Context, req *api.CreateE
 	if errors.Is(err, store.ErrKeyExists) {
 		return nil, status.Errorf(codes.AlreadyExists, "an enrollment key named %s exists", name)
 	}
+	if errors.Is(err, store.ErrKeyNameUsed) {
+		return nil, status.Errorf(codes.FailedPrecondition,
+			"a machine still has the name %s from a deleted enrollment key. Use another name, or delete the machine", name)
+	}
 	if err != nil {
 		return nil, s.unavailable(ctx, err)
 	}
@@ -78,7 +81,8 @@ func (s *AdminService) CreateEnrollmentKey(ctx context.Context, req *api.CreateE
 }
 
 // DeleteEnrollmentKey deletes an enrollment key. Machines that enrolled with it keep their
-// identity. A key that a rule uses cannot be deleted.
+// identity and the key name, so that their decisions do not change. A key that a rule uses cannot
+// be deleted.
 func (s *AdminService) DeleteEnrollmentKey(ctx context.Context, req *api.DeleteEnrollmentKeyRequest) (*api.DeleteEnrollmentKeyResponse, error) {
 	p, err := require(ctx, roleAdmin)
 	if err != nil {
@@ -86,18 +90,9 @@ func (s *AdminService) DeleteEnrollmentKey(ctx context.Context, req *api.DeleteE
 	}
 	name := req.GetName()
 	err = s.audited(ctx, store.AdminAction{Actor: p.actor(), Action: "delete_enrollment_key", Detail: "key " + name},
-		func(tx *sql.Tx) error {
-			used, useErr := store.KeyInUse(ctx, tx, name)
-			if useErr != nil {
-				return useErr
-			}
-			if used {
-				return errKeyInUse
-			}
-			return store.DeleteEnrollmentKey(ctx, tx, name)
-		})
+		func(tx *sql.Tx) error { return store.DeleteEnrollmentKey(ctx, tx, name) })
 	switch {
-	case errors.Is(err, errKeyInUse):
+	case errors.Is(err, store.ErrKeyInUse):
 		return nil, status.Errorf(codes.FailedPrecondition, "a policy rule uses the key %s. Change the rule first", name)
 	case errors.Is(err, store.ErrKeyNotFound):
 		return nil, status.Errorf(codes.NotFound, "no enrollment key named %s", name)
@@ -106,8 +101,6 @@ func (s *AdminService) DeleteEnrollmentKey(ctx context.Context, req *api.DeleteE
 	}
 	return &api.DeleteEnrollmentKeyResponse{}, nil
 }
-
-var errKeyInUse = errors.New("a policy rule uses the key")
 
 // GetPolicy returns the rules in the order of evaluation and the two defaults.
 func (s *AdminService) GetPolicy(ctx context.Context, _ *api.GetPolicyRequest) (*api.GetPolicyResponse, error) {
@@ -135,11 +128,14 @@ func (s *AdminService) CreatePolicyRule(ctx context.Context, req *api.CreatePoli
 	if err != nil {
 		return nil, err
 	}
-	rule, err := s.validRule(ctx, req.GetRule())
+	rule, err := s.validRule(req.GetRule())
 	if err != nil {
 		return nil, err
 	}
 	err = store.InTx(ctx, s.db, func(tx *sql.Tx) error {
+		if lockErr := store.LockEnrollmentKeys(ctx, tx, rule.Rule.Keys); lockErr != nil {
+			return lockErr
+		}
 		id, addErr := store.AddPolicyRule(ctx, tx, rule)
 		if addErr != nil {
 			return addErr
@@ -147,6 +143,9 @@ func (s *AdminService) CreatePolicyRule(ctx context.Context, req *api.CreatePoli
 		rule.ID = id
 		return store.RecordAdminAction(ctx, tx, store.AdminAction{Actor: p.actor(), Action: "create_policy_rule", Detail: describeRule(rule)})
 	})
+	if errors.Is(err, store.ErrKeyNotFound) {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
 	if errors.Is(err, store.ErrTooManyRules) {
 		return nil, status.Errorf(codes.ResourceExhausted, "the policy can have at most %d rules", store.MaxPolicyRules)
 	}
@@ -163,13 +162,21 @@ func (s *AdminService) UpdatePolicyRule(ctx context.Context, req *api.UpdatePoli
 	if err != nil {
 		return nil, err
 	}
-	rule, err := s.validRule(ctx, req.GetRule())
+	rule, err := s.validRule(req.GetRule())
 	if err != nil {
 		return nil, err
 	}
 	rule.ID = req.GetRule().GetId()
 	err = s.audited(ctx, store.AdminAction{Actor: p.actor(), Action: "update_policy_rule", Detail: describeRule(rule)},
-		func(tx *sql.Tx) error { return store.UpdatePolicyRule(ctx, tx, rule) })
+		func(tx *sql.Tx) error {
+			if lockErr := store.LockEnrollmentKeys(ctx, tx, rule.Rule.Keys); lockErr != nil {
+				return lockErr
+			}
+			return store.UpdatePolicyRule(ctx, tx, rule)
+		})
+	if errors.Is(err, store.ErrKeyNotFound) {
+		return nil, status.Error(codes.InvalidArgument, err.Error())
+	}
 	if errors.Is(err, store.ErrRuleNotFound) {
 		return nil, status.Errorf(codes.NotFound, "no policy rule %d", rule.ID)
 	}
@@ -253,8 +260,9 @@ func (s *AdminService) SetPolicyDefaults(ctx context.Context, req *api.SetPolicy
 	return &api.SetPolicyDefaultsResponse{}, nil
 }
 
-// validRule returns the rule of r, or an InvalidArgument error. Each key of the rule must exist.
-func (s *AdminService) validRule(ctx context.Context, r *api.PolicyRule) (store.PolicyRule, error) {
+// validRule returns the rule of r, or an InvalidArgument error. The transaction of the change makes
+// sure that each key of the rule exists.
+func (s *AdminService) validRule(r *api.PolicyRule) (store.PolicyRule, error) {
 	action, err := fromAPIAction(r.GetAction())
 	if err != nil {
 		return store.PolicyRule{}, err
@@ -271,17 +279,6 @@ func (s *AdminService) validRule(ctx context.Context, r *api.PolicyRule) (store.
 	}
 	if len(rule.Names)+len(rule.Hostnames)+len(rule.CIDRs)+len(rule.Keys) > maxRuleValues {
 		return store.PolicyRule{}, status.Errorf(codes.InvalidArgument, "a rule can have at most %d values", maxRuleValues)
-	}
-	if len(rule.Keys) > 0 {
-		keys, listErr := store.ListEnrollmentKeys(ctx, s.db)
-		if listErr != nil {
-			return store.PolicyRule{}, s.unavailable(ctx, listErr)
-		}
-		for _, k := range rule.Keys {
-			if !slices.ContainsFunc(keys, func(e store.EnrollmentKey) bool { return e.Name == k }) {
-				return store.PolicyRule{}, status.Errorf(codes.InvalidArgument, "the enrollment key %q does not exist", k)
-			}
-		}
 	}
 	return store.PolicyRule{Rule: rule, Comment: strings.TrimSpace(r.GetComment())}, nil
 }

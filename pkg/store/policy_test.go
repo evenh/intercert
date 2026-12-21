@@ -106,3 +106,76 @@ func TestPolicyRules(t *testing.T) {
 		t.Errorf("update of a missing rule: error = %v, want ErrRuleNotFound", err)
 	}
 }
+
+// TestDeleteEnrollmentKeyKeepsMachines makes sure that a machine keeps the name of a deleted key,
+// so that its decisions do not change, and that a new key cannot take the name while a machine has it.
+func TestDeleteEnrollmentKeyKeepsMachines(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	ctx := t.Context()
+	if err := AddEnrollmentKey(ctx, db, EnrollmentKey{Name: "ansible", SHA256: "a"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := EnrollMachine(ctx, db, Machine{ID: "m1", Hostname: "m1", State: MachineApproved, PublicKey: []byte{1}, EnrollmentKey: "ansible"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := DeleteEnrollmentKey(ctx, db, "ansible"); err != nil {
+		t.Fatal(err)
+	}
+	if m, err := LookupMachine(ctx, db, "m1"); err != nil || m.EnrollmentKey != "ansible" {
+		t.Errorf("machine: key = %q, %v, want ansible", m.EnrollmentKey, err)
+	}
+	if err := AddEnrollmentKey(ctx, db, EnrollmentKey{Name: "ansible", SHA256: "b"}); !errors.Is(err, ErrKeyNameUsed) {
+		t.Errorf("add of a key with the name of a machine: error = %v, want ErrKeyNameUsed", err)
+	}
+	if err := DeleteMachine(ctx, db, "m1"); err != nil {
+		t.Fatal(err)
+	}
+	if err := AddEnrollmentKey(ctx, db, EnrollmentKey{Name: "ansible", SHA256: "b"}); err != nil {
+		t.Errorf("add after the machine is gone: %v", err)
+	}
+}
+
+// TestRuleAndKeyDeleteSerialize makes sure that a rule cannot get a key that a parallel delete
+// removes, and that a delete cannot remove a key of a rule that is not committed yet.
+func TestRuleAndKeyDeleteSerialize(t *testing.T) {
+	t.Parallel()
+	db := testDB(t)
+	ctx := t.Context()
+	rule := PolicyRule{Rule: config.Rule{Keys: []string{"ansible"}, Action: config.ActionAllow}}
+	err := InTx(ctx, db, func(tx *sql.Tx) error { return LockEnrollmentKeys(ctx, tx, rule.Rule.Keys) })
+	if !errors.Is(err, ErrKeyNotFound) {
+		t.Errorf("LockEnrollmentKeys without the key: error = %v, want ErrKeyNotFound", err)
+	}
+	if err = AddEnrollmentKey(ctx, db, EnrollmentKey{Name: "ansible", SHA256: "aa"}); err != nil {
+		t.Fatal(err)
+	}
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = tx.Rollback() }()
+	if err = LockEnrollmentKeys(ctx, tx, rule.Rule.Keys); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = AddPolicyRule(ctx, tx, rule); err != nil {
+		t.Fatal(err)
+	}
+	deleted := make(chan error, 1)
+	go func() {
+		deleted <- InTx(ctx, db, func(tx2 *sql.Tx) error {
+			return DeleteEnrollmentKey(ctx, tx2, "ansible")
+		})
+	}()
+	select {
+	case err = <-deleted:
+		t.Fatalf("the delete did not wait for the rule: %v", err)
+	case <-time.After(300 * time.Millisecond): // The delete waits for a lock in the database, so a real wait is necessary.
+	}
+	if err = tx.Commit(); err != nil {
+		t.Fatal(err)
+	}
+	if err = <-deleted; !errors.Is(err, ErrKeyInUse) {
+		t.Errorf("delete after the rule: error = %v, want ErrKeyInUse", err)
+	}
+}

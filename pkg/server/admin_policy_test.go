@@ -192,3 +192,39 @@ func TestAdminPolicyValidation(t *testing.T) {
 	_, err := s.CreatePolicyRule(viewer, &api.CreatePolicyRuleRequest{Rule: &api.PolicyRule{Action: allow}})
 	wantCode(t, "create as viewer", err, codes.PermissionDenied)
 }
+
+// TestKeyNameReuse makes sure that a name of a deleted key stays closed while a machine has it, so
+// that the machine does not get the rule of a new key, and that a rule cannot name a missing key.
+func TestKeyNameReuse(t *testing.T) {
+	t.Parallel()
+	db := storetest.OpenDB(t)
+	s := newTestAdmin(db, slog.New(slog.DiscardHandler))
+	ctx := t.Context()
+	admin := withPrincipal(ctx, roleAdmin)
+	rule := &api.PolicyRule{Keys: []string{"ansible"}, Action: api.PolicyAction_POLICY_ACTION_ALLOW}
+
+	_, err := s.CreatePolicyRule(admin, &api.CreatePolicyRuleRequest{Rule: rule})
+	wantCode(t, "rule for a missing key", err, codes.InvalidArgument)
+	if _, err = s.CreateEnrollmentKey(admin, &api.CreateEnrollmentKeyRequest{Name: "ansible"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = store.EnrollMachine(ctx, db, store.Machine{
+		ID: "m1", Hostname: "web1", State: store.MachineApproved, PublicKey: []byte{1}, EnrollmentKey: "ansible",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.DeleteEnrollmentKey(admin, &api.DeleteEnrollmentKeyRequest{Name: "ansible"}); err != nil {
+		t.Fatal(err)
+	}
+	_, err = s.CreateEnrollmentKey(admin, &api.CreateEnrollmentKeyRequest{Name: "ansible"})
+	wantCode(t, "new key with the name of a machine", err, codes.FailedPrecondition)
+	if m, lookupErr := store.LookupMachine(ctx, db, "m1"); lookupErr != nil || m.EnrollmentKey != "ansible" {
+		t.Errorf("the machine key = %q, %v, want ansible", m.EnrollmentKey, lookupErr)
+	}
+	if _, err = s.DeleteMachine(admin, &api.DeleteMachineRequest{MachineId: "m1"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.CreateEnrollmentKey(admin, &api.CreateEnrollmentKeyRequest{Name: "ansible"}); err != nil {
+		t.Errorf("new key after the machine is gone: %v", err)
+	}
+}

@@ -127,6 +127,9 @@ These controls limit the risk:
 - An administrator makes an enrollment key in the UI or with `intercert admin key-create`. The
   server shows the key one time and keeps only the hash. The page that shows the key sends
   `Cache-Control: no-store`.
+- A key name cannot be used again while a machine still has it. If an administrator deletes a key
+  and makes a new key with the same name, the server refuses it (`FailedPrecondition`) until the
+  machine is deleted or the name is different.
 - A key can have an expiry time and a use limit. A key with the use limit 1 works one time. The
   limit counts each new machine. The check and the count are in the transaction of the
   enrollment, so two replicas cannot both use the last use.

@@ -289,6 +289,10 @@ each DNS name.
 - Operations must reach the client at once, and a manual retry must be possible.
   - An event from the server runs at once and does not wait for a scheduled retry.
   - Prevent a thundering herd before you make an event fast. An event for more than one stream
+- A delete of an enrollment key does not change the machines that used it, so their decisions stay
+  the same. `AddEnrollmentKey` refuses a name that a machine still has (`ErrKeyNameUsed`), so that a
+  new key with that name does not give them its rules. A rule change locks its keys
+  (`LockEnrollmentKeys`), so that a rule cannot name a key that a parallel delete removes.
     goes to each stream after a random delay (`spread`). The client waits a random time before
     the reconcile after a new stream (`syncSpread`), and its reconcile interval has jitter. An
     event for one machine, for example `ReconcileMachine`, has no delay.

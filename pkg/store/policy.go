@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"net/netip"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -18,6 +19,8 @@ var (
 	ErrKeyExists    = errors.New("an enrollment key with this name or value exists")
 	ErrKeyNotFound  = errors.New("enrollment key not found")
 	ErrRuleNotFound = errors.New("policy rule not found")
+	ErrKeyInUse     = errors.New("a policy rule uses the enrollment key")
+	ErrKeyNameUsed  = errors.New("a machine still has the enrollment key name")
 )
 
 // EnrollmentKey is an enrollment key with its metadata.
@@ -60,8 +63,19 @@ func ListEnrollmentKeys(ctx context.Context, db Querier) ([]EnrollmentKey, error
 }
 
 // AddEnrollmentKey adds k. If a key has the same name or the same hash, the error wraps
-// ErrKeyExists.
-func AddEnrollmentKey(ctx context.Context, db Execer, k EnrollmentKey) error {
+// ErrKeyExists. If a machine has the name from a deleted key, the error wraps ErrKeyNameUsed,
+// because the machine would get the permissions of the new key. Call it in a transaction.
+func AddEnrollmentKey(ctx context.Context, db interface {
+	Querier
+	Execer
+}, k EnrollmentKey) error {
+	var used bool
+	if err := db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM machines WHERE enrollment_key = $1)", k.Name).Scan(&used); err != nil {
+		return fmt.Errorf("look for machines with the enrollment key name %s: %w", k.Name, err)
+	}
+	if used {
+		return fmt.Errorf("add the enrollment key %s: %w", k.Name, ErrKeyNameUsed)
+	}
 	res, err := db.ExecContext(ctx, `
 		INSERT INTO enrollment_keys (key_name, sha256, expires, max_uses, created_by)
 		VALUES ($1, $2, $3, nullif($4, 0), $5) ON CONFLICT DO NOTHING`,
@@ -136,8 +150,15 @@ func useEnrollmentKey(ctx context.Context, tx *sql.Tx, m Machine) (bool, error) 
 }
 
 // DeleteEnrollmentKey deletes the key with the name. Machines that enrolled with it keep their
-// identity. If there is no such key, the error wraps ErrKeyNotFound.
-func DeleteEnrollmentKey(ctx context.Context, db Execer, name string) error {
+// identity and the key name, so that their decisions do not change (see AddEnrollmentKey). If
+// there is no such key, the error wraps ErrKeyNotFound. If a policy rule uses the key, the error
+// wraps ErrKeyInUse. Call it in a transaction. The delete waits for a transaction that adds a rule
+// with the key (LockEnrollmentKeys). The rule check comes after the delete, so that it sees the
+// rule of that transaction.
+func DeleteEnrollmentKey(ctx context.Context, db interface {
+	Querier
+	Execer
+}, name string) error {
 	res, err := db.ExecContext(ctx, "DELETE FROM enrollment_keys WHERE key_name = $1", name)
 	if err != nil {
 		return fmt.Errorf("delete the enrollment key %s: %w", name, err)
@@ -145,11 +166,36 @@ func DeleteEnrollmentKey(ctx context.Context, db Execer, name string) error {
 	if n, _ := res.RowsAffected(); n == 0 {
 		return fmt.Errorf("delete the enrollment key %s: %w", name, ErrKeyNotFound)
 	}
+	used, err := keyInUse(ctx, db, name)
+	if err != nil {
+		return err
+	}
+	if used {
+		return fmt.Errorf("delete the enrollment key %s: %w", name, ErrKeyInUse)
+	}
 	return nil
 }
 
-// KeyInUse reports whether a policy rule has the enrollment key in its keys.
-func KeyInUse(ctx context.Context, db Querier, name string) (bool, error) {
+// LockEnrollmentKeys makes sure that each key in names exists, and keeps it from deletion until
+// the end of the transaction. If a key is missing, the error wraps ErrKeyNotFound.
+func LockEnrollmentKeys(ctx context.Context, tx *sql.Tx, names []string) error {
+	if len(names) == 0 {
+		return nil
+	}
+	found, err := queryAll(ctx, tx, scanString, "SELECT key_name FROM enrollment_keys WHERE key_name = ANY ($1) FOR SHARE", names)
+	if err != nil {
+		return fmt.Errorf("lock the enrollment keys: %w", err)
+	}
+	for _, n := range names {
+		if !slices.Contains(found, n) {
+			return fmt.Errorf("the enrollment key %q does not exist: %w", n, ErrKeyNotFound)
+		}
+	}
+	return nil
+}
+
+// keyInUse reports whether a policy rule has the enrollment key in its keys.
+func keyInUse(ctx context.Context, db Querier, name string) (bool, error) {
 	var used bool
 	if err := db.QueryRowContext(ctx, "SELECT EXISTS (SELECT 1 FROM policy_rules WHERE $1 = ANY (key_names))", name).Scan(&used); err != nil {
 		return false, fmt.Errorf("look for rules with the enrollment key %s: %w", name, err)
