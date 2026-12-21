@@ -179,3 +179,7 @@ coverage.txt
 # Secrets of the Compose example
 hack/deploy/compose/secrets/
 hack/deploy/compose/.env
+
+# Local test deployments. They hold enrollment keys, private keys and passwords.
+hack/deploy/client/
+hack/deploy/innovasjonsdag/
