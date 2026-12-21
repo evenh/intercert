@@ -167,6 +167,8 @@ func TestNewRejectsBadConfiguration(t *testing.T) {
 	}{
 		{"unknown", nil},
 		{"pem", map[string]any{"cert": "a.crt"}},
+		{"pem", map[string]any{"cert": "a.pem", "key": "./sub/../a.pem"}},
+		{"pem", map[string]any{"cert": "a.pem", "key": mustAbs(t, "a.pem")}}, // The absolute path of the same file.
 		{"pem", map[string]any{"cert": "a.crt", "key": "a.key", "mode": "0999"}},
 		{"pem", map[string]any{"cert": "a.crt", "key": "a.key", "mode": "0644"}},
 		{"pem", map[string]any{"cert": "a.crt", "key": "a.key", "mode": 640}},
@@ -178,6 +180,15 @@ func TestNewRejectsBadConfiguration(t *testing.T) {
 			t.Errorf("New(%s, %v) = nil error", tt.typ, tt.fields)
 		}
 	}
+}
+
+func mustAbs(t *testing.T, p string) string {
+	t.Helper()
+	full, err := filepath.Abs(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return full
 }
 
 // TestGroupNeedsMembership makes sure that an output refuses a group that the user is not a member
@@ -256,4 +267,111 @@ func testBundle(t *testing.T) Bundle {
 		t.Fatal(err)
 	}
 	return Bundle{Name: "example.com", Chain: []*x509.Certificate{leaf, ca}, Key: key}
+}
+
+// TestWriteRepairsFiles makes sure that a file with the right leaf but a wrong chain gets a new
+// write, that a wrong mode is repaired without a change, and that a good file stays untouched.
+func TestWriteRepairsFiles(t *testing.T) {
+	t.Parallel()
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no unix file modes")
+	}
+	tests := []struct {
+		typ    string
+		fields func(dir string) map[string]any
+		files  []string
+	}{
+		{"pem", func(dir string) map[string]any {
+			return map[string]any{"cert": filepath.Join(dir, "a.crt"), "key": filepath.Join(dir, "a.key")}
+		}, []string{"a.crt", "a.key"}},
+		{"pem-bundle", func(dir string) map[string]any { return map[string]any{"path": filepath.Join(dir, "a.pem")} }, []string{"a.pem"}},
+		{"pkcs12", func(dir string) map[string]any {
+			pw := filepath.Join(dir, "pw")
+			if err := os.WriteFile(pw, []byte("secret\n"), 0o600); err != nil {
+				t.Fatal(err)
+			}
+			return map[string]any{"path": filepath.Join(dir, "a.pfx"), "password_file": pw}
+		}, []string{"a.pfx"}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.typ, func(t *testing.T) {
+			t.Parallel()
+			checkRepairs(t, tt.typ, tt.files, tt.fields)
+		})
+	}
+}
+
+// checkRepairs runs the steps of TestWriteRepairsFiles for one output type.
+func checkRepairs(t *testing.T, typ string, files []string, fields func(dir string) map[string]any) {
+	t.Helper()
+	dir := t.TempDir()
+	o, err := New(typ, fields(dir))
+	if err != nil {
+		t.Fatal(err)
+	}
+	b := testBundle(t)
+	write := func(step string, b Bundle, wantChanged bool) {
+		t.Helper()
+		if changed, _, writeErr := o.Write(b); writeErr != nil || changed != wantChanged {
+			t.Fatalf("%s: Write = %v, %v, want changed=%v", step, changed, writeErr, wantChanged)
+		}
+	}
+	leafOnly := b
+	leafOnly.Chain = b.Chain[:1]
+	write("leaf only", leafOnly, true)
+	write("with the intermediate", b, true)
+
+	mtimes := make(map[string]time.Time)
+	for _, f := range files {
+		path := filepath.Join(dir, f)
+		if err = os.Chmod(path, 0o640); err != nil {
+			t.Fatal(err)
+		}
+		mtimes[f] = modTime(t, path)
+	}
+	write("mode drift", b, false)
+	for _, f := range files {
+		info, statErr := os.Stat(filepath.Join(dir, f))
+		if statErr != nil {
+			t.Fatal(statErr)
+		}
+		if info.Mode().Perm() != 0o600 {
+			t.Errorf("mode of %s = %v, want 0600", f, info.Mode().Perm())
+		}
+		if !info.ModTime().Equal(mtimes[f]) {
+			t.Errorf("%s was written again", f)
+		}
+	}
+}
+
+func modTime(t *testing.T, path string) time.Time {
+	t.Helper()
+	info, err := os.Stat(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return info.ModTime()
+}
+
+// TestPKCS12LegacyChange makes sure that a change of the legacy setting writes the file again.
+func TestPKCS12LegacyChange(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	pw := filepath.Join(dir, "pw")
+	if err := os.WriteFile(pw, []byte("secret\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	b := testBundle(t)
+	for _, step := range []struct {
+		legacy bool
+		want   bool
+	}{{false, true}, {false, false}, {true, true}, {true, false}, {false, true}} {
+		o, err := New("pkcs12", map[string]any{"path": filepath.Join(dir, "a.pfx"), "password_file": pw, "legacy": step.legacy})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if changed, _, writeErr := o.Write(b); writeErr != nil || changed != step.want {
+			t.Errorf("legacy=%v: Write = %v, %v, want changed=%v", step.legacy, changed, writeErr, step.want)
+		}
+	}
 }

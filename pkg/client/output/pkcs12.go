@@ -1,6 +1,8 @@
 package output
 
 import (
+	"bytes"
+	"crypto/x509"
 	"errors"
 	"fmt"
 	"os"
@@ -47,8 +49,9 @@ func newPKCS12(fields map[string]any) (Output, error) {
 func (o *pkcs12File) Write(b Bundle) (bool, []string, error) {
 	env := []string{"INTERCERT_PFX_PATH=" + o.Path}
 	if data, err := os.ReadFile(o.Path); err == nil {
-		if _, leaf, _, decodeErr := pkcs12.DecodeChain(data, o.password); decodeErr == nil && isLeaf(leaf, b) {
-			return false, env, nil
+		if _, leaf, cas, decodeErr := pkcs12.DecodeChain(data, o.password); decodeErr == nil &&
+			sameChain(b, chainDER(leaf, cas)) && bytes.Contains(data, []byte(pbes2OID)) == !o.Legacy {
+			return false, env, o.fix(o.Path)
 		}
 	}
 	// Modern2023 is PBES2 with AES-256-CBC and an HMAC-SHA-256 MAC. Java 11.0.12 and later reads
@@ -63,4 +66,18 @@ func (o *pkcs12File) Write(b Bundle) (bool, []string, error) {
 		return false, env, fmt.Errorf("encode %s: %w", o.Path, err)
 	}
 	return true, env, o.write(o.Path, data)
+}
+
+// pbes2OID is the encoded OID of PBES2 (1.2.840.113549.1.5.13). Modern2023 uses it, and LegacyDES
+// does not. ponytail: the search in the bytes finds the encoder of the file. If go-pkcs12 can
+// report the encoder, use that.
+const pbes2OID = "\x2a\x86\x48\x86\xf7\x0d\x01\x05\x0d"
+
+// chainDER returns the DER of the leaf and the intermediate certificates.
+func chainDER(leaf *x509.Certificate, cas []*x509.Certificate) [][]byte {
+	out := [][]byte{leaf.Raw}
+	for _, c := range cas {
+		out = append(out, c.Raw)
+	}
+	return out
 }

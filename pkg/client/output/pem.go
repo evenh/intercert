@@ -3,6 +3,7 @@ package output
 import (
 	"crypto/tls"
 	"errors"
+	"path/filepath"
 )
 
 // pemFiles writes the chain and the private key to two PEM files.
@@ -21,13 +22,16 @@ func newPEM(fields map[string]any) (Output, error) {
 	if o.Cert == "" || o.Key == "" {
 		return nil, errors.New("cert and key must be set")
 	}
+	if samePath(o.Cert, o.Key) {
+		return nil, errors.New("cert and key are the same file, use the type pem-bundle for one file")
+	}
 	return &o, nil
 }
 
 func (o *pemFiles) Write(b Bundle) (bool, []string, error) {
 	env := []string{"INTERCERT_CERT_PATH=" + o.Cert, "INTERCERT_KEY_PATH=" + o.Key}
-	if pair, err := tls.LoadX509KeyPair(o.Cert, o.Key); err == nil && isLeaf(pair.Leaf, b) {
-		return false, env, nil
+	if pair, err := tls.LoadX509KeyPair(o.Cert, o.Key); err == nil && sameChain(b, pair.Certificate) {
+		return false, env, errors.Join(o.fix(o.Cert), o.fix(o.Key))
 	}
 	key, err := b.keyPEM()
 	if err != nil {
@@ -39,4 +43,16 @@ func (o *pemFiles) Write(b Bundle) (bool, []string, error) {
 		return false, env, err
 	}
 	return true, env, o.write(o.Cert, b.certPEM())
+}
+
+// samePath reports whether a and b name the same path. If a path has no absolute form, it uses
+// the cleaned path.
+func samePath(a, b string) bool {
+	abs := func(p string) string {
+		if full, err := filepath.Abs(p); err == nil {
+			return full
+		}
+		return filepath.Clean(p)
+	}
+	return abs(a) == abs(b)
 }

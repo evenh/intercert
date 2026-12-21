@@ -176,7 +176,31 @@ func (f *Perms) write(path string, data []byte) error {
 	return identity.WriteFileAtomicPerm(path, data, 0o750, f.mode, f.gid)
 }
 
-// isLeaf reports whether c is the leaf certificate of b.
-func isLeaf(c *x509.Certificate, b Bundle) bool {
-	return c != nil && bytes.Equal(c.Raw, b.Leaf().Raw)
+// sameChain reports whether got, the DER certificates of a file, are the chain of b. The leaf and
+// each intermediate certificate must match, so that a file with a missing intermediate gets a new
+// write.
+func sameChain(b Bundle, got [][]byte) bool {
+	return slices.EqualFunc(b.Chain, got, func(c *x509.Certificate, der []byte) bool { return bytes.Equal(c.Raw, der) })
+}
+
+// fix sets the mode and the group on a file that has the right content. It does not write the
+// file, and thus does not count as a change: the software that uses the file needs no reload for a
+// permission change. ponytail: the group is set at each call, because [os.Stat] has no group on
+// Windows. If this costs too much, compare the group with [syscall.Stat_t] in a unix file.
+func (f *Perms) fix(path string) error {
+	info, err := os.Stat(path)
+	if err != nil {
+		return fmt.Errorf("read the mode of %s: %w", path, err)
+	}
+	if info.Mode().Perm() != f.mode {
+		if err = os.Chmod(path, f.mode); err != nil {
+			return fmt.Errorf("set the mode of %s: %w", path, err)
+		}
+	}
+	if f.gid >= 0 {
+		if err = os.Chown(path, -1, f.gid); err != nil {
+			return fmt.Errorf("set the group of %s: %w", path, err)
+		}
+	}
+	return nil
 }

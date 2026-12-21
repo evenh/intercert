@@ -27,8 +27,8 @@ func newPEMBundle(fields map[string]any) (Output, error) {
 func (o *pemBundle) Write(b Bundle) (bool, []string, error) {
 	env := []string{"INTERCERT_BUNDLE_PATH=" + o.Path}
 	if data, err := os.ReadFile(o.Path); err == nil {
-		if pair, pairErr := tls.X509KeyPair(data, data); pairErr == nil && isLeaf(pair.Leaf, b) {
-			return false, env, nil
+		if pair, pairErr := tls.X509KeyPair(data, data); pairErr == nil && sameChain(b, pair.Certificate) {
+			return false, env, o.fix(o.Path)
 		}
 	}
 	key, err := b.keyPEM()

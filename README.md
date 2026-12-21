@@ -275,7 +275,7 @@ client:
       outputs:
         - type: pem                 # The chain and the key in two files.
           cert: /etc/nginx/tls/www.crt
-          key: /etc/nginx/tls/www.key
+          key: /etc/nginx/tls/www.key   # Must not be the same file as cert. Use pem-bundle for one file.
           mode: "0640"              # Octal, in quotes. The default is "0600". Others get no access.
           group: nginx              # Not used on Windows.
         - type: pem-bundle          # The key and the chain in one file, for HAProxy.
@@ -296,8 +296,10 @@ client:
       check: 127.0.0.1:443          # Optional. See "Certificate status" below.
 ```
 
-The client writes each file to a temporary file and renames it. An unknown type or field stops
-the client at the start.
+The client writes each file to a temporary file and renames it. If a file has the right chain but
+the wrong mode or group, the client changes the mode or the group in place and does not run the
+hooks. If the chain or the `legacy` setting differs, the client writes the file again and runs the
+hooks. An unknown type or field stops the client at the start.
 
 The hooks of a name run in order after a new certificate. The client runs a command without a
 shell. A hook gets these environment variables:
